@@ -66,3 +66,21 @@ Enable **Transcribe new audiobooks automatically** or open an audiobook and pres
 ## Original desktop player
 
 The legacy Wails player is for Linux. It uses Go, Node.js, GTK3 and WebKit2GTK. Install Wails v2.9.1 and use `wails dev -tags webkit2_41` or `wails build -tags webkit2_41` with WebKit2GTK 4.1. It can play an MP3 with an existing timing JSON and navigate between words, phrases and paragraphs.
+
+### Experimental CTC timing import
+
+For a short passage, use a local 16 kHz mono WAV excerpt and the exact passage
+from the linked ebook. Keep the clip start on the audiobook playback clock.
+The optional tool requires NumPy and ONNX Runtime. It accepts the Italian
+[parseh/aligner-it](https://huggingface.co/parseh/aligner-it) ONNX model and its
+matching vocabulary.
+
+```powershell
+python transcription/ctc_align.py model.int8.onnx vocab.json clip.wav passage.txt timing.json --origin 129.03
+```
+
+Open the audiobook's **Audiobook link and timing** panel and select **Import
+timing JSON**. The CTC word timings are added to the linked ebook without
+replacing the existing full transcript. The reference excerpt must occur once
+in the ebook. The Android APK imports the timings, while CTC inference runs on
+the computer that executes the script.

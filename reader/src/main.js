@@ -2492,7 +2492,7 @@ async function setupReaderFollow(state, audiobook) {
           throw new Error('Ahead sample disagrees with nearby timing.');
       }
       const previousWindows = (originalLink.repairWindows ?? []).flatMap(window => {
-        if (window.live && !capture) return [window];
+        if (window.ctc || (window.live && !capture)) return [window];
         const keep = window.cues.filter(cue =>
           (cue.end <= first.start || cue.start >= last.end)
           && (cue.endOffset <= first.offset || cue.offset >= last.endOffset));
@@ -2573,8 +2573,8 @@ async function setupReaderFollow(state, audiobook) {
     })).filter(window => window.cues.length);
     // Older builds stored overlapping windows. Prefer playback-clock evidence,
     // then the most recent refinement, and discard contradictory older cues.
-    const preferred = [...windows].reverse().sort((a, b) =>
-      Number(Boolean(b.live)) - Number(Boolean(a.live)));
+    const timingPriority = window => window.ctc ? 2 : Number(Boolean(window.live));
+    const preferred = [...windows].reverse().sort((a, b) => timingPriority(b) - timingPriority(a));
     const repaired = [];
     const refined = [];
     const liveWindows = windows.filter(window => window.live);
@@ -2704,6 +2704,7 @@ async function setupReaderFollow(state, audiobook) {
     following = true;
     button.setAttribute('aria-pressed', 'true');
     setBrowsing(false);
+    state.wordSeekAt = performance.now();
     pendingSeek = { book: audiobook, time };
     if (audioElement.readyState) seekPendingAudio();
     audioElement.play().catch(report);
@@ -3096,7 +3097,18 @@ function installLinkedTransport(state, book) {
   $('linked-skip-back').onclick = () => window.playbackCommand('back');
   $('linked-skip-next').onclick = () => window.playbackCommand('forward');
   $('linked-reader-options').onclick = () => openLinkEditor(book);
-  seek.oninput = () => { if (playback?.book === book) audioElement.currentTime = Number(seek.value); };
+  let seekGestureAt = -Infinity;
+  seek.addEventListener('pointerdown', () => { seekGestureAt = performance.now(); });
+  seek.addEventListener('keydown', () => { seekGestureAt = performance.now(); });
+  seek.oninput = event => {
+    if (playback?.book !== book) return;
+    if (event.isTrusted && (seekGestureAt <= (state.wordSeekAt ?? -Infinity)
+      || (performance.now() - seekGestureAt > 15000))) {
+      seek.value = audioElement.currentTime;
+      return;
+    }
+    audioElement.currentTime = Number(seek.value);
+  };
   const sync = () => {
     const available = playback?.book === book;
     play.disabled = seek.disabled = !available;
@@ -3567,6 +3579,43 @@ $('linked-transcribe').onclick = async () => {
   enqueue(book);
   if ($('link-ebook').open) updateLinkEditor();
 };
+async function importCtcTiming(book, timing) {
+  const ebook = linkedEbook(book);
+  const previous = book.ebookLink;
+  const { reference, cues } = timing;
+  if (!ebook || typeof reference !== 'string' || !reference.trim() || reference.length > 20000 ||
+      !Array.isArray(cues) || cues.length < 5 || cues.length > 2000)
+    throw new Error('CTC timing requires a linked ebook and an aligned excerpt.');
+  const text = await ebookText(ebook);
+  const offset = text.indexOf(reference);
+  if (offset < 0 || text.indexOf(reference, offset + 1) >= 0)
+    throw new Error('The timing excerpt must appear exactly once in the linked ebook.');
+  let lastOffset = 0;
+  let lastTime = 0;
+  const verified = cues.map(cue => {
+    if (!Number.isInteger(cue.offset) || !Number.isInteger(cue.endOffset)
+      || cue.offset < lastOffset || cue.endOffset <= cue.offset || cue.endOffset > reference.length
+      || !Number.isFinite(cue.start) || !Number.isFinite(cue.end)
+      || cue.start < lastTime || cue.end <= cue.start || !Number.isFinite(cue.confidence) || cue.confidence < .42 || cue.confidence > 1)
+      throw new Error('The CTC timings must be ordered and include valid word confidence.');
+    const word = reference.slice(cue.offset, cue.endOffset).normalize('NFKC').toLowerCase();
+    if (!/^[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*$/u.test(word))
+      throw new Error('A CTC cue must identify an ebook word.');
+    lastOffset = cue.endOffset;
+    lastTime = cue.end;
+    return { ...cue, word, offset: offset + cue.offset, endOffset: offset + cue.endOffset };
+  });
+  if (book.ebookLink !== previous || !books.includes(book)) throw new Error('The ebook link changed during import.');
+  const revision = { ...previous, repairWindows: [
+    ...(previous.repairWindows ?? []), { cues: verified, ctc: true, refined: true },
+  ] };
+  book.ebookLink = revision;
+  try { await saveBook(book); }
+  catch (error) { if (book.ebookLink === revision) book.ebookLink = previous; throw error; }
+  active?.syncLinkedPage?.();
+  notice('CTC word timings imported.', false, 3000);
+}
+
 $('alignment').onchange = async event => {
   const file = event.target.files[0];
   const book = timingImportBook || (active?.book.kind === 'audio' ? active.book : null);
@@ -3574,7 +3623,12 @@ $('alignment').onchange = async event => {
   event.target.value = '';
   if (!file || !book || jobs.has(book.id)) return;
   try {
-    const transcript = normalizeTranscript(JSON.parse(await file.text()));
+    const payload = JSON.parse(await file.text());
+    if (payload?.format === 'alessandria-ctc-v1') {
+      await importCtcTiming(book, payload);
+      return;
+    }
+    const transcript = normalizeTranscript(payload);
     if (!transcript.length) throw new Error('The file has no valid timestamps.');
     if (book.transcript?.length && !await confirmTranscriptReplacement()) return;
     if (!books.includes(book) || jobs.has(book.id)) return;
