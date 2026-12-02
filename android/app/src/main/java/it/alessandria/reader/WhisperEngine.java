@@ -120,6 +120,16 @@ final class WhisperEngine {
         } finally { Native.release(handle); }
     }
 
+    record CtcClip(byte[] pcm, double origin) {}
+
+    static CtcClip extractCtcClip(Context context, android.net.Uri document, double center) throws Exception {
+        SegmentWindow window = new SegmentWindow(0, "", 1, ignored -> {}, ignored -> {}, null);
+        window.clipPcm = new java.io.ByteArrayOutputStream();
+        decode(null, context, document, window, Double.NaN, center, 24);
+        window.flush();
+        return new CtcClip(window.clipPcm.toByteArray(), window.origin + window.clipSkip / (double) SAMPLE_RATE);
+    }
+
     private static void decode(File audio, Context context, android.net.Uri document,
             SegmentWindow window, double sampleAtFraction, double center, int seconds) throws Exception {
         MediaExtractor extractor = new MediaExtractor();
@@ -150,11 +160,15 @@ final class WhisperEngine {
                 long start = targeted
                     ? Math.max(0, Math.min(Math.round(center * 1_000_000) - length / 2, Math.max(0, durationUs - length)))
                     : Math.round(Math.max(0, durationUs - length) * sampleAtFraction);
-                if (start > 0) extractor.seekTo(start, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+                // Decode the opening sequentially to avoid inaccurate seek
+                // positions in MP3 files lacking a reliable seek index.
+                boolean fromStart = window.clipPcm != null && start < 180_000_000;
+                if (start > 0 && !fromStart) extractor.seekTo(start, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+                if (fromStart) window.clipSkip = Math.round(start * (SAMPLE_RATE / 1_000_000.0));
                 long actual = Math.max(0, extractor.getSampleTime());
                 window.origin = actual / 1_000_000.0;
                 window.duration = length / 1_000_000.0;
-                sampleEnd = actual + length;
+                sampleEnd = (fromStart ? start : actual) + length;
             }
             decoder = MediaCodec.createDecoderByType(source.getString(MediaFormat.KEY_MIME));
             decoder.configure(source, null, null, 0);
@@ -260,7 +274,8 @@ final class WhisperEngine {
         final java.util.function.Consumer<JSONObject> preview;
         int count, phase;
         int firstChunkSize = FIRST_WINDOW_SAMPLES;
-        long processed;
+        long processed, clipSkip;
+        java.io.ByteArrayOutputStream clipPcm;
         boolean collectPauses;
         final JSONArray pauses = new JSONArray();
         double duration, mediaDuration, origin;
@@ -304,6 +319,17 @@ final class WhisperEngine {
         void flush() throws Exception {
             if (count == 0) return;
             checkProgress();
+            if (clipPcm != null) {
+                for (int i = (int) Math.min(count, Math.max(0, clipSkip - processed)); i < count; i++) {
+                    int value = Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767);
+                    clipPcm.write(value & 255);
+                    clipPcm.write((value >> 8) & 255);
+                }
+                processed += count;
+                count = 0;
+                peak = 0;
+                return;
+            }
             JSONArray batch = new JSONArray();
             if (collectPauses) recordPauses();
             if (peak >= 0.001f) {

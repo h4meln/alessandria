@@ -640,20 +640,20 @@ export function guideNarration(text, transcript) {
 
 // Look for a sparse section ahead of the listener. Word density is only
 // evidence of coverage; the probe must still match the script independently.
-export function narrationAhead(cues, position, duration, horizon = 90) {
+export function narrationAhead(cues, position, duration, horizon = 90, lead = 10) {
   const size = 8;
   const end = Math.min(duration, position + horizon);
   let index = 0;
   let high = cues.length;
   while (index < high) {
     const mid = (index + high) >>> 1;
-    if (cues[mid].start < position + 10) index = mid + 1;
+    if (cues[mid].start < position + lead) index = mid + 1;
     else high = mid;
   }
-  for (let start = position + 10; start + size <= end; start += size) {
+  for (let start = position + lead; start + size <= end; start += size) {
     let count = 0;
     while (index < cues.length && cues[index].start < start + size) {
-      if (!cues[index].estimated) count++;
+      if (!cues[index].estimated && (cues[index].confidence ?? 1) >= .7) count++;
       index++;
     }
     if (count < 8) return start + size / 2;

@@ -102,6 +102,62 @@ final class FolderImport {
             DocumentsContract.buildDocumentUriUsingTree(tree, documentId), language, backend);
     }
 
+    private final java.util.concurrent.ConcurrentHashMap<String, String> ctcResults =
+        new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicBoolean ctcBusy = new java.util.concurrent.atomic.AtomicBoolean();
+
+    @JavascriptInterface public boolean alignCtc(String treeValue, String documentId, String id,
+            double center, String excerpt) {
+        Uri tree = Uri.parse(treeValue);
+        if (!granted(tree) || documentId == null || !Double.isFinite(center) || center < 0
+                || excerpt == null || excerpt.length() > 2000 || excerpt.isBlank()
+                || !id.matches("[0-9a-f-]{36}") || !ctcBusy.compareAndSet(false, true)) return false;
+        ctcResults.put(id, "");
+        new Thread(() -> {
+            java.net.HttpURLConnection connection = null;
+            try {
+                var clip = WhisperEngine.extractCtcClip(context,
+                    DocumentsContract.buildDocumentUriUsingTree(tree, documentId), center);
+                byte[] request = new JSONObject().put("reference", excerpt).put("origin", clip.origin())
+                    .put("pcm", android.util.Base64.encodeToString(clip.pcm(), android.util.Base64.NO_WRAP))
+                    .toString().getBytes(StandardCharsets.UTF_8);
+                connection = (java.net.HttpURLConnection) new java.net.URL("http://127.0.0.1:8765/ctc").openConnection();
+                connection.setConnectTimeout(1500);
+                connection.setReadTimeout(18000);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod("POST");
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setFixedLengthStreamingMode(request.length);
+                try (var output = connection.getOutputStream()) { output.write(request); }
+                if (connection.getResponseCode() != 200) throw new IOException("CTC rejected the clip.");
+                try (var input = connection.getInputStream()) {
+                    var data = new java.io.ByteArrayOutputStream();
+                    byte[] buffer = new byte[4096];
+                    for (int count; (count = input.read(buffer)) != -1;) {
+                        if (data.size() + count > 65536) throw new IOException("CTC result too large.");
+                        data.write(buffer, 0, count);
+                    }
+                    ctcResults.replace(id, data.toString(StandardCharsets.UTF_8.name()));
+                }
+            } catch (Exception ignored) {
+                ctcResults.replace(id, "{}");
+            } finally {
+                if (connection != null) connection.disconnect();
+                ctcBusy.set(false);
+            }
+        }, "ebook-ctc").start();
+        return true;
+    }
+
+    @JavascriptInterface public String takeCtc(String id) {
+        String result = ctcResults.get(id);
+        if (result != null && !result.isEmpty()) ctcResults.remove(id);
+        return result;
+    }
+
+    @JavascriptInterface public void discardCtc(String id) { ctcResults.remove(id); }
+
     // Only selected trees and still-granted tree URIs can be scanned.
     private boolean granted(Uri tree) {
         return "content".equals(tree.getScheme()) && DocumentsContract.isTreeUri(tree)

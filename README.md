@@ -84,3 +84,17 @@ timing JSON**. The CTC word timings are added to the linked ebook without
 replacing the existing full transcript. The reference excerpt must occur once
 in the ebook. The Android APK imports the timings, while CTC inference runs on
 the computer that executes the script.
+
+To check upcoming grey passages automatically on a USB-connected Android
+tablet, run the companion on the computer with the same model and vocabulary.
+
+```powershell
+python transcription/ctc_service.py model.int8.onnx vocab.json
+adb reverse tcp:8765 tcp:8765
+```
+
+Open the linked ebook and turn on **Auto CTC** and **Auto-sync narration** in
+the reader tools. The companion listens only on loopback. Auto CTC accepts
+only short folder-based audiobook clips and falls back to on-device Whisper
+when the companion is unavailable or rejects a passage. Keep the USB
+connection and companion running to use this mode.
