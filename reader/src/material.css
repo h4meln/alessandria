@@ -1,0 +1,404 @@
+:root {
+  font-family: Roboto, system-ui, sans-serif;
+  --control-shape: .75rem;
+  --card-shape: 1.125rem;
+  --sheet-shape: 1.5rem;
+}
+#app :is(button, input, select), dialog :is(button, input, select) { font-family: inherit; }
+#app :is(button, input, select):focus-visible, dialog :is(button, input, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+#app :is(.search-box, .reader-head, .linked-reader-transport, .library-link-mode, #empty) {
+  border-radius: var(--card-shape);
+}
+#app :is(.icon-btn, .reader-toolbar button, .linked-reader-actions button),
+dialog.editorial-dialog :is(.icon-btn, button.tile) {
+  border-radius: var(--control-shape);
+}
+dialog.editorial-dialog { border-radius: var(--sheet-shape); }
+dialog.editorial-dialog .dialog-head h2, dialog.editorial-dialog fieldset legend {
+  font-family: inherit;
+  font-weight: 600;
+  letter-spacing: -.015em;
+}
+dialog.editorial-dialog button.tile {
+  min-block-size: 4.5rem;
+  background: var(--panel);
+}
+dialog.editorial-dialog button.tile[aria-pressed="true"] { background: var(--highlight); color: var(--accent); }
+dialog.editorial-dialog :is(button.primary, .dialog-actions button.primary) {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+@media (min-width: 700px) {
+  dialog:is(#settings, #manage, #activity-panel)[open] {
+    position: fixed;
+    margin: 0;
+    inset: 0 0 0 auto;
+    inline-size: min(100%, 30rem);
+    max-inline-size: 100%;
+    block-size: 100dvh;
+    max-block-size: 100dvh;
+    border-radius: var(--sheet-shape) 0 0 var(--sheet-shape);
+  }
+  dialog#manage[open] {
+    inset: 0 auto 0 0;
+    border-radius: 0 var(--sheet-shape) var(--sheet-shape) 0;
+  }
+}
+/* App chrome uses the same type and shapes in reading and listening modes. */
+#app :is(.reader-heading h1, .reader-head h1, #empty h2),
+dialog.editorial-dialog :is(h2, fieldset legend),
+#confirmation h2 { font-family: inherit; }
+#app :is(.audio-transport, .linked-audio-heading, .linked-audio-page) {
+  border-radius: var(--card-shape);
+}
+#app :is(.audio-actions button, .audio-actions select, .playback-row button, .linked-audio-navigation button) {
+  border-radius: var(--control-shape);
+  min-block-size: 2.75rem;
+}
+#reader #audio-toggle { border-radius: var(--control-shape); }
+dialog.editorial-dialog :is(.source-tiles, .format-tiles) button.tile {
+  grid-template-rows: auto auto;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+}
+/* Tonal surfaces keep library and playback actions visually related. */
+#app :is(#session-dock, #listening-reading, .audio-transport, .linked-reader-transport) {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--card-shape);
+}
+#app :is(#session-open, #open-shelf-folder, #activity-open, #reading-shortcut) {
+  border-radius: var(--control-shape);
+  min-block-size: 2.75rem;
+}
+#app :is(.library-tools, .reader-toolbar) { gap: .375rem; }
+#app :is(.reader-toolbar button[aria-pressed="true"], #library-link-mode) {
+  background: var(--highlight);
+  color: var(--text);
+}
+#app :is(#linked-play-toggle, #audio-toggle) {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+dialog.editorial-dialog :is(.dialog-actions button, .link-timing-actions button) {
+  min-block-size: 2.75rem;
+  border-radius: var(--control-shape);
+}
+dialog.editorial-dialog button.tile {
+  inline-size: 100%;
+  aspect-ratio: 1;
+  max-block-size: 7rem;
+  overflow-wrap: anywhere;
+}
+dialog.editorial-dialog .dialog-head .icon-btn { min-inline-size: 2.75rem; min-block-size: 2.75rem; }
+@media (max-width: 430px) {
+  #app .library-tools { gap: .25rem; }
+  #app .library-tools .search-box { flex: 1 1 8rem; min-inline-size: 0; }
+  #app .library-tools .search-box input { min-inline-size: 0; }
+  #app .linked-reader-transport .linked-reader-actions {
+    grid-template-columns: repeat(3, 2.75rem) minmax(0, 1fr) 2.75rem;
+  }
+}
+@media (forced-colors: active) {
+  #app :is(button, input, select):focus-visible,
+  dialog :is(button, input, select):focus-visible { outline-color: Highlight; }
+}
+/* Quick tasks use content-sized dialogs; settings keep their full-height drawers. */
+@media (min-width: 700px) {
+  dialog:is(#library-sort, #reader-navigation, #edit)[open] {
+    inset: 0;
+    margin: auto;
+    block-size: fit-content;
+    max-block-size: calc(100dvh - 2rem);
+  }
+}
+@media (max-width: 699px) {
+  dialog#link-ebook[open] {
+    inset: auto 0 0;
+    inline-size: 100%;
+    block-size: fit-content;
+    max-block-size: calc(100dvh - 1rem);
+    border-radius: var(--sheet-shape) var(--sheet-shape) 0 0;
+  }
+}
+#reader-navigation #book-highlights-open {
+  inline-size: 100%;
+  max-inline-size: none;
+  padding-inline: .75rem;
+  justify-content: flex-start;
+  white-space: normal;
+}
+/* Tonal roles are shared by drawers, chrome and floating playback controls. */
+:root {
+  --paper: #f3f5fa;
+  --surface: #fcfcff;
+  --chrome: #eef0f7;
+  --panel: #e8ebf5;
+  --text: #192133;
+  --muted: #505b71;
+  --line: #c8cfdf;
+  --accent: #354e94;
+  --accent-text: #ffffff;
+  --highlight: #dce5ff;
+  --floating: var(--surface);
+  --floating-ink: var(--text);
+  color: var(--text);
+  background: var(--paper);
+}
+:root[data-theme="dark"] {
+  --paper: #101623;
+  --surface: #182133;
+  --chrome: #202a3e;
+  --panel: #263248;
+  --text: #edf1ff;
+  --muted: #b6c1d8;
+  --line: #43506a;
+  --accent: #b4c6ff;
+  --accent-text: #10244f;
+  --highlight: #334978;
+  --floating: var(--surface);
+  --floating-ink: var(--text);
+  color: var(--text);
+  background: var(--paper);
+}
+dialog.editorial-dialog::backdrop { background: rgb(9 15 29 / .58); }
+#app :is(.library-tools .icon-btn, #settings-btn, .reader-head .icon-btn) {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text);
+}
+#app :is(.library-tools .icon-btn, #settings-btn, .reader-head .icon-btn):disabled { opacity: .48; }
+#app :is(.reader-head, .audio-transport, .linked-reader-transport) {
+  border: 1px solid var(--line);
+}
+#app :is(.reader-heading h1, .reader-head h1) {
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+#app #session-symbol {
+  border-radius: var(--control-shape);
+  background: var(--highlight);
+  color: var(--accent);
+}
+#app .shelf-heading { margin-block-end: 1rem; }
+#app :is(.shelf-location, .linked-reader-transport output) { color: var(--muted); }
+dialog.editorial-dialog .dialog-head { background: var(--surface); }
+dialog.editorial-dialog .dialog-actions {
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+dialog.editorial-dialog :is(.source-tiles, .format-tiles) button.tile {
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+dialog.editorial-dialog :is(.source-tiles, .format-tiles) button.tile[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--highlight);
+}
+#app .search-box {
+  background: var(--surface);
+}
+@media (min-width: 700px) {
+  #app .library-tools .search-box { inline-size: min(45vw, 36rem); flex: 0 1 auto; }
+}
+#app .library-top {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title settings" "tools tools";
+  padding: .5rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--card-shape);
+  pointer-events: auto;
+}
+#library-title {
+  grid-area: title;
+  margin: 0;
+  padding-inline: .5rem;
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 680;
+  letter-spacing: -.035em;
+}
+#settings-btn { grid-area: settings; }
+#app .library-tools { grid-area: tools; }
+#app #shelf-scroll { padding-block-start: 9.2rem; }
+#app #listening-reading {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  max-width: 40rem;
+  background: var(--highlight);
+  padding: .65rem;
+}
+#app #reading-shortcut {
+  grid-column: auto;
+  background: var(--accent);
+  color: var(--accent-text);
+  padding-inline: .75rem;
+}
+#app .album-art {
+  border-radius: var(--sheet-shape);
+  outline: 1px solid var(--line);
+  outline-offset: .4rem;
+}
+#app :is(.audio-transport, .linked-reader-transport) {
+  border-radius: var(--sheet-shape);
+  background: var(--chrome);
+}
+#app .playback-row button:not(.primary) { background: var(--surface); }
+@media (min-width: 700px) {
+  #app .library-top {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "title tools settings";
+    gap: .75rem;
+  }
+  #app .library-tools { justify-content: flex-end; }
+  #app .library-tools .search-box { flex: 1 1 20rem; }
+  #app #shelf-scroll { padding-block-start: 5.65rem; }
+}
+/* Reading chrome, transport and sheets share geometric control groups. */
+#reader .reader-head {
+  min-block-size: 3.75rem;
+  padding-inline: .5rem;
+  background: var(--chrome);
+}
+#reader .reader-heading small { font-weight: 600; }
+#reader .reader-toolbar {
+  padding: .375rem;
+  background: var(--chrome);
+  border-radius: var(--card-shape);
+}
+#reader-progress { block-size: .25rem; background: var(--panel); }
+#reader-progress > span { background: var(--accent); }
+#reader .audio-tools {
+  display: grid;
+  gap: .55rem;
+}
+#reader .audio-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .35rem;
+  padding: .35rem;
+  background: var(--chrome);
+  border: 1px solid var(--line);
+  border-radius: var(--card-shape);
+}
+#reader .audio-actions .primary { margin-inline-start: 0; }
+#reader .audio-transport .seek-control {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .5rem;
+  padding: .25rem .4rem;
+  font-variant-numeric: tabular-nums;
+}
+#reader .playback-row { gap: .5rem; }
+#reader .playback-row button:not(.primary) {
+  min-inline-size: 3.25rem;
+  block-size: 3rem;
+}
+#reader #audio-toggle { inline-size: 4.25rem; block-size: 3.5rem; }
+#reader .linked-reader-transport { padding: .35rem .55rem .25rem; }
+#reader .linked-reader-transport input { min-block-size: 1.5rem; }
+dialog.editorial-dialog .dialog-head {
+  min-block-size: 3.75rem;
+  border-bottom: 1px solid var(--line);
+}
+dialog.editorial-dialog .dialog-head h2, #settings-form > fieldset > legend, #manage-form > fieldset > legend {
+  font-family: inherit;
+  font-weight: 650;
+}
+dialog.editorial-dialog fieldset { border-radius: var(--card-shape); }
+dialog.editorial-dialog :is(.dialog-row-group, .page-jump-options, .detail-card-head) {
+  border-radius: var(--card-shape);
+}
+dialog.editorial-dialog .link-timing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .375rem;
+}
+@media (min-width: 700px) {
+  dialog:is(#book-search, #highlights)[open] {
+    position: fixed;
+    inset: 0 0 0 auto;
+    margin: 0;
+    inline-size: min(100%, 30rem);
+    block-size: 100dvh;
+    max-block-size: 100dvh;
+    border-radius: var(--sheet-shape) 0 0 var(--sheet-shape);
+  }
+  #reader .audio-actions { justify-content: flex-start; }
+  #reader .audio-actions .primary { margin-inline-start: auto; }
+}
+/* Playback sits in one console, with secondary tools below the transport. */
+#reader .audio-tools {
+  grid-template-areas: "transport" "tools";
+  background: var(--surface);
+  padding: .5rem;
+  border-radius: var(--sheet-shape);
+}
+#reader .audio-transport {
+  grid-area: transport;
+  background: var(--highlight);
+  border-color: transparent;
+  padding: .65rem;
+}
+#reader .audio-actions { grid-area: tools; }
+#reader .audio-transport .seek-control {
+  grid-template-columns: 1fr 1fr;
+  grid-template-areas: "track track" "elapsed duration";
+  row-gap: 0;
+}
+#audio-seek { grid-area: track; }
+#audio-current { grid-area: elapsed; }
+#audio-end { grid-area: duration; }
+#reader .playback-row button:not(.primary) {
+  border-color: transparent;
+  border-radius: 1rem;
+}
+#reader #audio-toggle { border-radius: 1.15rem; }
+#reader .album-art {
+  outline: none;
+  padding: .55rem;
+  background: var(--panel);
+  border-radius: var(--sheet-shape);
+}
+#reader .album-art .cover { border-radius: var(--card-shape); }
+#reader .reader-head {
+  min-block-size: 4rem;
+  padding: .45rem .6rem;
+  border: 0;
+  background: var(--panel);
+}
+#reader .reader-head .icon-btn { background: var(--surface); border-color: transparent; }
+#reader .reader-heading { padding-inline: .35rem; }
+#reader .linked-reader-transport {
+  background: var(--chrome);
+  border-radius: var(--card-shape);
+}
+#reader .linked-reader-transport .linked-reader-actions {
+  grid-template-columns: repeat(3, 2.75rem) minmax(0, 1fr) 2.75rem;
+}
+#reader .linked-reader-transport #linked-play-toggle { border-radius: .95rem; }
+#reader .linked-reader-transport #linked-reader-time {
+  background: var(--surface);
+  padding: .2rem .4rem;
+  border-radius: .5rem;
+}
+#reader .reader-toolbar button:has(> span) {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-block-size: 2.75rem;
+  padding-inline: .7rem;
+}
+#reader .reader-toolbar button > svg { inline-size: 1.15rem; block-size: 1.15rem; flex: none; }
+dialog.editorial-dialog :is(.link-timing-actions button, .dialog-row-group button) {
+  text-align: start;
+}
+dialog.editorial-dialog .link-timing-actions button {
+  flex: 1 1 10rem;
+}

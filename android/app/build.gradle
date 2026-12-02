@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application' version '8.13.0'
+}
+def prebuiltWhisper = providers.gradleProperty('prebuiltWhisper').isPresent()
+android {
+    namespace 'it.alessandria.reader'
+    compileSdk 36
+    buildToolsVersion '36.1.0'
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'it.alessandria.reader'
+        minSdk 29
+        targetSdk 35
+        versionCode 57
+        versionName '0.4.48'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        if (!prebuiltWhisper) {
+            externalNativeBuild.cmake.arguments '-DANDROID_STL=c++_static'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    if (prebuiltWhisper) {
+        sourceSets.main.jniLibs.srcDirs = ['../.whisper/jniLibs']
+        packaging.jniLibs.keepDebugSymbols += ['**/libalessandria_whisper.so']
+    } else {
+        externalNativeBuild {
+            cmake {
+                path 'src/main/cpp/CMakeLists.txt'
+                version '3.22.1'
+            }
+        }
+    }
+    androidResources { noCompress 'bin' }
+    sourceSets.main.assets.srcDirs = ['../../reader/dist', '../.whisper/assets']
+}
+tasks.named('preBuild') {
+    doFirst {
+        if (!file('../.whisper/assets/whisper/ggml-tiny-q5_1.bin').isFile()) {
+            throw new GradleException('Run android/prepare-whisper.ps1 before building the APK.')
+        }
+        if (prebuiltWhisper) {
+            ['arm64-v8a', 'x86_64'].each { abi ->
+                if (!file("../.whisper/jniLibs/${abi}/libalessandria_whisper.so").isFile()) {
+                    throw new GradleException("Missing the Whisper library for ${abi}. Run android/build-whisper-wsl.sh.")
+                }
+            }
+        }
+    }
+}

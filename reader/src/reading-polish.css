@@ -1,0 +1,154 @@
+/* Page, chapter and audiobook controls share a single centered reading column. */
+#reader { --reading-width: 48rem; }
+.reader-head {
+  width: min(calc(100% - 1rem), var(--reading-width));
+  margin: .4rem auto;
+  min-height: 3.6rem;
+  padding: .38rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--surface);
+}
+.reader-head .icon-btn, .reader-toolbar .icon-btn, #reader #stop-drawing {
+  width: 2.75rem; height: 2.75rem; color: var(--accent);
+}
+.reader-head .icon-btn[aria-pressed="true"], .reader-toolbar .icon-btn[aria-pressed="true"] { background: var(--highlight); box-shadow: none; }
+#bookmark[aria-pressed="true"] svg { fill: currentColor; }
+#appearance-toggle[aria-expanded="true"] { color: var(--accent); background: var(--highlight); }
+.reader-heading { min-width: 0; flex: 1; }
+.reader-heading small { display: block; color: var(--muted); font-size: .7rem; line-height: 1.15; margin-bottom: .16rem; }
+.reader-heading h1 { font: 600 clamp(1rem, 3vw, 1.35rem)/1.2 Georgia,serif; }
+#reader-progress { width: min(calc(100% - 1.65rem), calc(var(--reading-width) - .6rem)); margin: 0 auto; height: 3px; }
+#reader-progress span { border-radius: 999px; }
+#reader-body { padding: clamp(.65rem, 2.4vw, 1.7rem); }
+.surface:not(.facsimile) { border-radius: .25rem; box-shadow: var(--shadow-soft); }
+.page-text {
+  max-width: 100%; padding: clamp(1.15rem, 5.3vw, 3.65rem);
+  font-size: calc(clamp(1.13rem, 2.5vw, 1.35rem) * var(--text-scale, 1)); line-height: 1.65;
+}
+#reader-body[data-typeface="sans"] .page-text { font-family: system-ui, sans-serif; }
+.epub-heading, .epub-bold { font-weight: 700; }
+.epub-heading { font-size: 1.12em; line-height: .9; }
+.epub-emphasis { font-style: italic; }
+.epub-code { font-family: ui-monospace, monospace; }
+#reader-body.reflow-reader { position: relative; }
+#reader-body:has(.reflow-page) { overflow: hidden; touch-action: none; }
+#reader-body .reflow-page { width: min(100%, var(--reading-width)); overflow: hidden; }
+#reader-body .reflow-page .page-text { min-height: 0; }
+#reader-body .text-measure {
+  position: absolute; inset: 0 auto auto 0; visibility: hidden; pointer-events: none;
+}
+#reading-appearance {
+  width: min(calc(100% - 1rem), var(--reading-width)); margin: .4rem auto 0; padding: .46rem;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem;
+  border: 1px solid var(--line); border-radius: .95rem; background: var(--surface);
+}
+.reading-size, .reading-size-controls, .reading-typeface { display: flex; align-items: center; gap: .2rem; }
+.reading-size { gap: .45rem; padding-inline-start: .35rem; color: var(--muted); font-size: .78rem; font-weight: 650; }
+.reading-size-controls, .reading-typeface { padding: .13rem; background: var(--panel); border-radius: .74rem; }
+.reading-size-controls .icon-btn, .reading-typeface button {
+  height: 2.75rem; min-height: 2.75rem; min-width: 2.75rem; border-radius: .62rem; color: var(--accent);
+}
+#reading-scale { min-width: 2.55rem; text-align: center; font-variant-numeric: tabular-nums; }
+.reading-typeface button {
+  border: 1px solid transparent; padding: .3rem .48rem; background: transparent; font-size: .78rem; font-weight: 650;
+}
+.reading-typeface [data-reading-font="serif"] { font-family: Georgia, serif; }
+.reading-typeface button[aria-pressed="true"] { background: var(--surface); border-color: var(--line); box-shadow: none; }
+.reader-tools:not(.audio-tools) {
+  width: min(calc(100% - 1rem), var(--reading-width)); margin: 0 auto .42rem;
+  padding: .35rem; border: 1px solid var(--line); background: var(--surface); border-radius: 1.03rem;
+}
+.reader-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .12rem; }
+.page-buttons, .reader-tool-actions { display: flex; align-items: center; gap: .08rem; min-width: 0; }
+#page-position {
+  padding: .3rem .38rem; min-height: 2.75rem; min-width: min(4.35rem, 17vw);
+  color: var(--accent); background: var(--panel); border-color: transparent; border-radius: .67rem;
+  font-size: clamp(.7rem, 2.4vw, .86rem); font-weight: 680; white-space: nowrap;
+  font-variant-numeric: tabular-nums; text-align: center;
+}
+#reader #toggle-tools, #reader #stop-drawing { background: var(--panel); border: 1px solid var(--line); border-radius: .75rem; }
+#reader #tray-panel {
+  padding: .22rem; box-shadow: none; border-radius: .78rem;
+  align-items: end; gap: .3rem;
+  background: linear-gradient(0deg, var(--chrome) 0 62%, transparent 62%);
+}
+#ink-tools { flex: 1; gap: .22rem .65rem; min-width: 0; align-items: end; }
+.ink-instruments, .ink-adjustments { display: flex; align-items: center; justify-content: center; gap: .22rem; }
+.ink-adjustments { flex: 0 0 auto; min-height: 2.75rem; }
+#reader #ink-tools .instrument {
+  flex: 0 0 auto; width: clamp(3.1rem, 9vmin, 4.4rem); height: clamp(6rem, 13vmin, 7.85rem);
+  border: 1px solid transparent; border-radius: .7rem;
+}
+#reader #ink-tools .instrument svg {
+  width: calc(100% - .3rem); height: calc(100% - .98rem); bottom: .38rem; left: .15rem;
+  transform: scale(var(--tool-scale, 1)); pointer-events: auto;
+}
+#reader #ink-tools #eraser-tool { --tool-scale: .9; }
+#reader #ink-tools .instrument[aria-pressed="true"] { background: transparent; box-shadow: none; }
+#reader #ink-tools .instrument[aria-pressed="true"] svg {
+  transform: translateY(-1rem) scale(calc(var(--tool-scale, 1) * 1.08));
+  filter: drop-shadow(2px 4px 3px #201a154d);
+}
+#reader #ink-tools .instrument[aria-pressed="true"]::after {
+  content: ""; position: absolute; inset: auto calc(50% - .36rem) .28rem;
+  height: .27rem; border-radius: 999px; background: var(--accent);
+}
+#reader .color-well { width: 2rem; height: 2rem; }
+.page-jump-number { display: flex; gap: .35rem; align-items: center; }
+#reader-navigation .page-jump-number #jump-page { width: 4.5rem; text-align: start; }
+#reader-navigation .page-jump-number { white-space: nowrap; }
+
+/* The transport stays fixed while artwork, transcript and progress scroll. */
+#reader[data-kind="audio"] #reader-body { display: flex; flex-direction: column; align-items: stretch; }
+.album-art {
+  width: min(82%, 20rem); flex: 1 0 auto; align-content: center;
+  margin: 0 auto; padding: .25rem 0 .65rem;
+}
+.album-art .cover { width: 100%; border-radius: 1.45rem; box-shadow: var(--shadow-soft); }
+.transcript { width: min(100%, var(--reading-width)); margin: 0 auto; }
+.transcription-card {
+  margin: 0 auto .78rem; background: var(--panel); border: 1px solid var(--line); border-radius: 1.15rem;
+}
+.segment { padding: .7rem .45rem; }
+.segment .timestamp { align-self: start; color: var(--accent); background: var(--chrome); border-radius: .6rem; font-size: .74rem; }
+#reader .music-controls {
+  width: min(calc(100% - 1rem), var(--reading-width)); margin: 0 auto .42rem;
+  padding: .45rem; background: var(--surface); border: 1px solid var(--line); border-radius: 1.15rem;
+}
+.audio-actions {
+  display: flex; align-items: center; gap: .38rem; flex-wrap: wrap;
+  padding: 0 0 .44rem;
+}
+.audio-actions button, .audio-actions select {
+  border-radius: .7rem; min-height: 2.65rem; padding: .4rem .62rem; font-weight: 620; font-size: .76rem; max-width: 100%;
+}
+.audio-actions .primary { margin-inline-start: auto; }
+.audio-transport { padding: .35rem .6rem .4rem; border-radius: .85rem; background: var(--panel); }
+.seek-control { min-height: 1.95rem; }
+.seek-control output { min-width: 2.25rem; color: var(--muted); line-height: 1.1; }
+.seek-control output:last-child { text-align: right; }
+.seek-control input { min-width: 0; min-height: 1.7rem; }
+.playback-row { gap: clamp(.6rem, 5vw, 1.5rem); margin: .16rem 0; }
+.playback-row button { display: inline-flex; gap: .24rem; align-items: center; justify-content: center; }
+.playback-row button:not(.primary) { min-width: 4.1rem; border: 1px solid var(--line); }
+.playback-row button svg { width: 1.1rem; height: 1.1rem; }
+#reader #audio-toggle { width: 3.35rem; height: 3.35rem; border-radius: 1.15rem; padding: 0; }
+#reader #audio-toggle svg { width: 1.4rem; height: 1.4rem; }
+#audio-next svg { transform: scaleX(-1); }
+
+@media (max-width: 370px) {
+  .audio-actions { gap: .25rem; }
+  .audio-actions button, .audio-actions select { font-size: .7rem; padding-inline: .42rem; }
+  .reader-toolbar .icon-btn { width: clamp(1.9rem, 10.7vw, 2.62rem); --icon-size: 1.12rem; }
+  .reader-head { gap: .15rem; }
+  .reading-size { padding-inline-start: .15rem; }
+}
+
+@media (max-width: 300px) {
+  #reader #ink-tools .instrument { width: 2.75rem; }
+}
+
+@media (max-height: 440px) {
+  #reader #ink-tools .instrument { height: 5.15rem; }
+}
