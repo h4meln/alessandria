@@ -142,3 +142,5 @@
 ::highlight(timing-unavailable-text) { color: color-mix(in srgb, var(--text) 64%, var(--surface)); }
 :root[data-theme="dark"] ::highlight(timing-estimated-text) { color: color-mix(in srgb, var(--text) 72%, var(--surface)); }
 :root[data-theme="dark"] ::highlight(timing-unavailable-text) { color: color-mix(in srgb, var(--text) 58%, var(--surface)); }
+
+::highlight(timing-confirmed-text) { color: var(--text); }

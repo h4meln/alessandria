@@ -640,7 +640,7 @@ export function guideNarration(text, transcript) {
 
 // Look for a sparse section ahead of the listener. Word density is only
 // evidence of coverage; the probe must still match the script independently.
-export function narrationAhead(cues, position, duration, horizon = 90, lead = 10) {
+export function narrationAhead(cues, position, duration, horizon = 90, lead = 10, eligible = () => true) {
   const size = 8;
   const end = Math.min(duration, position + horizon);
   let index = 0;
@@ -656,6 +656,31 @@ export function narrationAhead(cues, position, duration, horizon = 90, lead = 10
       if (!cues[index].estimated && (cues[index].confidence ?? 1) >= .7) count++;
       index++;
     }
-    if (count < 8) return start + size / 2;
+    const center = start + size / 2;
+    if (count < 8 && eligible(center)) return center;
   }
+}
+
+export function verifyNarrationWindow(text, transcript, matched) {
+  const first = matched[0];
+  const last = matched.at(-1);
+  if (!first || !last || matched.length < 12) return;
+  const expected = tokens(text.slice(first.offset, last.endOffset)).map(token => token.word);
+  const heard = transcript.flatMap(segment => (segment.words?.length ? segment.words : [segment])
+    .flatMap(interval => intervalWords(interval)))
+    .filter(word => {
+      const middle = (word.start + word.end) / 2;
+      return middle >= first.start && middle <= last.end;
+    }).map(token => token.word);
+  if (expected.length < 12 || heard.length < 12 || expected.length > 512 || heard.length > 512) return;
+  let previous = Uint16Array.from({ length: heard.length + 1 }, (_, index) => index);
+  let current = new Uint16Array(heard.length + 1);
+  for (const [i, word] of expected.entries()) {
+    current[0] = i + 1;
+    for (const [j, spoken] of heard.entries()) {
+      current[j + 1] = Math.min(previous[j + 1] + 1, current[j] + 1, previous[j] + Number(word !== spoken));
+    }
+    [current, previous] = [previous, current];
+  }
+  return { errorRate: previous[heard.length] / expected.length, words: expected.length };
 }

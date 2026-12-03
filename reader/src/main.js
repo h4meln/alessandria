@@ -19,7 +19,7 @@ import { importItems, epubPages, epubCover, plainPages, imageBlob, extension, is
 import { attachInk } from './ink.js';
 import { interfaceHtml, formatOptions, sortOptions, icon, iconButton, pageTools, readingAppearance } from './interface.js';
 import { transcribeOnDevice } from './device-transcription.js';
-import { matchAudiobook, timedPassageWords, alignTimedWords, orderedCues, narrationClock, adaptiveSampling, assessAudioSample, createTimedWordAligner, estimateNarrationGap, calibrateWindow, guideNarration, narrationAhead } from './audiobook-alignment.js';
+import { matchAudiobook, timedPassageWords, alignTimedWords, orderedCues, narrationClock, adaptiveSampling, assessAudioSample, createTimedWordAligner, estimateNarrationGap, calibrateWindow, guideNarration, narrationAhead, verifyNarrationWindow } from './audiobook-alignment.js';
 import { packShelves, shelfGestures } from './shelf.js';
 import { groupLibrary, attachFolderPaging } from './folder-shelves.js';
 import { createBookSearch, revealBookMatch } from './book-search.js';
@@ -2448,6 +2448,8 @@ async function setupReaderFollow(state, audiobook) {
   let liveCheck;
   let lastAhead;
   let tryLive = false;
+  const weakChecks = new Map();
+  const checkBucket = time => Math.floor(time / 12);
   automatic.setAttribute('aria-pressed', String(autoSync));
   automatic.onclick = () => {
     autoSync = !autoSync;
@@ -2538,6 +2540,18 @@ async function setupReaderFollow(state, audiobook) {
       const exact = orderedCues(alignTimedWords(text, segments));
       const guided = (capture || ahead) && exact.length < 24 ? guideNarration(text, segments) : [];
       const recognized = guided.length > exact.length ? guided : exact;
+      const evidence = verifyNarrationWindow(text, segments, recognized);
+      if (!evidence || evidence.errorRate > .25) {
+        const description = evidence
+          ? `Speech and ebook differ in this clip (${Math.round(evidence.errorRate * 100)}% word error).`
+          : 'Too little matching speech to verify this clip.';
+        if (background) {
+          weakChecks.set(checkBucket(center), performance.now() + 90000);
+          if (weakChecks.size > 64) weakChecks.delete(weakChecks.keys().next().value);
+          automatic.title = description;
+        }
+        throw new Error(description);
+      }
       const playbackCues = (originalLink.repairWindows ?? []).filter(window => window.live).flatMap(window => window.cues);
       const measured = ahead ? playbackCues : alignTimedWords(text, transcript);
       const correction = opening?.start ?? calibrateWindow(recognized, measured);
@@ -2571,6 +2585,8 @@ async function setupReaderFollow(state, audiobook) {
       catch (error) { if (audiobook.ebookLink === revision) audiobook.ebookLink = originalLink; throw error; }
       sync();
       if (ahead) tryLive = false;
+      weakChecks.delete(checkBucket(center));
+      automatic.title = '';
       if (!background) notice('Timing refined for this passage.', false, 2200);
     } catch (error) {
       if (ahead && !run.signal.aborted && error.name !== "AbortError") tryLive = true;
@@ -2741,10 +2757,100 @@ async function setupReaderFollow(state, audiobook) {
   }
 
   function clearConfidence() {
+    globalThis.CSS?.highlights?.delete('timing-confirmed-text');
     globalThis.CSS?.highlights?.delete('timing-estimated-text');
     globalThis.CSS?.highlights?.delete('timing-unavailable-text');
     confidenceSurfaces = [];
   }
+
+  function confirmedCue(cue) {
+    return cue && !cue.estimated && (cue.confidence ?? 1) >= .7;
+  }
+
+  function sentenceConfidence(segment, first) {
+    for (const word of segment.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu)) {
+      const start = first + word.index;
+      const end = start + word[0].length;
+      const cue = cues[lastStartedIndex(cues, start, item => item.offset)];
+      if (!confirmedCue(cue) || cue.endOffset < end) return false;
+    }
+    return true;
+  }
+
+  function timingAtOffset(offset) {
+    const index = lastStartedIndex(cues, offset, cue => cue.offset);
+    const before = cues[index];
+    if (before && offset < before.endOffset) return before.start;
+    const after = cues[index + 1];
+    return estimateNarrationGap(speech, before, after, speech.unitsAt(offset), 'time', silence);
+  }
+
+  function nextUnverifiedSentence(attempted) {
+    const currentTime = audioElement.currentTime;
+    const spoken = offsetAtTime(currentTime) ?? cues[0]?.offset;
+    if (!sentenceSegmenter || !Number.isFinite(spoken)) return { incomplete: true };
+    const firstSection = lastStartedIndex(starts, spoken, value => value);
+    const firstPage = displayFor(state, firstSection, spoken - starts[firstSection]);
+    const stopPage = firstPage + 3;
+    const boundary = state.displayPages?.[stopPage];
+    const end = boundary ? starts[boundary.section] + boundary.start
+      : state.displayPages ? text.length : starts[stopPage] ?? text.length;
+    let incomplete = false;
+    for (let section = firstSection; section < starts.length && starts[section] < end; section++) {
+      const base = starts[section];
+      for (const { index, segment } of sentenceSegmenter.segment(text.slice(base, starts[section + 1] ?? text.length))) {
+        const first = base + index;
+        if (first >= end) break;
+        if (first + segment.length <= spoken || sentenceConfidence(segment, first)) continue;
+        incomplete = true;
+        const center = timingAtOffset(first + segment.length / 2);
+        if (Number.isFinite(center) && center >= currentTime - 6 &&
+          attempted.every(previous => Math.abs(previous - center) >= 10)) return { center, incomplete };
+      }
+    }
+    return { incomplete };
+  }
+
+  let preparing = false;
+  let estimatesAt;
+  state.prepareLinkedPlayback = async () => {
+    if (preparing) return;
+    if (!autoSync || automatic.hidden || estimatesAt === audioElement.currentTime) {
+      estimatesAt = undefined;
+      await audioElement.play();
+      return;
+    }
+    const original = audioElement.currentTime;
+    const status = $('linked-preparation');
+    const attempted = [];
+    preparing = true;
+    status.hidden = false;
+    try {
+      for (let i = 0; i < 6; i++) {
+        if (active !== state || audioElement.currentTime !== original || !audioElement.paused) return;
+        refreshTimings();
+        const { center, incomplete } = nextUnverifiedSentence(attempted);
+        if (!incomplete) {
+          status.hidden = true;
+          await audioElement.play();
+          return;
+        }
+        if (center === undefined || refine.disabled || jobs.has(audiobook.id) || alignmentJobs.has(audiobook.id)) break;
+        status.textContent = `Preparing the next three pages · check ${i + 1} of 6`;
+        attempted.push(center);
+        await refine.onclick(center);
+      }
+      if (active !== state || audioElement.currentTime !== original || !audioElement.paused) return;
+      refreshTimings();
+      if (!nextUnverifiedSentence([]).incomplete) {
+        status.hidden = true;
+        await audioElement.play();
+        return;
+      }
+      estimatesAt = original;
+      status.textContent = 'Some sentences are still grey. Press Play again to continue with estimates.';
+    } finally { preparing = false; }
+  };
 
   function paintConfidence() {
     if (!sentenceSegmenter || !globalThis.Highlight || !CSS.highlights || pdfSections) return;
@@ -2752,6 +2858,8 @@ async function setupReaderFollow(state, audiobook) {
     if (elements.length === confidenceSurfaces.length && elements.every((el, i) => el === confidenceSurfaces[i])) return;
     clearConfidence();
     confidenceSurfaces = elements;
+    const confirmedWords = new Highlight();
+    confirmedWords.priority = 1;
     const estimates = new Highlight();
     const unavailable = new Highlight();
     for (const [i, element] of elements.entries()) {
@@ -2768,16 +2876,16 @@ async function setupReaderFollow(state, audiobook) {
         const last = first + segment.length;
         if (last <= pageStart) continue;
         if (first >= pageEnd) break;
-        const wordCount = [...segment.matchAll(/[\p{L}\p{N}]+/gu)].length;
-        if (!wordCount) continue;
-        const cueIndex = lastStartedIndex(cues, first, cue => cue.offset);
-        let cursor = cueIndex >= 0 && cues[cueIndex].offset === first ? cueIndex : cueIndex + 1;
-        let confirmed = 0;
-        for (; cursor < cues.length && cues[cursor].offset < last; cursor++) {
+        if (sentenceConfidence(segment, first)) continue;
+        let cursor = Math.max(0, lastStartedIndex(cues, Math.max(first, pageStart), cue => cue.offset));
+        let confirmed = false;
+        for (; cursor < cues.length && cues[cursor].offset < Math.min(last, pageEnd); cursor++) {
           const cue = cues[cursor];
-          if (!cue.estimated && (cue.confidence ?? 1) >= .7) confirmed++;
+          if (!confirmedCue(cue) || cue.offset < first || cue.endOffset <= pageStart) continue;
+          confirmed = true;
+          const range = offsets.range(Math.max(cue.offset, pageStart) - pageStart, Math.min(cue.endOffset, pageEnd) - pageStart);
+          if (range) confirmedWords.add(range);
         }
-        if (confirmed >= Math.ceil(wordCount * .8)) continue;
         const mid = (first + last) / 2;
         const before = lastStartedIndex(cues, mid, cue => cue.offset);
         const measuredNearby = Number.isFinite(estimateNarrationGap(
@@ -2788,6 +2896,7 @@ async function setupReaderFollow(state, audiobook) {
     }
     CSS.highlights.set('timing-estimated-text', estimates);
     CSS.highlights.set('timing-unavailable-text', unavailable);
+    CSS.highlights.set('timing-confirmed-text', confirmedWords);
   }
 
   function highlight(word, section, page, estimated = false) {
@@ -2809,7 +2918,7 @@ async function setupReaderFollow(state, audiobook) {
     const range = element && textOffsets(element).range(relative - start, end - start);
     if (range && globalThis.Highlight && CSS.highlights) {
       const current = new Highlight(range);
-      current.priority = 1;
+      current.priority = 2;
       CSS.highlights.set(name, current);
       highlighted = { word, surface, name };
     }
@@ -2927,6 +3036,8 @@ async function setupReaderFollow(state, audiobook) {
     if (following) setBrowsing(true);
   };
   const onSeeking = () => {
+    estimatesAt = undefined;
+    if ($('linked-preparation')) $('linked-preparation').hidden = true;
     nextLiveCheck = 0;
     lastAhead = undefined;
     tryLive = false;
@@ -2970,14 +3081,16 @@ async function setupReaderFollow(state, audiobook) {
       const horizon = Number.isFinite(boundaryTime) && boundaryTime > position
         ? Math.max(18, Math.min(120, boundaryTime - position)) : 90;
       const lead = ctcEnabled && !ctcToggle.hidden ? 22 : 10;
-      const center = narrationAhead(cues, position, audioElement.duration, Math.max(horizon, lead + 8), lead);
+      const center = narrationAhead(cues, position, audioElement.duration, Math.max(horizon, lead + 8), lead,
+        target => performance.now() >= (weakChecks.get(checkBucket(target)) ?? 0)
+          && (lastAhead === undefined || Math.abs(lastAhead - target) >= 16));
       const current = cues[lastStartedIndex(cues, position)];
       const currentUncertain = !current || current.estimated || position - current.end > 2;
       if (tryLive && currentUncertain) {
         tryLive = false;
         nextLiveCheck = position + 32;
         refine.onclick("automatic");
-      } else if (center !== undefined && (lastAhead === undefined || Math.abs(lastAhead - center) >= 16)) {
+      } else if (center !== undefined) {
         lastAhead = center;
         nextLiveCheck = position + 16;
         refine.onclick(center);
@@ -2988,6 +3101,7 @@ async function setupReaderFollow(state, audiobook) {
     frame = requestAnimationFrame(tick);
   }
   const onPlay = () => {
+    if ($('linked-preparation')) $('linked-preparation').hidden = true;
     clearCorrection();
     if (frame === undefined) frame = requestAnimationFrame(tick);
   };
@@ -3208,11 +3322,14 @@ function installLinkedTransport(state, book) {
     ${iconButton('linked-skip-next', 'undo', 'Forward 15 seconds')}
     <output id="linked-reader-time"></output>
     ${iconButton('linked-reader-options', 'more', 'Audiobook link and timing')}
-  </div><input id="linked-reader-seek" type="range" min="0" max="0" step=".1" value="0" aria-label="Audiobook position">`;
+  </div><input id="linked-reader-seek" type="range" min="0" max="0" step=".1" value="0" aria-label="Audiobook position"><p id="linked-preparation" role="status" hidden></p>`;
   $('reader-top-overlay').querySelector('.reader-head').after(panel);
   const play = $('linked-play-toggle');
   const seek = $('linked-reader-seek');
-  play.onclick = () => window.playbackCommand('toggle');
+  play.onclick = () => {
+    if (audioElement.paused && state.prepareLinkedPlayback) state.prepareLinkedPlayback().catch(report);
+    else window.playbackCommand('toggle');
+  };
   $('linked-skip-back').onclick = () => window.playbackCommand('back');
   $('linked-skip-next').onclick = () => window.playbackCommand('forward');
   $('linked-reader-options').onclick = () => openLinkEditor(book);

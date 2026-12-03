@@ -402,3 +402,11 @@ dialog.editorial-dialog :is(.link-timing-actions button, .dialog-row-group butto
 dialog.editorial-dialog .link-timing-actions button {
   flex: 1 1 10rem;
 }
+
+
+#linked-preparation {
+  margin: .25rem .25rem .45rem;
+  color: var(--muted);
+  font-size: .75rem;
+  line-height: 1.35;
+}
