@@ -316,7 +316,7 @@ function showShelfRows(layout) {
 function cover(book, coverUrls) {
   const art = document.createElement('span');
   art.className = 'cover';
-  art.style.setProperty('--cover', book.color);
+  art.style.setProperty('--cover', book.color || 'var(--binding, #504158)');
   if (book.cover) {
     const image = document.createElement('img');
     image.alt = '';
