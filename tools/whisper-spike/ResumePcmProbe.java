@@ -13,7 +13,7 @@ public final class ResumePcmProbe {
         Constructor<?> ctor = type.getDeclaredConstructors()[0];
         ctor.setAccessible(true);
         ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-        WhisperEngine.Progress progress = ignored -> { if (pcm.size() > 0) throw new IOException("captured"); };
+        WhisperEngine.Progress progress = ignored -> { if (!targeted && pcm.size() > 0) throw new IOException("captured"); };
         Object window = ctor.newInstance(0L, "", 1, progress, (java.util.function.Consumer<org.json.JSONObject>) s -> {}, checkpoint);
         for (String name : new String[]{"replay","processed","clipPcm"}) {
             Field field = type.getDeclaredField(name);
@@ -44,7 +44,11 @@ public final class ResumePcmProbe {
             byte[] sequential = capture(audio, sample, null, false);
             byte[] resumed = capture(audio, sample, checkpoint, false);
             byte[] clip = capture(audio,sample,null,true);
-            if (clip.length < 23*32000 || !Arrays.equals(clip,Arrays.copyOf(sequential,clip.length)))
+            // The Android codec pads its last output frame when it receives EOS.
+            // Compare all earlier samples against uninterrupted decoding.
+            int interior = clip.length - 2 * 16000 / 25;
+            if (clip.length < 23*32000 || sequential.length < interior ||
+                    !Arrays.equals(clip, 0, interior, sequential, 0, interior))
                 throw new AssertionError("Targeted window differs from the sequential audio clock");
             if (!Arrays.equals(sequential, resumed)) {
                 if (args.length > 3 && args[3].equals("diagnose")) {
