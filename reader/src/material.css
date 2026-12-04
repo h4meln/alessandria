@@ -603,13 +603,13 @@ dialog.editorial-dialog .link-timing-actions button {
 }
 .inspection-face.inspection-spine { border-radius: .24rem .24rem .18rem .18rem; }
 #shelves .shelf::before {
-  height: .9rem;
+  height: 1.05rem;
   bottom: -.4rem;
   transform: translateZ(14px);
   border-radius: .12rem .12rem .22rem .22rem;
   background: linear-gradient(#cda47b75 0 14%, transparent 14% 48%, #2f1e15ba 50%),
     repeating-linear-gradient(3deg, #866045 0 2px, #79583e 3px 5px, #997050 7px 10px);
-  box-shadow: 0 .28rem .4rem #0005, inset 0 1px #e6bd8b55;
+  box-shadow: 0 .22rem .2rem #170e0a77, 0 .65rem .8rem -.35rem #140c0ab0, inset 0 1px #e6bd8b80;
 }
 #shelves .shelf::after {
   content: "";
@@ -624,6 +624,13 @@ dialog.editorial-dialog .link-timing-actions button {
   pointer-events: none;
 }
 .shelf-location { flex: 1; }
+.inspection-face:is(.inspection-front,.inspection-back)::before {
+  content: ""; position: absolute; inset: 0 auto 0 3%; width: 4%; z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, #170f1555 45%, #fff3 85%, transparent);
+}
+#shelves .shelf-stack:has(.book-extracted) { z-index: 6; }
+#shelves .book { touch-action: pan-y pinch-zoom; }
 #shelf-view-open { flex: none; }
 #shelf-view { width: min(94vw, 23rem); }
 .shelf-view-controls { display: grid; gap: .5rem; padding: 1rem; }

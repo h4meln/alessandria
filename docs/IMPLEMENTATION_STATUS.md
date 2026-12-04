@@ -23,3 +23,9 @@ In a captured two-hour passage on page 101, 28 acoustic anchors synchronized the
 
 Tapping “megalopoli” previously sought to 7227.89 seconds. In build 115 the same touch sought to 7227.61, about 63 ms before the measured onset. “Rabbia” sought to 3610.846, about 13 ms after its onset. Each tap generated one seek. The estimated “favoloso” tap started playback immediately, and its captured output began with that word. Approximate timestamps and bounded lead-in remain distinct from verified acoustic onsets.
 At one hour on page 52, the same capture procedure found 26 clock anchors and 15 exact midpoint highlights out of 28 checked words. Both samples used acoustic recognition of tablet output. Neither is a whole-book accuracy estimate.
+
+## Reader and shelf checks on 0.4.105
+
+On the Xiaomi tablet, comparing the displayed word to independently decoded Italian audio at word midpoints yielded 21 exact matches across 28 observations near one hour and 23 across 26 near two hours. Edition differences and recognition errors can affect these counts. These samples do not establish whole-book accuracy. The sequential DUNE job had processed over six hours at test time.
+
+At a narrow spine boundary, Android initially delivered the drag to the adjacent book. On build 118 the same coordinate extracted the visually touched book to full extension, release opened its details, and a vertical gesture left details closed. Desktop Chromium layout checks covered widths from 360 through 1600 CSS pixels.

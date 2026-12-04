@@ -64,8 +64,11 @@
 .book.book-extracted .inspection-model {
   pointer-events: auto;
   touch-action: none;
-  transform: translate3d(calc(-50% + var(--peek-shift, 0px) + var(--pull-x, 0px)),
-    calc(-1.05rem + var(--pull-y, 0px)), calc(68px + var(--pull-z, 0px))) rotateX(-5deg) rotateY(11deg);
+  --extension: 1;
+  transform: translate3d(calc(-50% + var(--peek-shift, 0px) * var(--extension)),
+    calc(-.7rem * var(--extension)), calc((var(--cover-width) + 24px) * var(--extension)))
+    rotateY(calc(90deg - (90deg + var(--shelf-yaw, -13deg)) * var(--extension)))
+    rotateX(calc(7deg * var(--extension)));
 }
 .book.book-extracted .inspection-model { transition-duration: .2s; }
 .book.book-pulling .inspection-model { transition: none; }

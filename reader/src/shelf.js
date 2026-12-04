@@ -73,7 +73,7 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
     preview();
     const extracted = shelves.querySelector('.book-extracted');
     extracted?.classList.remove('book-extracted', 'book-pulling');
-    for (const property of ['--pull-x', '--pull-y', '--pull-z']) extracted?.style.removeProperty(property);
+    extracted?.style.removeProperty('--extension');
   }
 
   function update() {
@@ -88,13 +88,12 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
   let hold;
   let suppressClick = false;
   let openTimer;
-  const within = (value, limit) => Math.max(-limit, Math.min(limit, value));
-
-  function startPull() {
+  function startPull(dragging = false) {
     if (!contact?.book.isConnected || contact.pulling) return;
     contact.pulling = suppressClick = true;
     cancelFolderSwipe(contact.id);
     preview();
+    if (dragging) contact.book.classList.add('book-pulling');
     contact.book.dispatchEvent(new Event('shelfextract'));
     contact.book.setPointerCapture?.(contact.id);
   }
@@ -103,10 +102,17 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
     clearTimeout(hold);
     const gesture = contact;
     contact = undefined;
-    if (!gesture?.pulling) return;
+    if (!gesture) return;
+    if (!gesture.pulling) {
+      if (open && gesture.retargeted) {
+        suppressClick = true;
+        gesture.book.dispatchEvent(new Event('shelfopen'));
+      }
+      return;
+    }
     const { book } = gesture;
     book.classList.remove('book-pulling');
-    for (const property of ['--pull-x', '--pull-y', '--pull-z']) book.style.removeProperty(property);
+    book.style.removeProperty('--extension');
     if (!open) {
       book.classList.remove('book-extracted');
       return;
@@ -117,29 +123,31 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
   }
 
   document.addEventListener('pointerdown', event => {
+    if (!event.isPrimary) return;
     clearTimeout(openTimer);
     release();
     suppressClick = false;
     if (!event.isPrimary || event.pointerType !== 'touch' || !shelves.contains(event.target)) return;
-    const book = event.target.closest('.book');
-    if (!book) return;
-    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, book, pulling: false };
-    hold = setTimeout(startPull, 220);
+    // Android expands nearby tap targets. Resolve narrow spines at the actual finger coordinate.
+    const book = document.elementFromPoint(event.clientX, event.clientY)?.closest('.book');
+    if (!book || !shelves.contains(book)) return;
+    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, book, pulling: false,
+      retargeted: book !== event.target.closest('.book') };
+    hold = setTimeout(startPull, 160);
   }, true);
   document.addEventListener('pointermove', event => {
     if (contact?.id !== event.pointerId) return;
     const dx = event.clientX - contact.x;
     const dy = event.clientY - contact.y;
     if (!contact.pulling) {
-      if (Math.hypot(dx, dy) < 8) return;
+      if (Math.hypot(dx, dy) < 6) return;
       clearTimeout(hold);
       if (Math.abs(dx) <= Math.abs(dy) * 1.25) { release(); return; }
-      startPull();
+      startPull(true);
     }
-    contact.book.classList.add('book-pulling');
-    contact.book.style.setProperty('--pull-x', `${within(dx * .65, 75)}px`);
-    contact.book.style.setProperty('--pull-y', `${within(dy * .7, 45)}px`);
-    contact.book.style.setProperty('--pull-z', `${Math.min(42, Math.hypot(dx, dy) * .3)}px`);
+    if (contact.book.classList.contains('book-pulling')) {
+      contact.book.style.setProperty('--extension', String(Math.min(1, Math.abs(dx) / 44)));
+    }
   });
   document.addEventListener('touchmove', event => {
     if (contact?.pulling && event.cancelable) event.preventDefault();
