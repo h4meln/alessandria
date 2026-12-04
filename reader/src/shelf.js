@@ -87,10 +87,11 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
   let contact;
   let hold;
   let suppressClick = false;
-  let openTimer;
+  let settling;
   function startPull(dragging = false) {
     if (!contact?.book.isConnected || contact.pulling) return;
     contact.pulling = suppressClick = true;
+    contact.extension = dragging ? 0 : 1;
     cancelFolderSwipe(contact.id);
     preview();
     if (dragging) contact.book.classList.add('book-pulling');
@@ -112,26 +113,39 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
     }
     const { book } = gesture;
     book.classList.remove('book-pulling');
+    const opening = open && gesture.extension >= .8;
+    const model = book.querySelector('.inspection-model');
+    const from = getComputedStyle(model).transform;
     book.style.removeProperty('--extension');
-    if (!open) {
-      book.classList.remove('book-extracted');
-      return;
-    }
-    openTimer = setTimeout(() => {
-      if (book.isConnected && !document.querySelector('dialog[open]')) book.dispatchEvent(new Event('shelfopen'));
-    }, 0);
+    book.classList.toggle('book-extracted', opening);
+    const finish = () => {
+      if (opening && book.isConnected && !document.querySelector('dialog[open]')) book.dispatchEvent(new Event('shelfopen'));
+    };
+    if (!open || matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
+    // Set the destination pose without a competing CSS transition; add a small
+    // downward acceleration and a damped rebound in the model's parent space.
+    model.style.transition = 'none';
+    const to = getComputedStyle(model).transform;
+    settling = model.animate([
+      { transform: from, easing: 'cubic-bezier(.25,.02,.75,.52)' },
+      { transform: 'translateY(3px) ' + to, offset: .68, easing: 'ease-out' },
+      { transform: 'translateY(-1px) ' + to, offset: .84, easing: 'ease-in' },
+      { transform: to },
+    ], { duration: opening ? 180 : 220 });
+    model.style.removeProperty('transition');
+    settling.onfinish = finish;
   }
 
   document.addEventListener('pointerdown', event => {
     if (!event.isPrimary) return;
-    clearTimeout(openTimer);
+    settling?.cancel();
     release();
     suppressClick = false;
     if (!event.isPrimary || event.pointerType !== 'touch' || !shelves.contains(event.target)) return;
     // Android expands nearby tap targets. Resolve narrow spines at the actual finger coordinate.
     const book = document.elementFromPoint(event.clientX, event.clientY)?.closest('.book');
     if (!book || !shelves.contains(book)) return;
-    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, book, pulling: false,
+    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, book, pulling: false,
       retargeted: book !== event.target.closest('.book') };
     hold = setTimeout(startPull, 160);
   }, true);
@@ -143,11 +157,17 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
       if (Math.hypot(dx, dy) < 6) return;
       clearTimeout(hold);
       if (Math.abs(dx) <= Math.abs(dy) * 1.25) { release(); return; }
+      contact.direction = Math.sign(dx);
       startPull(true);
     }
-    if (contact.book.classList.contains('book-pulling')) {
-      contact.book.style.setProperty('--extension', String(Math.min(1, Math.abs(dx) / 44)));
-    }
+    const delta = event.clientX - contact.lastX;
+    if (!delta) return;
+    // After a stationary hold the book is already out, so either first motion pushes it back.
+    contact.direction ??= -Math.sign(delta);
+    contact.extension = Math.max(0, Math.min(1, contact.extension + delta * contact.direction / 44));
+    contact.lastX = event.clientX;
+    contact.book.classList.add('book-pulling');
+    contact.book.style.setProperty('--extension', String(contact.extension));
   });
   document.addEventListener('touchmove', event => {
     if (contact?.pulling && event.cancelable) event.preventDefault();

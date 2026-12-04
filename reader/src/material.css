@@ -789,3 +789,28 @@ dialog.editorial-dialog .link-timing-actions button {
 .appearance-heading { padding-bottom:.3rem; border-bottom:1px solid var(--line); }
 #reading-appearance .reading-typeface button[aria-pressed="true"] { color:var(--accent); background:var(--highlight); }
 #reading-appearance select { min-height:2.6rem; padding-inline:.55rem; border-radius:.75rem; }
+
+/* Library, reader and sheets share a tonal hierarchy and tactile controls. */
+#app .library-tools .search-box, #app #reading-shortcut, #empty #first-import {
+  border-radius: 2rem;
+}
+#app #listening-reading:not([hidden]) {
+  border-inline-start: .22rem solid var(--accent); padding-block: .6rem;
+}
+#app #resume-caption, #activity-panel .reading-activity-actions, #jobs-panel .activity-group h3 {
+  font-variant-numeric: tabular-nums;
+}
+dialog.editorial-dialog .dialog-head { padding-block: .65rem; }
+dialog.editorial-dialog .dialog-head .icon-btn { border-radius: 50%; }
+#activity-panel .reading-activity-row, #jobs-panel .work-row {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 1.15rem .65rem 1.15rem .65rem;
+}
+#activity-panel .reading-activity-resume { min-height: 3rem; }
+#reader .reader-tool-actions button, #reader .playback-row md-icon-button {
+  touch-action: manipulation;
+}
+.inspection-face.inspection-fore .inspection-leaves {
+  border-inline: 1px solid #60472e66;
+  box-shadow: inset .09rem 0 .22rem #49351c70, inset -.1rem 0 .13rem #fff8;
+}

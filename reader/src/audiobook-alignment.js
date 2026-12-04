@@ -10,7 +10,9 @@ export function tokens(text) {
   }));
 }
 
-function speechWeights(text, words, cues = []) {
+const clockFeatures = new WeakMap();
+
+function speechWeights(text, words, cues = [], cache = false) {
   const durations = new Map();
   const samples = new Map();
   for (let i = 1; i < cues.length; i++) {
@@ -19,10 +21,28 @@ function speechWeights(text, words, cues = []) {
     if (!a.estimated && !b.estimated && span > .06 && span < 4 && b.offset >= a.endOffset
       && b.offset - a.endOffset < 20 && !/[\p{L}\p{N}]/u.test(text.slice(a.endOffset, b.offset))) durations.set(a.offset, span);
   }
-  const bucket = (word, trail) => Math.min(12, word.word.length) + '/' + (/\n\s*\n/.test(trail) ? 3 : /[.!?…]/.test(trail) ? 2 : /[,;:]/.test(trail) ? 1 : 0);
+  let features = cache && clockFeatures.get(words);
+  if (!features || features.text !== text) {
+    const buckets = new Uint8Array(words.length);
+    const defaults = new Float64Array(words.length);
+    for (const [index, word] of words.entries()) {
+      const spelling = word.word.normalize('NFD').replace(/\p{M}/gu, '');
+      const letters = Array.from(spelling).length;
+      const syllables = spelling.match(/[aeiouyαεηιουωаеёиоуыэюя]+/gu)?.length ?? Math.ceil(letters / 3);
+      const trail = text.slice(word.endOffset, words[index + 1]?.offset);
+      const paragraph = /\n\s*\n/.test(trail);
+      const stop = /[.!?…]/u.test(trail);
+      const comma = /[,;:]/u.test(trail);
+      const pause = stop || trail.includes('\n') ? .65 : comma ? .28 : 0;
+      buckets[index] = Math.min(12, word.word.length) * 4 + (paragraph ? 3 : stop ? 2 : comma ? 1 : 0);
+      defaults[index] = .56 + Math.min(7, syllables) * .27 + Math.min(18, letters) * .045 + pause + (paragraph ? .9 : 0);
+    }
+    features = {text, buckets, defaults};
+    if (cache) clockFeatures.set(words, features);
+  }
   for (const [i, word] of words.entries()) {
     if (!durations.has(word.offset)) continue;
-    const key = bucket(word, text.slice(word.endOffset, words[i + 1]?.offset));
+    const key = features.buckets[i];
     if (!samples.has(key)) samples.set(key, []);
     samples.get(key).push(durations.get(word.offset));
   }
@@ -31,21 +51,16 @@ function speechWeights(text, words, cues = []) {
     if (values.length >= 5) medians.set(key, values.sort((a,b) => a-b)[values.length >> 1]);
   }
   const weights = [0];
-  for (const [index, word] of words.entries()) {
-    const spelling = word.word.normalize('NFD').replace(/\p{M}/gu, '');
-    const letters = Array.from(spelling).length;
-    const vowelGroups = spelling.match(/[aeiouyαεηιουωаеёиоуыэюя]+/gu)?.length;
-    const syllables = vowelGroups ?? Math.ceil(letters / 3);
-    const trail = text.slice(word.endOffset, words[index + 1]?.offset);
-    const pause = /[.!?…]|\n/u.test(trail) ? .65 : /[,;:]/u.test(trail) ? .28 : 0;
-    const learned = medians.get(bucket(word, trail));
-    weights.push(weights[index] + (learned ? learned * 3.5 : .56 + Math.min(7, syllables) * .27 + Math.min(18, letters) * .045 + pause + (/\n\s*\n/.test(trail) ? .9 : 0)));
+  for (let index=0; index<words.length; index++) {
+    const learned = medians.get(features.buckets[index]);
+    weights.push(weights[index] + (learned ? learned * 3.5 : features.defaults[index]));
   }
   return weights;
 }
 
 function intervalWords(interval) {
   const words = tokens(interval.text);
+  if (words.length === 1) return [{...words[0], start:interval.start, end:interval.end}];
   const weights = speechWeights(interval.text, words);
   const span = interval.end - interval.start;
   const total = weights.at(-1);
@@ -56,7 +71,7 @@ function intervalWords(interval) {
 }
 
 export function narrationClock(text, wordsPerMinute, cues, words = tokens(text)) {
-  const weights = speechWeights(text, words, cues);
+  const weights = speechWeights(text, words, cues, true);
   const average = words.length ? weights.at(-1) / words.length : 1;
   function indexAt(values, value, get = item => item) {
     let low = 0;
@@ -1122,6 +1137,7 @@ export function acousticPassage(words, heard, known) {
   }
   if (anchors.length<3) return [];
   const pairs=new Map();
+  const split=[];
   function accept(i,j) {
     if (written[i]===sounds[j] && heard[j].confidence>=.75) pairs.set(i,j);
   }
@@ -1133,9 +1149,40 @@ export function acousticPassage(words, heard, known) {
     while (i<right.i && j<right.j && written[i]===sounds[j]) accept(i++,j++);
     let k=right.i-1, n=right.j-1;
     while (k>=i && n>=j && written[k]===sounds[n]) accept(k--,n--);
+    // A free decode may join consecutive printed words. Only split an
+    // exact spelling, using the measured label onset at each real boundary.
+    while (i<=k && j<=n) {
+      const sound=heard[j];
+      let stop=i, spelling=written[i];
+      while (stop<k && spelling.length<sounds[j].length) spelling+=written[++stop];
+      if (spelling!==sounds[j]) break;
+      if (stop===i) accept(i,j);
+      else if (sound.confidence>=.85 && sound.onsets?.length===spelling.length) {
+        let cursor=0;
+        for (let pos=i;pos<=stop;pos++) {
+          const start=sound.onsets[cursor];
+          cursor+=written[pos].length;
+          const end=sound.onsets[cursor]??sound.end;
+          if (start>=sound.start-.025 && end>start && end<=sound.end+.025)
+            split.push({...words[pos],start,end,confidence:sound.confidence,acousticRefined:true});
+        }
+      }
+      i=stop+1;
+      j++;
+    }
   }
   return [...pairs].sort((a,b)=>a[0]-b[0]).map(([i,j])=>({
     offset:words[i].offset,endOffset:words[i].endOffset,word:words[i].word,start:heard[j].start,
     end:heard[j].end,confidence:heard[j].confidence,acousticRefined:true
-  }));
+  })).concat(split).sort((a,b)=>a.offset-b.offset);
+}
+
+// CTC marks the first emitted label. For a brief word its attack can fall
+// between label frames. Center the transition in this uncertainty interval,
+// bounded by the previous measured sound and a single short syllable.
+export function shortWordAttack(previous, next) {
+  if (!next?.acousticRefined || !(next.confidence >= .85) ||
+      next.end - next.start > .16 || next.end <= next.start) return next?.start;
+  return Math.min(next.start, Math.max(previous?.end ?? 0,
+    next.start - Math.min(.04, (next.end - next.start) / 2)));
 }

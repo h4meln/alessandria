@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {corroborateAcousticWords} from '../src/audiobook-alignment.js';
 import {verifyItalianReadings} from '../src/audiobook-alignment.js';
 import {verifiedOmissions} from '../src/audiobook-alignment.js';
-import {acousticPassage, sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants} from '../src/audiobook-alignment.js';
+import {shortWordAttack, acousticPassage, sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants} from '../src/audiobook-alignment.js';
 
 test('confirm independently heard alternate wording only between timed neighbors', () => {
   const ref='quelle frasi nuove';
@@ -180,4 +180,24 @@ test('acoustic timing places repeated short words between independent phrase anc
   const anchors=[0,3,6,7].map(i=>({...script[i],start:heard[i].start+.2}));
   assert.deepEqual(acousticPassage(script,heard,anchors).map(w=>w.start),heard.map(w=>w.start));
   assert.equal(acousticPassage(script,heard,anchors.slice(0,2)).length,0);
+});
+
+test('split a joined free decode between acoustic anchors at measured letter onsets',()=>{
+  const script=tokens('start small books stand together');
+  const heard=['start','smallbooks','stand','together'].map((word,i)=>({
+    word,start:i,end:i+.8,confidence:.96,onsets:Array.from(word,(_,j)=>i+.07*j)
+  }));
+  const known=[0,3,4].map((i,j)=>({...script[i],start:heard[[0,2,3][j]].start}));
+  const split=acousticPassage(script,heard,known);
+  assert.equal(split.find(c=>c.word==='books').start,1.35);
+  delete heard[1].onsets;
+  assert.ok(!acousticPassage(script,heard,known).some(c=>c.word==='books'));
+});
+
+test('short acoustic attacks respect the previous sound and leave uncertain words alone',()=>{
+  const next={start:10,end:10.08,acousticRefined:true,confidence:.95};
+  assert.equal(shortWordAttack({end:9.99},next),9.99);
+  assert.equal(shortWordAttack({end:9},next),9.96);
+  assert.equal(shortWordAttack({end:9},{...next,confidence:.5}),10);
+  assert.equal(shortWordAttack({end:9},undefined),undefined);
 });

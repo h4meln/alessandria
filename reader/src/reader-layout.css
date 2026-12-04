@@ -58,17 +58,24 @@
   background: var(--surface); color: var(--text); font-size: .65rem; line-height: 1rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
 }
-.book.is-horizontal.book-extracted .book-pose { transform: translateY(calc(var(--spine-width) - var(--book-height))) rotate(0deg); }
-.book.book-extracted { z-index: 4; touch-action: none; }
+.book.is-horizontal.book-extracted .book-pose {
+  --unstack: var(--extension, 1);
+  transform: translate(calc(var(--book-height) * (1 - var(--unstack))),
+    calc((var(--spine-width) - var(--book-height)) * var(--unstack))) rotate(calc(90deg * (1 - var(--unstack))));
+}
+.book.is-horizontal.book-pulling .book-pose { transition: none; }
+.book.book-extracted { --extension: 1; z-index: 4; touch-action: none; }
 .shelf:has(.book-extracted) { z-index: 5; }
 .book.book-extracted .inspection-model {
   pointer-events: auto;
   touch-action: none;
-  --extension: 1;
+  /* Slide the spine past its neighbors before pivoting the rigid cover. */
+  --reveal: clamp(0, calc((var(--extension) - .42) / .58), 1);
   transform: translate3d(calc(-50% + var(--peek-shift, 0px) * var(--extension)),
     calc(-.7rem * var(--extension)), calc((var(--cover-width) + 24px) * var(--extension)))
-    rotateY(calc(90deg - (90deg + var(--shelf-yaw, -13deg)) * var(--extension)))
-    rotateX(calc(7deg * var(--extension)));
+    rotateY(calc(90deg - (90deg + var(--shelf-yaw, -13deg)) * var(--reveal)))
+    rotateX(calc(7deg * var(--reveal)))
+    rotateZ(calc(3deg * min(var(--extension), 1 - var(--extension))));
 }
 .book.book-extracted .inspection-model { transition-duration: .2s; }
 .book.book-pulling .inspection-model { transition: none; }

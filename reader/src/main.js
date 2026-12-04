@@ -24,7 +24,7 @@ import { importItems, epubPages, epubCover, plainPages, imageBlob, extension, is
 import { attachInk } from './ink.js';
 import { interfaceHtml, formatOptions, sortOptions, icon, iconButton, pageTools, readingAppearance } from './interface.js';
 import { transcribeOnDevice, transcribePriorityClip } from './device-transcription.js';
-import { acousticPassage, sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants, verifiedOmissions, verifyItalianReadings, corroborateAcousticWords, compatibleWordCorrection, exactNarrationRuns, choosePreparationProbe, preparationComplete, nextPreparationProbe, tokens as narrationTokens, matchAudiobook, timedPassageWords, alignTimedWords, orderedCues, mergeTimingEvidence, narrationClock, adaptiveSampling, assessAudioSample, createTimedWordAligner, estimateNarrationGap, calibrateWindow, guideNarration, narrationAhead, verifyNarrationWindow } from './audiobook-alignment.js';
+import { shortWordAttack, acousticPassage, sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants, verifiedOmissions, verifyItalianReadings, corroborateAcousticWords, compatibleWordCorrection, exactNarrationRuns, choosePreparationProbe, preparationComplete, nextPreparationProbe, tokens as narrationTokens, matchAudiobook, timedPassageWords, alignTimedWords, orderedCues, mergeTimingEvidence, narrationClock, adaptiveSampling, assessAudioSample, createTimedWordAligner, estimateNarrationGap, calibrateWindow, guideNarration, narrationAhead, verifyNarrationWindow } from './audiobook-alignment.js';
 import { packShelves, shelfGestures } from './shelf.js';
 import { groupLibrary, attachFolderPaging } from './folder-shelves.js';
 import { createBookSearch, revealBookMatch } from './book-search.js';
@@ -2954,7 +2954,13 @@ async function setupReaderFollow(state, audiobook) {
     // then the most recent refinement, and discard contradictory older cues.
     const timingPriority = window => window.ctc ? 2 : Number(Boolean(window.live));
     const preferred = windows.filter(window => !window.fillOnly).reverse().sort((a, b) => timingPriority(b) - timingPriority(a));
-    let repaired = [];
+    // Later forced paths may overlap better free-decode boundaries. Reserve
+    // corroborated acoustic onsets first, including older persisted windows.
+    const refinedByOffset = new Map();
+    for (const window of windows) if (window.ctc) for (const cue of window.cues) {
+      if (cue.acousticRefined && confirmedCue(cue) && onClock(cue)) refinedByOffset.set(cue.offset, cue);
+    }
+    let repaired = orderedCues(refinedByOffset.values());
     for (const window of preferred) repaired = mergeTimingEvidence(repaired, window.cues.filter(c => confirmedCue(c) && onClock(c)));
     const acousticWindows = windows.filter(window => window.ctc);
     repaired = mergeTimingEvidence(repaired, corroborateAcousticWords(acousticWindows, audiobook.recognizedClips ?? []).filter(onClock));
@@ -2962,7 +2968,7 @@ async function setupReaderFollow(state, audiobook) {
     const manual = (link?.spokenWordCorrections ?? []).filter(cue =>
       compatibleWordCorrection(text, cue, acoustic) &&
       text.slice(cue.offset, cue.endOffset).normalize('NFKC').toLowerCase() === cue.word);
-    measuredOnsets = new Map([...acoustic.filter(c=>confirmedCue(c) && onClock(c)), ...manual].map(c=>[c.offset,c.start]));
+    const acousticOffsets = new Set(acoustic.filter(c=>confirmedCue(c) && onClock(c)).map(c=>c.offset));
     const baseline = [...transcriptCues, ...stored.filter(cue => !cue.estimated)];
     // Replace old matches inside freshly verified audio or ebook spans.
     let measured = mergeTimingEvidence(orderedCues(manual),
@@ -3006,6 +3012,7 @@ async function setupReaderFollow(state, audiobook) {
       return (!before || cue.start - before.end > 2) && (!after || after.start - cue.end > 2);
     });
     cues = orderedCues([...measured, ...extra]);
+    measuredOnsets = new Map([...measured.filter(c=>acousticOffsets.has(c.offset)), ...manual].map(c=>[c.offset,c.start]));
     omissions = (link?.omissions ?? []).filter(item => {
       if (text.slice(item.offset,item.endOffset) !== item.word) return false;
       const cue = cues[lastStartedIndex(cues,item.offset,c => c.offset)];
@@ -3404,7 +3411,8 @@ async function setupReaderFollow(state, audiobook) {
     paintConfidence();
     schedulePreparation();
     const time = audioElement.currentTime;
-    const cueIndex = lastStartedIndex(cues, time);
+    let cueIndex = lastStartedIndex(cues, time);
+    if (time >= shortWordAttack(cues[cueIndex], cues[cueIndex + 1])) cueIndex++;
     const word = cues[cueIndex];
     const next = cues[cueIndex + 1];
     // Between consecutive words the script has nothing else to highlight.
@@ -3477,7 +3485,8 @@ async function setupReaderFollow(state, audiobook) {
       // short lead-in for explicit taps without altering the karaoke clock.
       const leadIn = Math.min(.24, .045*(tapped?.word?.length ?? 4));
       const previousStart = direct ? cues[index-1]?.start : before?.start;
-      const landing = precise ? acousticStart : Math.max(previousStart ?? 0, position-leadIn);
+      const landing = precise ? Math.min(acousticStart, shortWordAttack(cues[index-1], before))
+        : Math.max(previousStart ?? 0, position-leadIn);
       const bounded = confirmedCue(before) && confirmedCue(after) && after.start-before.end<4;
       playAt(landing, confirmed || bounded);
       if (!confirmed) notice('Estimated audiobook position', false, 1800);

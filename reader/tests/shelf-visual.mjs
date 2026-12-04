@@ -65,6 +65,32 @@ try {
       assert.ok(changed<.01,`Shelf at ${width}px changed by ${(100*changed).toFixed(2)}%`);
     }
   }
+  // Check the rendered solid, not just the gesture state on its button. A
+  // variable overridden on the nested model once made every pull look full.
+  const book = page.locator('.book:not(.is-horizontal)').nth(2);
+  const point = await book.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    const y = (r.top + r.bottom) / 2;
+    for (let x = Math.ceil(r.left); x < r.right; x++)
+      if (document.elementFromPoint(x, y)?.closest('.book') === el) return {x, y};
+  });
+  assert.ok(point, 'spine has a touch target');
+  const session = await page.context().newCDPSession(page);
+  const touch = (type, dx) => session.send('Input.dispatchTouchEvent', {
+    type, touchPoints: dx === undefined ? [] : [{x:point.x + dx, y:point.y}],
+  });
+  const depth = () => book.locator('.inspection-model').evaluate(el =>
+    new DOMMatrix(getComputedStyle(el).transform).m43);
+  await touch('touchStart', 0);
+  await touch('touchMove', -52);
+  const extended = await depth();
+  await touch('touchMove', -30);
+  const halfway = await depth();
+  await touch('touchMove', 6);
+  assert.ok(extended > 0 && Math.abs(halfway / extended - .5) < .02 && Math.abs(await depth()) < 1);
+  await touch('touchEnd');
+  assert.equal(await page.locator('#details').evaluate(el => el.open), false);
+  await session.detach();
   await page.locator('#shelf-view-open').click();
   await page.locator('#shelf-list-toggle').click();
   const list = page.locator('#shelf-world li button');
