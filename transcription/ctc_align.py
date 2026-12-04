@@ -6,7 +6,6 @@ import re
 import wave
 
 import numpy as np
-import onnxruntime as ort
 
 
 def force_align(logits, labels, blank=0):
@@ -42,23 +41,23 @@ def force_align(logits, labels, blank=0):
     return spans
 
 
-def align(model, vocab, waveform, reference, origin=0):
-    words = list(re.finditer(r"[^\W_]+(?:['\u2019-][^\W_]+)*", reference, re.UNICODE))
+ITALIAN_ORDINALS = {
+    "II": "secondo", "III": "terzo", "IV": "quarto", "VI": "sesto",
+    "VII": "settimo", "VIII": "ottavo", "IX": "nono", "XI": "undicesimo",
+}
+
+
+def align_reference(log_probs, vocab, words, reference, origin, separators):
     labels, groups = [], []
     for word in words:
-        letters = word.group().lower().replace("\u2019", "'")
+        written = word.group()
+        letters = ITALIAN_ORDINALS.get(written, written.lower().replace("\u2019", "'"))
         if any(letter not in vocab for letter in letters):
-            raise ValueError(f"Unknown CTC character in {word.group()!r}")
-        if labels:
+            raise ValueError(f"Unknown CTC character in {written!r}")
+        if labels and separators:
             labels.append(vocab["|"])
         groups.append(range(len(labels), len(labels) + len(letters)))
         labels.extend(vocab[letter] for letter in letters)
-    if not labels or len(waveform) < 400:
-        raise ValueError("An ebook excerpt and audio are required.")
-    waveform = (waveform - waveform.mean()) / max(waveform.std(), 1e-7)
-    output = model.run(["logits"], {"input_values": waveform[None]})[0][0]
-    offset = output - output.max(axis=1, keepdims=True)
-    log_probs = offset - np.log(np.exp(offset).sum(axis=1, keepdims=True))
     spans = force_align(log_probs, labels, vocab["<pad>"])
     result = []
     for word, group in zip(words, groups):
@@ -76,12 +75,45 @@ def align(model, vocab, waveform, reference, origin=0):
             end=round(origin + ((last + 1) * 320 + 200) / 16000, 4),
             confidence=round(confidence, 3),
         ))
+    return result
+
+
+def align(model, vocab, waveform, reference, origin=0):
+    if len(waveform) < 400:
+        raise ValueError("An audio clip of at least 400 samples is required.")
+    waveform = (waveform - waveform.mean()) / max(waveform.std(), 1e-7)
+    output = model.run(["logits"], {"input_values": waveform[None]})[0][0]
+    return align_emissions(output, vocab, reference, origin)
+
+
+def align_emissions(output, vocab, reference, origin=0):
+    """Align frame logits from either a device or desktop model session."""
+    words = list(re.finditer(r"[^\W_]+(?:['\u2019-][^\W_]+)*", reference, re.UNICODE))
+    if not words or output.ndim != 2 or not output.shape[0]:
+        raise ValueError("An ebook excerpt and nonempty emission matrix are required.")
+    offset = output - output.max(axis=1, keepdims=True)
+    log_probs = offset - np.log(np.exp(offset).sum(axis=1, keepdims=True))
+    candidates = []
+    for separators in [True, False]:
+        try:
+            candidates.append(align_reference(log_probs, vocab, words, reference, origin, separators))
+        except ValueError:
+            continue
+    if not candidates:
+        raise ValueError("Could not align the ebook excerpt to this clip.")
+    # Closely spoken words can have no emitted separator. Compare paths
+    # without changing the displayed text or making a second model pass.
+    result = max(candidates, key=lambda cues: (
+        sum(cue["confidence"] >= .7 for cue in cues), sum(cue["confidence"] for cue in cues)
+    ))
     if len(result) < max(5, len(words) * .65):
         raise ValueError("The recording did not confidently match enough of the ebook excerpt.")
     return {"format": "alessandria-ctc-v1", "reference": reference, "cues": result}
 
 
 def main():
+    import onnxruntime as ort
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", type=Path)
     parser.add_argument("vocab", type=Path)

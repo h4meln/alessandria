@@ -1,10 +1,17 @@
-export async function openingAudioWindow(url, center, signal) {
-  // Decode the MP3 prefix in the same engine that plays it. A native
-  // extractor seek can give a different clock for variable-rate files.
-  const response = await fetch(url, { headers: { Range: 'bytes=0-2097151' }, signal });
-  if (response.status !== 206) return;
-  const context = new OfflineAudioContext(1, 1, 16000);
-  const decoded = await context.decodeAudioData(await response.arrayBuffer());
+export async function openingAudioWindow(url, center, signal, cache) {
+  let decoded = cache.buffer;
+  let bytes = cache.bytes || 0;
+  while ((!decoded || decoded.duration < center + 12) && bytes < 16 * 1024 * 1024 && !cache.complete) {
+    bytes = bytes ? bytes * 2 : 2 * 1024 * 1024;
+    const response = await fetch(url, { headers: { Range: 'bytes=0-' + (bytes - 1) }, signal });
+    if (response.status !== 206) { await response.body?.cancel(); return; }
+    const data = await response.arrayBuffer();
+    const complete = data.byteLength < bytes;
+    decoded = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(data);
+    signal.throwIfAborted();
+    Object.assign(cache, {buffer: decoded, bytes, complete});
+  }
+  if (!decoded) return;
   const start = Math.max(0, Math.floor(center - 12));
   if (decoded.duration < center + 5) return;
   const end = Math.min(decoded.duration, start + 24);
@@ -37,7 +44,7 @@ function pcmWave(samples, rate) {
 
 export async function playbackAudioWindow(audio, signal) {
   signal.throwIfAborted();
-  if (audio.playbackRate !== 1) throw new Error('Use 1× speed to check live narration.');
+  if (audio.playbackRate !== 1) throw new Error('Use 1Ã— speed to check live narration.');
   const context = new AudioContext();
   let start;
   const chunks = [];

@@ -10,6 +10,8 @@ const shapes = {
   sort: '<path d="M9 5h11M9 10h8m-8 5h5m-9 4V8m-2.5 8L5 19l2.5-3"/>',
   star: '<path d="m12 3 2.7 5.6 6.2.9-4.5 4.4 1.1 6.2-5.5-3-5.5 3 1-6.2L3 9.5l6.2-.9z"/>',
   recent: '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
+  jobs: '<rect x="4" y="7" width="16" height="13" rx="2"/><path d="M9 7V5h6v2M4 12h16m-10 0v2h4v-2"/>',
+  viewpoint: '<path d="M3 9 12 4l9 5v8l-9 4-9-4Zm0 0 9 5 9-5m-9 5v7m-4.5-9.5V6.5"/>',
   book: '<path d="M12 5.8A10.2 10.2 0 0 0 3 5v13a10.4 10.4 0 0 1 9 .8 10.4 10.4 0 0 1 9-.8V5a10.2 10.2 0 0 0-9 .8zm0 0v13M6 8.5l3 .5m6 0 3-.5M6 12l3 .5m6 0 3-.5"/>',
   manga: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 12h16M13 12v9M7 8l2-2 2 2 3-2 3 2m-9 8h2m6 0h1"/>',
   audio: '<path d="M4.5 13v-1a7.5 7.5 0 0 1 15 0v1M5 12h2v7H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2zm12 0h2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-2zm0 7c0 2-1 2-4 2"/>',
@@ -72,26 +74,17 @@ export const interfaceHtml = `
   <input id="alignment" type="file" accept=".json,application/json" hidden>
   <div id="notice" role="status" aria-live="polite"></div>
   <audio id="audio" preload="metadata"></audio>
-  <aside id="session-dock" aria-label="Reading and activity">
-    <button type="button" id="session-open" hidden><span id="session-symbol"></span><span class="session-copy">
-      <strong id="session-title"></strong><small id="session-detail"></small></span></button>
-    <button type="button" id="session-play" aria-label="Play" hidden>${icon('play')}</button>
-    <button type="button" id="session-stop" aria-label="Stop playback" hidden>${icon('stop')}</button>
-    <button type="button" id="activity-open" aria-haspopup="dialog" aria-controls="activity-panel">${icon('recent')}<span>Jobs</span><small id="activity-summary"></small></button>
-  </aside>
   <dialog id="activity-panel" class="editorial-dialog" aria-labelledby="activity-heading">
-    <header class="dialog-head"><h2 id="activity-heading">Activity</h2>
-      ${iconButton('activity-close', 'close', 'Close activity', 'data-close="activity-panel"')}</header>
-    <div class="activity-views" role="group" aria-label="Activity views">
-      <button id="reading-activity-view" type="button" aria-pressed="true" aria-controls="reading-activity-content">${icon('book')} Reading</button>
-      <button id="job-activity-view" type="button" aria-pressed="false" aria-controls="job-activity-content">${icon('recent')} Jobs</button>
-    </div>
+    <header class="dialog-head"><h2 id="activity-heading">Reading</h2>
+      ${iconButton("activity-close", "close", "Close reading", 'data-close="activity-panel"')}</header>
     <section id="reading-activity-content" aria-label="Reading history">
       <p id="reading-activity-feedback" role="status"></p>
       <div id="reading-activity-list"></div>
     </section>
-    <section id="job-activity-content" aria-label="Background jobs" hidden>
-      <button type="button" id="enable-job-notifications" hidden>Enable Android job notifications</button>
+  </dialog>
+  <dialog id="jobs-panel" class="editorial-dialog" aria-label="Jobs">
+    <header class="dialog-head"><h2>Jobs</h2>${iconButton("jobs-close", "close", "Close jobs", 'data-close="jobs-panel"')}</header>
+    <section id="job-activity-content" aria-label="Background jobs">
       <div id="activity-list"></div>
     </section>
   </dialog>
@@ -105,6 +98,7 @@ export const interfaceHtml = `
           ${icon('sort')}
         </button>
         ${iconButton('reading-activity-open', 'recent', 'Reading activity', 'aria-haspopup="dialog" aria-controls="activity-panel"')}
+        <button type="button" class="icon-btn" id="activity-open" title="Jobs" aria-label="Jobs" aria-haspopup="dialog" aria-controls="jobs-panel">${icon('jobs')}<small id="activity-summary"></small></button>
         ${iconButton('refresh-folder', 'refresh', 'Refresh folder', 'disabled')}
       </div>
     </header>
@@ -121,12 +115,14 @@ export const interfaceHtml = `
           ${iconButton('shelf-previous-folder', 'back', 'Previous folder')}
           ${iconButton('shelf-next-folder', 'next', 'Next folder')}
         </nav>
+        ${iconButton('shelf-view-open', 'viewpoint', 'Shelf viewpoint', 'aria-haspopup="dialog" aria-controls="shelf-view"')}
       </div>
       <div id="library-link-mode" class="library-link-mode" hidden>
         <span id="library-link-label"></span><button id="library-link-cancel" type="button">Cancel</button>
       </div>
       <section id="listening-reading" hidden aria-label="Reading progress">
-        <span class="resume-icon">${icon('book')}</span><span><small>Continue reading</small><strong id="reading-shortcut-title"></strong></span>
+        <span class="resume-icon" id="resume-symbol">${icon('book')}</span><span><small id="resume-caption">Continue reading</small><strong id="reading-shortcut-title"></strong></span>
+        ${iconButton("session-play", "play", "Play audiobook", "hidden")}${iconButton("session-stop", "stop", "Stop playback", "hidden")}
         <button id="reading-shortcut" type="button">Resume</button>
       </section>
       <div class="shelf-viewport">
@@ -137,7 +133,7 @@ export const interfaceHtml = `
           <button id="first-import" type="button" class="primary">${icon('plus')} Import files</button>
           <button id="clear-library-filters" type="button" hidden>Clear search and filters</button>
         </section>
-        <section id="shelves" aria-label="Bookshelves"></section>
+        <section id="shelves" aria-label="Bookshelves"><div id="shelf-world"></div></section>
         <div id="shelf-peek-after" class="shelf-neighbor" aria-hidden="true" inert hidden></div>
       </div>
     </div>
@@ -149,6 +145,15 @@ export const interfaceHtml = `
       ${iconButton('manage-btn', 'shelves', 'Manage library')}
     </div>
   </main>
+  <dialog id="shelf-view" class="editorial-dialog" aria-labelledby="shelf-view-heading">
+    ${heading('shelf-view', 'Shelf viewpoint')}
+    <div class="shelf-view-controls">
+      <label id="shelf-view-angle-label" for="shelf-view-angle">Viewing angle</label>
+      <md-slider id="shelf-view-angle" min="-24" max="24" step="1" value="13" aria-label="Shelf viewing angle"></md-slider>
+      <div class="shelf-view-options"><button type="button" data-angle="-16">Left</button><button type="button" data-angle="0">Front</button><button type="button" data-angle="16">Right</button></div>
+      <button id="shelf-list-toggle" type="button" aria-pressed="false">Book list</button>
+    </div>
+  </dialog>
   <main id="reader" hidden></main>
   <dialog id="book-search" class="editorial-dialog" aria-labelledby="book-search-heading">
     <div class="book-search-sheet">
@@ -171,18 +176,9 @@ export const interfaceHtml = `
         <label>Page <span class="page-jump-number"><input id="jump-page" type="number" min="1" step="1" inputmode="numeric" aria-label="Page number" required><span id="jump-page-total"></span></span></label>
         <label>Bookmark <select id="page-marks" aria-label="Jump to bookmark"><option value="">Choose page</option></select></label>
         <button id="edit-page" type="button">${icon('edit')} Edit page text</button>
-        <button id="book-highlights-open" type="button" aria-haspopup="dialog" aria-controls="highlights">${icon('marker')} Saved highlights</button>
       </div>
       <div class="dialog-actions"><button class="primary" type="submit">${icon('next')} Open page</button></div>
     </form>
-  </dialog>
-  <dialog id="highlights" class="editorial-dialog" aria-labelledby="highlights-heading">
-    ${heading('highlights', 'Highlights')}
-    <div class="highlights-intro">
-      <h3 class="highlights-book"></h3>
-      <p class="highlights-status" role="status"></p>
-    </div>
-    <ul class="highlight-list" aria-label="Saved phrases"></ul>
   </dialog>
   <dialog id="library-sort" class="editorial-dialog" aria-labelledby="library-sort-heading">
     <div class="sort-content">
@@ -199,42 +195,17 @@ export const interfaceHtml = `
     </fieldset>
     <fieldset><legend>${icon('book')} Reader</legend>
       ${stepper('depth', 'Nested ZIP depth', 0, 8)}
-      <label>Theme <select name="theme"><option value="paper">Paper</option><option value="dark">Dark</option></select></label>
       <label class="switch"><input name="resume" type="checkbox"> Open last book at launch</label>
       <label class="switch"><input name="rtl" type="checkbox"> Read manga right to left</label>
       <label class="switch"><input name="stylus" type="checkbox"> Draw with stylus only</label>
-    </fieldset>
-    <fieldset><legend>${icon('audio')} Transcription</legend>
-      <label>Engine <select name="engine"><option value="device">On device</option><option value="server">Server</option></select></label>
-      <p id="engine-help" class="muted"></p>
-      <div id="server-fields">
-        <label>Server URL <input name="endpoint" type="url" placeholder="https://host/transcribe" aria-describedby="settings-error"></label>
-        <label>Access token <input name="token" type="password" autocomplete="off"></label>
-      </div>
-      <p id="settings-error" role="alert" hidden></p>
-      <fieldset class="audio-presets"><legend>Maximum audio size (MiB)</legend>
-        <div class="presets">${[512, 1024, 2048].map(size => `<label><input type="radio" name="maxAudioMiB" value="${size}" required><span>${size}</span></label>`).join('')}</div>
-        <p id="size-recommendation" class="muted" hidden></p>
-      </fieldset>
-      <div id="cpu-setting">
-        <label>On-device backend <select name="whisperBackend">
-          <option value="auto">Auto</option><option value="gpu">GPU</option><option value="cpu">Multicore CPU</option>
-        </select></label>
-        <p id="device-stats" class="muted"></p>
-      </div>
-      <label>Language <input name="language" maxlength="8" pattern="[A-Za-z]{0,8}" placeholder="Auto-detect"></label>
-      <label class="switch"><input name="auto" type="checkbox"> Transcribe new audiobooks automatically</label>
     </fieldset>
     <div class="dialog-actions">${save('Save settings')}</div>
   </form></dialog>
   <dialog class="sheet editorial-dialog" id="manage" aria-labelledby="manage-heading"><form id="manage-form">
     ${heading('manage', 'Manage library')}
     <fieldset><legend>${icon('folder')} Sources</legend>
-      <div class="tiles source-tiles">${tile('import', 'file', 'Files')}${tile('import-folder', 'folder', 'Folder')}<div id="folder-sources"></div></div>
+      <div class="tiles source-tiles">${tile('import', 'file', 'Files')}${tile('import-folder', 'folder', 'Folder')}</div><div id="folder-sources"></div>
       <label class="switch" hidden><input id="copy-folder-books" type="checkbox"> Copy folder books into library</label>
-    </fieldset>
-    <fieldset><legend>${icon('shelves')} Bookshelf</legend>
-      <label class="switch"><input name="scaleSpines" type="checkbox"> Size spines by page count</label>
       <label>Filter <select id="manage-filter">${filters.map(([key, , label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
       <div class="tag-controls"><label>Tags <select id="tag-filter" aria-label="Filter by tag"></select></label><div id="filter-tag-cards" class="tag-cards"></div></div>
     </fieldset>
@@ -242,12 +213,15 @@ export const interfaceHtml = `
   </form></dialog>
   <dialog id="details" class="editorial-dialog" aria-labelledby="details-heading"><form id="details-form">
     ${heading('details', 'Book details')}
+    <figure class="detail-cover-display"><div id="detail-cover"></div>
+      <button id="change-detail-cover" type="button">${icon('file')} Change cover</button>
+      <input id="detail-cover-file" type="file" accept="image/*" hidden>
+    </figure>
     <div class="detail-card-head">
       <span><span id="detail-kind-icon"></span><strong id="detail-kind"></strong></span>
       <span id="detail-favorite" hidden>${icon('star')} Favorite</span>
     </div>
     <div class="detail-summary">
-      <div id="detail-cover"></div>
       <div class="detail-identity">
         <h3 id="detail-title"></h3>
         <p id="detail-author" hidden></p>
@@ -256,16 +230,13 @@ export const interfaceHtml = `
     </div>
     <section class="detail-progress" aria-label="Reading progress">
       <span class="detail-progress-icon">${icon('recent')}</span>
-      <div><strong id="detail-position"></strong><progress id="detail-progress-bar" max="1" aria-label="Reading progress" hidden></progress></div>
+      <div><strong id="detail-position"></strong><md-linear-progress id="detail-progress-bar" aria-label="Reading progress" hidden></md-linear-progress></div>
       <small id="detail-bookmarks" hidden>${icon('star')} <span id="detail-bookmark-count"></span></small>
     </section>
     <button id="detail-link-ebook" class="linked-ebook-action" type="button" aria-haspopup="dialog" aria-controls="link-ebook" hidden>
       ${icon('link')}<span><strong>Link an ebook</strong><small id="detail-linked-ebook"></small></span>${icon('next')}
     </button>
     <button id="detail-use-linked-ebook" type="button" hidden>Link this book</button>
-    <button id="book-highlights" type="button" aria-haspopup="dialog" aria-controls="highlights" hidden>
-      ${icon('marker')} <span>Highlights</span> ${icon('next')}
-    </button>
     <details id="edit-details">
       <summary>${icon('edit')} <span>Edit book information</span> ${icon('up')}</summary>
       <div class="detail-fields">
@@ -344,6 +315,12 @@ export function pageTools(rtl, reflowable, searchable) {
       ${reflowable ? iconButton('appearance-toggle', 'type', 'Reading appearance', 'aria-expanded="false" aria-controls="reading-appearance"') : ''}
       ${iconButton('bookmark', 'star', 'Bookmark', 'aria-pressed="false"')}
       ${searchable ? iconButton('book-search-open', 'search', 'Find in book', 'aria-haspopup="dialog" aria-controls="book-search"') : ''}
+      ${searchable ? `<details id="reader-highlights-menu"><summary aria-label="Highlights">${icon('marker')}</summary><div>
+        <button id="highlight-in-book" type="button">${icon('book')} Highlights in book</button>
+        <button id="highlight-phrases" type="button">${icon('file')} Highlighted phrases</button>
+      </div></details><div id="highlight-navigation" hidden>
+        ${iconButton('previous-highlight', 'back', 'Previous highlight')}<output id="highlight-number"></output>${iconButton('next-highlight', 'next', 'Next highlight')}
+      </div>` : ''}
       ${iconButton('toggle-tools', 'pencil', 'Start drawing', 'aria-controls="tray-panel"')}
     </div>
   </div>

@@ -1,4 +1,5 @@
 import { attachTextPinch } from './text-pinch.js';
+import { textOffsets } from './text-range.js';
 
 export function createBookModel(book, front) {
   const model = document.createElement('span');
@@ -12,6 +13,11 @@ export function createBookModel(book, front) {
     side.className = 'inspection-face inspection-' + face;
     if (face === 'front') side.append(front);
     if (face === 'back') side.append(front.cloneNode(true));
+    if (face === 'fore' || face === 'top' || face === 'bottom') {
+      const leaves = document.createElement('span');
+      leaves.className = 'inspection-leaves';
+      side.append(leaves);
+    }
     if (face === 'spine') {
       side.classList.add('spine');
       const title = document.createElement('span');
@@ -34,18 +40,13 @@ export function showBookModel(container, book, front) {
   stage.setAttribute('aria-hidden', 'true');
   const model = createBookModel(book, front);
   stage.append(model);
-  const rotate = document.createElement('button');
-  rotate.className = 'inspection-rotate';
-  rotate.type = 'button';
-  rotate.textContent = 'Rotate';
-  container.replaceChildren(stage, rotate);
+  container.replaceChildren(stage);
   let x = -8;
   let y = -20;
   let pointer;
   function paint() {
     model.style.transform = `rotateX(${x}deg) rotateY(${y}deg)`;
   }
-  rotate.onclick = () => { y += 90; paint(); };
   stage.onpointerdown = event => {
     if (!event.isPrimary) return;
     pointer = [event.pointerId, event.clientX, event.clientY];
@@ -68,7 +69,7 @@ export function installLayout(body, toolbar, state, refresh) {
   for (const [value, label] of [['page', 'Fit page'], ['width', 'Fit width'], ['spread', 'Two pages']]) {
     layout.add(new Option(label, value));
   }
-  layout.value = state.book.readerLayout || 'page';
+  layout.value = state.book.readerLayout || 'width';
   body.dataset.layout = layout.value;
   body.dir = state.rtl ? 'rtl' : 'ltr';
   toolbar.querySelector('.reader-toolbar').append(layout);
@@ -140,16 +141,16 @@ export function tappedWord(x, y) {
   prefix.setEnd(node, caret.startOffset);
   const offset = prefix.toString().length;
   const text = element.textContent;
-  const word = [...text.matchAll(/[\p{L}\p{N}]+(?:['\u2019-][\p{L}\p{N}]+)*/gu)]
-    .find(match => offset >= match.index && offset <= match.index + match[0].length);
+  const offsets = textOffsets(element);
+  const word = [...text.matchAll(/[\p{L}\p{N}\p{M}]+(?:['\u2019-][\p{L}\p{N}\p{M}]+)*/gu)]
+    .find(match => {
+      const end = match.index + match[0].length;
+      if (offset < match.index - 1 || offset > end + 1) return false;
+      const range = offsets.range(match.index, end);
+      return range && [...range.getClientRects()].some(rect =>
+        x >= rect.left && x <= rect.right && y >= rect.top - 3 && y <= rect.bottom + 3);
+    });
   if (!word) return;
-  // A collapsed caret can report an empty rectangle at a line wrap.
-  const glyph = node.textContent.length ? Math.min(caret.startOffset, node.textContent.length - 1) : 0;
-  const hit = document.createRange();
-  hit.setStart(node, glyph);
-  hit.setEnd(node, Math.min(glyph + 1, node.textContent.length));
-  if (![...hit.getClientRects()].some(rect =>
-    x >= rect.left - 16 && x <= rect.right + 16 && y >= rect.top - 5 && y <= rect.bottom + 5)) return;
   const pdfPage = element.closest('[data-pdf-page]')?.dataset.pdfPage;
   return { offset: word.index + Number(element.dataset.textOffset || 0),
     spread: Boolean(element.closest('.spread-preview')), pdfPage: pdfPage === undefined ? undefined : Number(pdfPage) };

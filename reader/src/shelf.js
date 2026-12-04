@@ -1,16 +1,16 @@
-export function dimensions(book, scaling, baseWidth = 1.65) {
+export function dimensions(book, baseWidth = 1.65) {
   const count = book.spinePages || book.pageCount;
-  const scale = scaling && Number.isFinite(count) && count > 0
-    ? Math.min(1, Math.sqrt(count / 1250)) : .32;
+  const width = Number.isFinite(count) && count > 0
+    ? Math.min(5.1, Math.max(1.05, .48 + count * .0042)) : baseWidth + .9;
   const height = { pdf: 11.55, manga: 11.4, audio: 10.75 }[book.kind] || 11.15;
   const cover = height * 0.67;
-  return { height, cover, width: baseWidth + 3.6 * scale };
+  return { height, cover, width };
 }
 
-export function packShelves(items, width, scaling, rem, baseWidth) {
+export function packShelves(items, width, rem, baseWidth) {
   const shelves = [];
-  const gap = 0.36 * rem;
-  const books = items.map(book => ({ book, ...dimensions(book, scaling, baseWidth) }));
+  const gap = .06 * rem;
+  const books = items.map(book => ({ book, ...dimensions(book, baseWidth) }));
   for (let first = 0; first < books.length;) {
     let filled = 0;
     let uprightEnd = first;
@@ -72,33 +72,14 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
     candidate = undefined;
     preview();
     const extracted = shelves.querySelector('.book-extracted');
-    extracted?.classList.remove('book-extracted');
-    for (const property of ['--grab-turn', '--grab-tilt']) extracted?.style.removeProperty(property);
+    extracted?.classList.remove('book-extracted', 'book-pulling');
+    for (const property of ['--pull-x', '--pull-y', '--pull-z']) extracted?.style.removeProperty(property);
   }
 
   function update() {
     frame = undefined;
-    if (!pointer || performance.now() < quietUntil) return;
+    if (!pointer || performance.now() < quietUntil || contact) return;
     const { x, y } = pointer;
-    const extracted = shelves.querySelector('.book-extracted');
-    if (extracted) {
-      const bounds = extracted.getBoundingClientRect();
-      const model = extracted.querySelector('.inspection-model');
-      const width = model.offsetWidth;
-      const height = model.offsetHeight;
-      const center = bounds.left + bounds.width / 2 + parseFloat(extracted.style.getPropertyValue('--peek-shift') || 0);
-      const vertical = bounds.bottom - height / 2;
-      if (Math.abs(x - center) > width * .9 + 12 || Math.abs(y - vertical) > height * .78 + 15) {
-        clear();
-        delayPreview(document.elementFromPoint(x, y)?.closest('.book'));
-        return;
-      }
-      const horizontal = Math.max(-1, Math.min(1, (x - center) / (width * .53)));
-      const tilt = Math.max(-12, Math.min(12, (vertical - y) / 5));
-      extracted.style.setProperty('--grab-turn', 178 * horizontal ** 3 + 'deg');
-      extracted.style.setProperty('--grab-tilt', tilt + 'deg');
-      return;
-    }
     const next = document.elementFromPoint(x, y)?.closest('.book');
     delayPreview(shelves.contains(next) ? next : undefined);
   }
@@ -106,43 +87,70 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
   let contact;
   let hold;
   let suppressClick = false;
-  function release() {
-    clearTimeout(hold);
-    if (contact?.previewing) preview();
-    contact = undefined;
+  let openTimer;
+  const within = (value, limit) => Math.max(-limit, Math.min(limit, value));
+
+  function startPull() {
+    if (!contact?.book.isConnected || contact.pulling) return;
+    contact.pulling = suppressClick = true;
+    cancelFolderSwipe(contact.id);
+    preview();
+    contact.book.dispatchEvent(new Event('shelfextract'));
+    contact.book.setPointerCapture?.(contact.id);
   }
-  shelves.addEventListener('pointerdown', event => {
+
+  function release(open = false) {
+    clearTimeout(hold);
+    const gesture = contact;
+    contact = undefined;
+    if (!gesture?.pulling) return;
+    const { book } = gesture;
+    book.classList.remove('book-pulling');
+    for (const property of ['--pull-x', '--pull-y', '--pull-z']) book.style.removeProperty(property);
+    if (!open) {
+      book.classList.remove('book-extracted');
+      return;
+    }
+    openTimer = setTimeout(() => {
+      if (book.isConnected && !document.querySelector('dialog[open]')) book.dispatchEvent(new Event('shelfopen'));
+    }, 0);
+  }
+
+  document.addEventListener('pointerdown', event => {
+    clearTimeout(openTimer);
     release();
     suppressClick = false;
+    if (!event.isPrimary || event.pointerType !== 'touch' || !shelves.contains(event.target)) return;
     const book = event.target.closest('.book');
-    if (!event.isPrimary || event.pointerType !== 'touch' || !book) return;
-    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, book };
-    if (book.classList.contains('book-extracted')) return;
-    hold = setTimeout(() => {
-      if (!book.isConnected) return;
-      contact.previewing = true;
-      suppressClick = true;
-      cancelFolderSwipe(contact.id);
-      preview(book);
-    }, 320);
-  });
-  shelves.addEventListener('pointermove', event => {
+    if (!book) return;
+    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, book, pulling: false };
+    hold = setTimeout(startPull, 220);
+  }, true);
+  document.addEventListener('pointermove', event => {
     if (contact?.id !== event.pointerId) return;
     const dx = event.clientX - contact.x;
     const dy = event.clientY - contact.y;
-    if (Math.hypot(dx, dy) < 7) return;
-    clearTimeout(hold);
-    if (!contact.book.classList.contains('book-extracted')) return;
-    if (!contact.rotating && Math.abs(dx) <= Math.abs(dy)) return;
-    contact.rotating = suppressClick = true;
-    cancelFolderSwipe(contact.id);
-    const model = contact.book.querySelector('.inspection-model');
-    const turn = Math.max(-1, Math.min(1, dx / Math.max(32, model.offsetWidth / 2)));
-    contact.book.style.setProperty('--grab-turn', turn * 178 + 'deg');
-    contact.book.style.setProperty('--grab-tilt', Math.max(-12, Math.min(12, -dy / 5)) + 'deg');
+    if (!contact.pulling) {
+      if (Math.hypot(dx, dy) < 8) return;
+      clearTimeout(hold);
+      if (Math.abs(dx) <= Math.abs(dy) * 1.25) { release(); return; }
+      startPull();
+    }
+    contact.book.classList.add('book-pulling');
+    contact.book.style.setProperty('--pull-x', `${within(dx * .65, 75)}px`);
+    contact.book.style.setProperty('--pull-y', `${within(dy * .7, 45)}px`);
+    contact.book.style.setProperty('--pull-z', `${Math.min(42, Math.hypot(dx, dy) * .3)}px`);
+  });
+  document.addEventListener('touchmove', event => {
+    if (contact?.pulling && event.cancelable) event.preventDefault();
+  }, { passive: false });
+  shelves.addEventListener('contextmenu', event => {
+    if (contact?.pulling) event.preventDefault();
   });
   for (const type of ['pointerup', 'pointercancel']) {
-    shelves.addEventListener(type, event => { if (contact?.id === event.pointerId) release(); });
+    document.addEventListener(type, event => {
+      if (contact?.id === event.pointerId) release(type === 'pointerup');
+    });
   }
   shelves.addEventListener('click', event => {
     if (!suppressClick || !event.detail) return;
@@ -160,8 +168,10 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
 
   document.addEventListener('scroll', () => {
     quietUntil = performance.now() + 220;
-    clear();
+    if (!contact?.pulling) { release(); clear(); }
   }, { capture: true, passive: true });
-  document.documentElement.addEventListener('pointerleave', clear);
+  document.documentElement.addEventListener('pointerleave', event => {
+    if (event.pointerType !== 'touch') clear();
+  });
   return clear;
 }

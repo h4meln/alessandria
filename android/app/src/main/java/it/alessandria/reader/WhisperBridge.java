@@ -212,24 +212,77 @@ final class WhisperBridge {
 
     private JSONObject run(Job current, boolean gpu) throws Exception {
         current.backend = gpu ? "Vulkan GPU" : "Multicore CPU";
-        WhisperEngine.Progress update = percent -> {
-            if (current.cancelled) throw new IOException("Transcription canceled.");
-            current.progress = percent;
+        WhisperEngine.Progress update = new WhisperEngine.Progress() {
+            public void update(int percent) throws IOException {
+                if (current.cancelled) throw new IOException("Transcription canceled.");
+                current.progress = percent;
+            }
+            public void decoded(long samples) { current.decodedSamples = samples; }
         };
         if (Double.isFinite(current.center)) {
             return WhisperEngine.transcribeWindow(context, current.input, current.document, current.language,
-                gpu, current.threads, update, current.center, current.windowSeconds);
+                gpu, gpu ? current.threads : Math.min(4, current.threads), update, current.center, current.windowSeconds);
         }
         if (current.sampled) {
             return WhisperEngine.sampleForAlignment(context, current.input, current.language, gpu, current.threads, update);
         }
         int[] seen = {0};
         return WhisperEngine.transcribe(context, current.input, current.document, checkpointFile(current.id), current.language, gpu,
-            current.threads, update, segment -> {
+            gpu ? current.threads : Math.min(4, current.threads), update, segment -> {
                 synchronized (WhisperBridge.this) {
                     if (seen[0]++ >= current.preview.size()) current.preview.add(segment);
                 }
-            });
+            }, handle -> runPriority(current, handle));
+    }
+
+    private static final class PriorityClip {
+        final String id;
+        final double center;
+        final byte[] pcm;
+        boolean started;
+        String result;
+        PriorityClip(String id, double center, byte[] pcm) { this.id = id; this.center = center; this.pcm = pcm; }
+    }
+
+    @JavascriptInterface public synchronized boolean requestPriorityClip(String book, String id, double center, String encoded) {
+        Job current = matching(book);
+        if (current == null || !current.running || current.cancelled || current.sampled || Double.isFinite(current.center)
+            || current.priority != null || !validId(id) || !Double.isFinite(center) || center < 0
+            || encoded == null || encoded.length() > 1100000) return false;
+        byte[] pcm = encoded.isEmpty() ? null : android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
+        if (pcm != null && (pcm.length < 2 || pcm.length % 2 != 0 || pcm.length > 800000)) return false;
+        current.priority = new PriorityClip(id, center, pcm);
+        return true;
+    }
+
+    @JavascriptInterface public synchronized String priorityResult(String book, String id) {
+        Job current = matching(book);
+        if (current == null || current.priority == null || !current.priority.id.equals(id)) return "{}";
+        if (current.priority.result != null) return current.priority.result;
+        return current.running ? "" : "{}";
+    }
+
+    @JavascriptInterface public synchronized void releasePriorityClip(String book, String id) {
+        Job current = matching(book);
+        if (current != null && current.priority != null && current.priority.id.equals(id)) current.priority = null;
+    }
+
+    private boolean runPriority(Job current, long handle) {
+        PriorityClip clip;
+        synchronized (this) {
+            clip = current.priority;
+            if (clip == null || clip.started || current.cancelled) return false;
+            clip.started = true;
+        }
+        String result;
+        try {
+            result = WhisperEngine.priorityClip(handle, context, current.input, current.document, current.language,
+                Math.min(4, current.threads), ignored -> {
+                    if (current.cancelled) throw new IOException("Transcription stopped");
+                }, clip.center, clip.pcm).toString();
+        } catch (Exception failure) { result = "{}"; }
+        synchronized (this) { clip.result = result; }
+        return true;
     }
 
     private synchronized String gpuName() {
@@ -260,8 +313,10 @@ final class WhisperBridge {
         if (!current.running) return current.status;
         JSONArray batch = new JSONArray();
         int cursor = Math.max(0, Math.min(offset, current.preview.size()));
-        for (; cursor < current.preview.size(); cursor++) batch.put(current.preview.get(cursor));
+        int limit = Math.min(current.preview.size(), cursor + 128);
+        for (; cursor < limit; cursor++) batch.put(current.preview.get(cursor));
         return "{\"state\":\"running\",\"progress\":" + current.progress + ",\"cursor\":" + cursor
+            + ",\"through\":" + current.decodedSamples / 16000.0 + ",\"more\":" + (cursor < current.preview.size())
             + ",\"backend\":" + JSONObject.quote(current.backend) + ",\"preview\":" + batch + "}";
     }
 
@@ -348,6 +403,7 @@ final class WhisperBridge {
     }
 
     private static final class Job {
+        PriorityClip priority;
         final String id, language;
         final long size;
         BufferedOutputStream output;
@@ -364,6 +420,7 @@ final class WhisperBridge {
         volatile boolean cancelled;
         volatile boolean keepInput;
         volatile int progress;
+        volatile long decodedSamples;
         volatile String status = "{\"state\":\"staging\"}";
 
         Job(String id, String language, long size, int threads, boolean gpu, boolean fallback) {

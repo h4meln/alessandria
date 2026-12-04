@@ -2,7 +2,7 @@ const phraseLength = 4;
 const wordsPerSample = 34;
 const maxSamples = 96;
 
-function tokens(text) {
+export function tokens(text) {
   return Array.from(text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu), match => ({
     word: match[0].normalize('NFKC').toLowerCase(),
     offset: match.index,
@@ -55,8 +55,7 @@ function intervalWords(interval) {
   }));
 }
 
-export function narrationClock(text, wordsPerMinute, cues) {
-  const words = tokens(text);
+export function narrationClock(text, wordsPerMinute, cues, words = tokens(text)) {
   const weights = speechWeights(text, words, cues);
   const average = words.length ? weights.at(-1) / words.length : 1;
   function indexAt(values, value, get = item => item) {
@@ -91,7 +90,7 @@ export function narrationClock(text, wordsPerMinute, cues) {
 
 // Convert a gap in either direction using the same clock, so a word tap and
 // the reading highlight agree even when neither has a measured timestamp.
-export function estimateNarrationGap(clock, before, after, value, direction, pauses = []) {
+export function estimateNarrationGap(clock, before, after, value, direction, pauses = [], softFollow = false) {
   const pace = clock.unitsPerSecond;
   const start = before?.end;
   const end = after?.start;
@@ -120,7 +119,8 @@ export function estimateNarrationGap(clock, before, after, value, direction, pau
     // Nearby confirmed words bound the error even when a short phrase
     // includes a pause or the narrator reads it unusually quickly.
     const shortGap = end - start <= 12 && right - left <= 36;
-    if (shortGap || (pace ? inRange(observed / pace, .5, 2) : inRange(observed, .08, 16))) {
+    const nearby = softFollow && byTime && end - start <= 45 && right - left <= 110;
+    if (shortGap || nearby || (pace ? inRange(observed / pace, .5, 2) : inRange(observed, .08, 16))) {
       const fraction = byTime ? spokenElapsed(value) / spokenDuration : (value - lo) / (hi - lo);
       const initial = clock.rateAt?.(start) ?? observed;
       const final = clock.rateAt?.(end) ?? observed;
@@ -217,17 +217,16 @@ export function alignTimedWords(text, transcript, from = 0, to = text.length) {
   return createTimedWordAligner(text, from, to)(transcript);
 }
 
-export function createTimedWordAligner(text, from = 0, to = text.length) {
-  const written = tokens(text.slice(from, to));
+export function createTimedWordAligner(text, from = 0, to = text.length, written = tokens(text.slice(from, to))) {
   const index = new Map();
   for (let i = 0; i + phraseLength <= written.length; i++) {
     const key = phraseAt(written, i);
     index.set(key, index.has(key) ? -1 : i);
   }
-  return transcript => alignTranscriptWords(written, index, transcript, from);
+  return transcript => alignTranscriptWords(written, index, transcript, from, text);
 }
 
-function alignTranscriptWords(written, index, transcript, from) {
+function alignTranscriptWords(written, index, transcript, from, text) {
   const spoken = [];
   for (const segment of transcript ?? []) {
     const intervals = segment.words?.length ? segment.words : [segment];
@@ -236,6 +235,8 @@ function alignTranscriptWords(written, index, transcript, from) {
       words.forEach(word => spoken.push({
         ...word,
         estimated: interval === segment || words.length !== 1,
+        compound: interval !== segment && words.length > 1 && /^[\p{L}\p{N}]+(?:['’‐‑-][\p{L}\p{N}]+)+$/u.test(interval.text.trim())
+          ? interval : undefined,
       }));
     }
   }
@@ -310,7 +311,26 @@ function alignTranscriptWords(written, index, transcript, from) {
       result.push({ ...timed, offset: from + word.offset, endOffset: from + word.endOffset });
     }
   }
-  return result.sort((a, b) => a.start - b.start);
+  const ordered = result.sort((a, b) => a.start - b.start);
+  const merged = [];
+  for (let i = 0; i < ordered.length;) {
+    const {compound, ...first} = ordered[i++];
+    if (!compound) { merged.push(first); continue; }
+    const group = [first];
+    while (ordered[i]?.compound === compound) {
+      const {compound: ignored, ...next} = ordered[i++];
+      group.push(next);
+    }
+    const last = group.at(-1);
+    const spelling = text.slice(first.offset,last.endOffset).normalize('NFKC').toLowerCase();
+    const canonical = word => word.normalize('NFKC').toLowerCase().replace(/[’]/gu, "'").replace(/[‐‑]/gu, '-');
+    if (canonical(spelling) === canonical(compound.text.trim())
+        && group.every((cue,j) => !j || cue.offset === group[j-1].endOffset + 1)) {
+      merged.push({...first, endOffset:last.endOffset, word:spelling,
+        start:compound.start, end:compound.end, estimated:false});
+    } else merged.push(...group);
+  }
+  return merged;
 }
 
 export function assessAudioSample(align, transcript, previous, following) {
@@ -398,6 +418,32 @@ export function orderedCues(items) {
   const output = [];
   for (let index = ends.at(-1); index !== undefined; index = previous[index]) output.push(byTime[index]);
   return output.reverse();
+}
+
+// Fill gaps only when both the narration clock and ebook order agree.
+export function mergeTimingEvidence(anchors, candidates) {
+  const compatible = candidates.flatMap(cue => {
+    if (!(cue.end > cue.start && cue.endOffset > cue.offset && cue.start >= 0)) return [];
+    let low = 0;
+    let high = anchors.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (anchors[mid].offset < cue.offset) low = mid + 1;
+      else high = mid;
+    }
+    const before = anchors[low - 1];
+    const after = anchors[low];
+    if ((before && before.endOffset > cue.offset) || (after && after.offset < cue.endOffset)) return [];
+    const start = Math.max(cue.start, before?.end ?? 0);
+    const end = Math.min(cue.end, after?.start ?? Infinity);
+    if (start === cue.start && end === cue.end) return [cue];
+    // Independent recognizers quantize boundaries differently. Retain the
+    // measured intersection only when most of the original word survives.
+    if (start - cue.start > .08 || cue.end - end > .08 ||
+        end - start < Math.max(.02, (cue.end - cue.start) * .65)) return [];
+    return [{ ...cue, start, end }];
+  });
+  return orderedCues([...anchors, ...compatible]);
 }
 
 function spokenSamples(segments) {
@@ -572,18 +618,17 @@ export function timedPassageWords(passage) {
 
 // The same script positions can expose a constant decoder seek offset.
 // Require multiple distinct words and a tight cluster before shifting a probe.
-export function calibrateWindow(cues, reference) {
+export function calibrateWindow(cues, reference, maxShift = 12) {
   const anchors = new Map(reference.filter(cue => !cue.estimated).map(cue => [cue.offset, cue.start]));
   const offsets = cues.filter(cue => !cue.estimated && cue.endOffset - cue.offset >= 4
     && anchors.has(cue.offset)).map(cue => anchors.get(cue.offset) - cue.start)
-    .filter(delta => Math.abs(delta) <= 12).sort((a, b) => a - b);
+    .filter(delta => Math.abs(delta) <= maxShift).sort((a, b) => a - b);
   if (offsets.length < 6) return 0;
   const median = offsets[offsets.length >> 1];
   const agreeing = offsets.filter(delta => Math.abs(delta - median) <= 1.15);
   return agreeing.length >= Math.max(6, offsets.length * .7) ? median : 0;
 }
-export function guideNarration(text, transcript) {
-  const script = tokens(text);
+export function guideNarration(text, transcript, script = tokens(text)) {
   const heard = transcript.flatMap(segment => (segment.words?.length ? segment.words : [segment])
     .flatMap(interval => {
       const words = intervalWords(interval);
@@ -683,4 +728,339 @@ export function verifyNarrationWindow(text, transcript, matched) {
     [current, previous] = [previous, current];
   }
   return { errorRate: previous[heard.length] / expected.length, words: expected.length };
+}
+
+// Probe overlapping 24-second windows across the amount of text being prepared.
+export function nextPreparationProbe(position, duration, secondsOfText, attempts) {
+  if (!(duration > position)) return;
+  const horizon = Math.min(duration - position, Math.max(48, secondsOfText || 0) + 12);
+  for (let offset = 6; offset < horizon + 6; offset += 12) {
+    const center = Math.min(position + offset, duration - .01);
+    if (center >= position && attempts.every(previous => Math.abs(previous - center) >= 6)) return center;
+  }
+}
+
+export function preparationComplete(total, missing) {
+  return total > 0 && missing === 0;
+}
+
+// Compare independent readings only inside a gap bounded by measured ebook
+// neighbors. The acoustic decoder supplies the interval, never interpolation.
+export function scoredNarrationVariants(reference, known, forced, acoustic, clips) {
+  const tokens = [...reference.matchAll(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)];
+  const measured = new Map(known.map(c=>[c.offset,c]));
+  const constrained = new Map(forced.map(c=>[c.offset,c]));
+  const clean = value => value.normalize('NFD').toLowerCase().replace(/\p{M}|[^\p{L}\p{N}]/gu,'');
+  const phones = value => clean(value).replace(/ph/g,'f').replace(/th/g,'t').replace(/ch|c(?=[aou])/g,'k')
+    .replace(/qu/g,'kw').replace(/h/g,'').replace(/tz|zz/g,'z').replace(/(.)\1+/g,'$1');
+  function similarity(a,b) {
+    const x=phones(a), y=phones(b);
+    if (!x || !y) return 0;
+    let row = Array.from({length:y.length+1},(_,i)=>i);
+    for (let i=1;i<=x.length;i++) {
+      const next=[i];
+      for (let j=1;j<=y.length;j++) next.push(Math.min(row[j]+1,next[j-1]+1,row[j-1]+Number(x[i-1]!==y[j-1])));
+      row=next;
+    }
+    return 1-row[y.length]/Math.max(x.length,y.length);
+  }
+  const readings = clips.filter(c=>Number.isFinite(c.origin)).map(c=>
+    (c.result?.segments ?? []).flatMap(s=>s.words ?? []).map(w=>({
+      word:String(w.text ?? w.word ?? '').trim(),start:c.origin+w.start,end:c.origin+w.end,
+    })));
+  const variants=[];
+  for (let i=1;i+1<tokens.length;i++) {
+    const token=tokens[i];
+    if (measured.has(token.index)) continue;
+    const left=measured.get(tokens[i-1].index), right=measured.get(tokens[i+1].index);
+    if (!left || !right || right.start<=left.end || right.start-left.end>4) continue;
+    const path=constrained.get(token.index);
+    if (path?.confidence>=.58 && path.end>path.start && path.start>=left.end-.06 && path.end<=right.start+.06) {
+      // Short articles can disappear in the greedy decode. Require both a
+      // transcript and a forced path that independently locate the same word.
+      const corroborated=readings.some(words=>words.some((word,j)=>{
+        if (clean(word.word)!==clean(token[0])) return false;
+        const overlap=Math.min(path.end,word.end)-Math.max(path.start,word.start);
+        if (overlap<.5*(path.end-path.start) || Math.abs(word.start-path.start)>.24) return false;
+        return [[words[j-1],left,tokens[i-1]], [words[j+1],right,tokens[i+1]]].some(([w,c,t])=>
+          w && similarity(w.word,t[0])>=.75 && Math.abs(w.start-c.start)<.55);
+      }));
+      if (corroborated) {
+        variants.push({...path,offset:token.index,endOffset:token.index+token[0].length,spoken:token[0],
+          confidence:.75+.2*path.confidence,scoredNarration:true});
+        continue;
+      }
+    }
+    let candidates=acoustic.filter(w=>w.start>=left.end-.08 && w.end<=right.start+.08 &&
+      w.end>left.end && w.start<right.start && clean(w.word));
+    if (!candidates.length) {
+      // The decoder may have joined the printed word to either neighbor.
+      // Split on measured label onsets and compare only the sound in the gap.
+      candidates = acoustic.flatMap(w=>{
+        if (w.end<=left.end || w.start>=right.start || w.onsets?.length!==w.word.length) return [];
+        const first=w.onsets.findIndex(t=>t>=left.end-.02 && t<right.start-.01);
+        if (first<0) return [];
+        const next=w.onsets.findIndex((t,k)=>k>first && t>=right.start-.01);
+        const stop=next<0 ? w.word.length : next;
+        const word=w.word.slice(first,stop);
+        return clean(word) ? [{word,start:w.onsets[first],end:Math.min(right.start,w.onsets[stop]??w.end),confidence:w.confidence}] : [];
+      });
+    }
+    // A name can be joined to a neighbor in both decoders. Score just the
+    // acoustic labels emitted inside the forced word and require independent
+    // contextual support on both sides before accepting its measured time.
+    if (path?.confidence>=.45 && path.end>path.start && path.start>=left.end-.10 && path.end<=right.start+.12) {
+      const labels=acoustic.flatMap(w=>w.onsets?.length===w.word.length ?
+        w.onsets.map((at,k)=>({at,char:w.word[k]})).filter(x=>x.at>=path.start-.025 && x.at<path.end+.005) : []);
+      const decoded=labels.map(x=>x.char).join('');
+      const written=similarity(decoded,token[0]);
+      for (const heard of readings) {
+        if (!decoded || written<.55) break;
+        const contextSide=direction=>{
+          for (let step=1;step<=4;step++) {
+            const flank=tokens[i+direction*step], cue=flank && measured.get(flank.index);
+            if (cue && heard.some(w=>Math.abs(w.start-cue.start)<.65 && similarity(w.word,flank[0])>=.7)) return true;
+          }
+          return false;
+        };
+        if (!contextSide(-1) || !contextSide(1)) continue;
+        const nearby=heard.filter(w=>w.start<path.end+.3 && w.end>path.start-.55);
+        let best;
+        for (let j=0;j<nearby.length;j++) for (let n=1;n<=2 && j+n<=nearby.length;n++) {
+          const group=nearby.slice(j,j+n),spoken=group.map(w=>w.word).join(' ').trim();
+          if (group.at(-1).end<path.start-.32 || group[0].start>path.end+.15) continue;
+          const x=phones(decoded),y=phones(spoken);
+          let agreement=similarity(decoded,spoken);
+          // Only compare a fragment of a merged Whisper word if a sizable
+          // majority of that word is present in the acoustic labels.
+          if (x.length>=4 && x.length>=y.length*.50 && y.length>x.length)
+            for(let k=0;k+x.length<=y.length;k++) agreement=Math.max(agreement,similarity(x,y.slice(k,k+x.length))*.96);
+          const exact=clean(spoken)===clean(token[0]);
+          if (x.length<4 && !exact) continue;
+          if (!exact && agreement<.68 && !(written>=.95 && similarity(token[0],spoken)>=.5)) continue;
+          const acousticWord=acoustic.find(w=>w.confidence>=.75 && phones(w.word)===phones(token[0]) &&
+            Math.abs(w.start-path.start)<.10 && Math.abs(w.end-path.end)<.10);
+          const score=.36*Math.max(agreement,exact?1:0,acousticWord?.word && similarity(token[0],spoken)>=.5 ? .85 : 0)+.24*written+.22+.18*path.confidence;
+          if (score>=.78 && (!best || score>best.confidence)) best={offset:token.index,endOffset:token.index+token[0].length,
+            start:path.start,end:path.end,spoken,confidence:score,scoredNarration:true};
+        }
+        if (best) { variants.push(best); break; }
+      }
+      if (variants.at(-1)?.offset===token.index) continue;
+    }
+    if (candidates.length!==1) continue;
+    const sound=candidates[0], start=Math.max(sound.start,left.end), end=Math.min(sound.end,right.start);
+    const forcedWord=constrained.get(token.index);
+    const forcedAgrees=forcedWord?.confidence>=.42 && Math.abs(forcedWord.start-start)<.32 && Math.abs(forcedWord.end-end)<.32;
+    if (sound.confidence<.45 && !forcedAgrees) continue;
+    let best;
+    for (const heard of readings) {
+      for (let j=0;j<heard.length;j++) {
+        if (Math.abs(heard[j].start-start)>.6) continue;
+        for (let count=1;count<=2 && j+count<=heard.length;count++) {
+          const last=heard[j+count-1];
+          if (Math.abs(last.end-end)>.6) continue;
+          const spoken=heard.slice(j,j+count).map(w=>w.word).join(' ').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,'');
+          const agreement=similarity(spoken,sound.word), written=similarity(token[0],sound.word);
+          const previous=heard[j-1], next=heard[j+count];
+          const flank = (neighbor, expected, at) => neighbor && Math.abs(neighbor.start-at)<.75 &&
+            similarity(neighbor.word,expected)>=.7;
+          const flanks=Number(Boolean(flank(previous,tokens[i-1][0],left.start)))+
+            Number(Boolean(flank(next,tokens[i+1][0],right.start)));
+          const overlap=Math.min(last.end,end)-Math.max(heard[j].start,start);
+          const independentWord=clean(spoken).length>=4 && clean(spoken)===clean(sound.word) &&
+            sound.confidence>=.85 && overlap>=.7*Math.min(end-start,last.end-heard[j].start);
+          const recognizesPrint=forcedAgrees && flanks>0 && written>=.6 && clean(spoken)===clean(token[0]) &&
+            overlap>=.5*Math.min(end-start,last.end-heard[j].start);
+          if (agreement<.65 || (!flanks && !forcedAgrees && !independentWord) ||
+              (agreement<.999 && (!forcedAgrees || written<.6))) continue;
+          const timing=1-Math.min(1,(Math.abs(heard[j].start-start)+Math.abs(last.end-end))/1.2);
+          const context=Math.max(flanks/2, independentWord ? .5 : 0);
+          const score=.5*(recognizesPrint ? 1 : agreement)+.2*timing+.15*context+.15*(forcedAgrees || independentWord || written>=.9 ? 1 : context);
+          if (score>=.78 && (!best || score>best.confidence))
+            best={offset:token.index,endOffset:token.index+token[0].length,start,end,spoken,confidence:score,scoredNarration:true};
+        }
+      }
+    }
+    if (best) variants.push(best);
+  }
+  return variants;
+}
+
+export function verifyItalianReadings(reference, cues, heard) {
+  if (!heard?.length || !cues.length) return cues;
+  const words = [...reference.matchAll(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)];
+  const readings = new Map(cues.map(cue => [cue.offset, cue]));
+  const plain = word => word.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  for (let i = 1; i + 1 < words.length; i++) {
+    const target = words[i], previous = words[i-1], next = words[i+1];
+    if (readings.get(target.index)?.confidence >= .7) continue;
+    const left = readings.get(previous.index), right = readings.get(next.index);
+    if (!(left?.confidence >= .85 && right?.confidence >= .85)) continue;
+    const written = plain(target[0]);
+    const euphonic = /^(ad|ed|od)$/.test(written) && /^[aeiou]/.test(plain(next[0]));
+    // Italian transcriptions of foreign names often use Italian letter groups.
+    const nameKey = word => plain(word).replace(/ch|c(?=[aou])/gu,'k').replace(/qu/gu,'kw')
+      .replace(/ph/gu,'f').replace(/th/gu,'t').replace(/h/gu,'').replace(/tz/gu,'z');
+    const isName = /^\p{Lu}/u.test(target[0]) && written.length >= 5;
+    let found = heard.find((h,j) => j > 0 && j+1 < heard.length && h.confidence >= .85 &&
+      (plain(h.word) === written || (euphonic && plain(h.word) === written[0]) ||
+        (isName && nameKey(h.word) === nameKey(written))) &&
+      plain(heard[j-1].word) === plain(previous[0]) && plain(heard[j+1].word) === plain(next[0]) &&
+      Math.abs(heard[j-1].start-left.start) < .3 && Math.abs(heard[j+1].start-right.start) < .3 &&
+      h.start >= left.end && h.end <= right.start && h.end > h.start);
+    if (!found) {
+      const prefix = plain(previous[0]);
+      const joined = heard.find((h,j) => h.confidence >= .85 && plain(h.word) === prefix+written &&
+        h.onsets?.length === h.word.length && Math.abs(h.start-left.start)<.2 &&
+        h.onsets[prefix.length]>=left.end-.08 && h.end<=right.start && heard[j+1] &&
+        plain(heard[j+1].word)===plain(next[0]) && Math.abs(heard[j+1].start-right.start)<.2);
+      if (joined) {
+        const start = Math.max(left.end, joined.onsets[prefix.length]);
+        if (joined.end > start) found = {...joined, start};
+      }
+    }
+    if (found) readings.set(target.index, {offset:target.index,endOffset:target.index+target[0].length,
+      start:found.start,end:found.end,confidence:found.confidence});
+  }
+  return [...readings.values()].sort((a,b) => a.offset-b.offset);
+}
+
+export function verifiedOmissions(reference, anchors, acoustic, clips) {
+  const words = [...reference.matchAll(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)];
+  const byOffset = new Map(anchors.map(c => [c.offset, c]));
+  const normalized = w => w.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+  const omissions = [];
+  for (let i = 1; i+1 < words.length; i++) {
+    const [previous, target, next] = words.slice(i-1,i+2);
+    if (byOffset.has(target.index)) continue;
+    const left = byOffset.get(previous.index), right = byOffset.get(next.index);
+    if (!left || !right || right.start-left.end > .8 || right.start < left.end-.08) continue;
+    const a = normalized(previous[0]), b = normalized(next[0]), wanted = normalized(target[0]);
+    function skips(sequence, tolerance, greedy) {
+      return sequence.some((h,j) => {
+        const n = sequence[j+1];
+        if (!n || Math.abs(h.end-left.end)>tolerance || Math.abs(n.start-right.start)>tolerance ||
+            n.start-h.end > .8 || (greedy && (h.confidence<.85 || n.confidence<.85))) return false;
+        const p = normalized(h.word), q = normalized(n.word);
+        const prefix = i>=2 && p === normalized(words[i-2][0])+a;
+        return (p===a || prefix) && q===b;
+      });
+    }
+    if (!skips(acoustic,.24,true)) continue;
+    let agrees = false, contradicts = false;
+    for (const clip of clips) {
+      if (!Number.isFinite(clip.origin)) continue;
+      const heard = (clip.result?.segments ?? []).flatMap(s=>s.words ?? []).map(w=>({
+        word:String(w.text ?? w.word ?? ''), start:clip.origin+w.start, end:clip.origin+w.end,
+      }));
+      if (heard.some(w=>normalized(w.word)===wanted && w.start>=left.end-.12 && w.end<=right.start+.12)) contradicts=true;
+      if (skips(heard,.5,false)) agrees=true;
+    }
+    if (agrees && !contradicts) omissions.push({offset:target.index,endOffset:target.index+target[0].length,
+      word:target[0],leftEnd:left.end,rightStart:right.start});
+  }
+  return omissions;
+}
+
+// Combine a measured CTC interval with an independent Whisper reading of the
+// same audio. Require agreement on both flanks before accepting the middle.
+export function corroborateAcousticWords(windows, clips) {
+  const spelling = word => word.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const sameReading = (written, b) => {
+    let a = spelling(written);
+    if (a === b) return true;
+    if (!/['’-]/u.test(written) || Math.min(a.length,b.length) < 6) return false;
+    const single = word => word.replace(/([^aeiou])\1/gu, '$1');
+    a = single(a);
+    b = single(b);
+    if (a.length !== b.length || a[0] !== b[0] || a.at(-1) !== b.at(-1)) return false;
+    const differences = [...a].filter((letter, i) => letter !== b[i]);
+    if (differences.length > 1) return false;
+    const voicing = word => word.replace(/d/gu,'t').replace(/b/gu,'p').replace(/g/gu,'k');
+    return a.replace(/[aeiou]/gu, '') === b.replace(/[aeiou]/gu, '') || voicing(a) === voicing(b);
+  };
+  const nearby = (start, end, cue) => Math.abs(start + end - cue.start - cue.end) <= 1.1 &&
+    Math.max(start, cue.start) - Math.min(end, cue.end) <= .15;
+  function flank(heard, j, direction, cue) {
+    const word = spelling(cue.word);
+    const first = heard[j + direction];
+    const second = heard[j + 2 * direction];
+    if (!first) return false;
+    if (first.word === word) return nearby(first.start, first.end, cue);
+    if (!second) return false;
+    const pair = direction < 0 ? [second, first] : [first, second];
+    return pair[0].word + pair[1].word === word && nearby(pair[0].start, pair[1].end, cue);
+  }
+  const confirmed = new Map();
+  for (const clip of clips) {
+    if (!Number.isFinite(clip.origin)) continue;
+    const heard = (clip.result?.segments ?? []).flatMap(s => s.words ?? []).map(w => ({
+      word: spelling(String(w.text ?? w.word ?? '')), start: clip.origin + w.start, end: clip.origin + w.end,
+    }));
+    for (const {cues} of windows) {
+      if (!heard.length || !cues.length || cues[0].start > heard.at(-1).end || cues.at(-1).end < heard[0].start) continue;
+      for (let i = 1; i + 1 < cues.length; i++) {
+        const [left, word, right] = cues.slice(i - 1, i + 2);
+        if (word.confidence < .42 || word.confidence >= .7 || left.confidence < .85 || right.confidence < .85) continue;
+        const match = heard.findIndex((h, j) => j > 0 && j + 1 < heard.length &&
+          Math.abs(h.start - word.start) <= .55 && Math.abs(h.end - word.end) <= .55 &&
+          sameReading(word.word, h.word) &&
+          flank(heard, j, -1, left) && flank(heard, j, 1, right));
+        if (match >= 0) confirmed.set(word.offset, {...word, corroborated: true});
+      }
+    }
+  }
+  return [...confirmed.values()];
+}
+
+// Older readers saved taps on individual parts of a hyphenated or elided
+// word. A partial-word tap must not displace measured speech from other words.
+export function compatibleWordCorrection(text, cue, acoustic) {
+  if (!/^['’-][\p{L}\p{N}]/u.test(text.slice(cue.endOffset, cue.endOffset + 3)) &&
+      !/[\p{L}\p{N}]['’-]$/u.test(text.slice(Math.max(0, cue.offset - 3), cue.offset))) return true;
+  return !acoustic.some(other => other.confidence >= .9 &&
+    (other.endOffset <= cue.offset || other.offset >= cue.endOffset) &&
+    other.start < cue.end && other.end > cue.start);
+}
+
+// Choose a 24-second probe with the most outstanding words on the earliest
+// repairable page. Waited-on or previously tried centers can still contribute
+// words to a neighboring probe.
+export function choosePreparationProbe(words, attempts, earliest) {
+  const ordered = words.filter(word => Number.isFinite(word.center)).sort((a,b) => a.center - b.center);
+  let best, bestCount = 0, left = 0, right = 0;
+  for (const word of ordered) {
+    while (left < ordered.length && ordered[left].center < word.center - 12) left++;
+    while (right < ordered.length && ordered[right].center <= word.center + 12) right++;
+    if (word.center < earliest || attempts.some(previous => Math.abs(previous - word.center) < 6)) continue;
+    const count = right - left;
+    if (!best || word.page < best.page || (word.page === best.page && count > bestCount)) {
+      best = word;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+// Preserve measured exact runs when other speech in a clip differs from the edition.
+export function exactNarrationRuns(text, cues, segments) {
+  const heard = segments.flatMap(segment => (segment.words || []).flatMap(intervalWords));
+  const at = new Map(heard.map((word,i) => [word.start,i]));
+  const output = [];
+  let run = [];
+  function finish() {
+    if (run.length >= 6 && run.filter(cue => cue.word.length >= 4).length >= 2) output.push(...run);
+    run = [];
+  }
+  for (const cue of cues) {
+    const previous = run.at(-1);
+    const index = at.get(cue.start);
+    if (cue.estimated || index === undefined || heard[index].word !== cue.word) { finish(); continue; }
+    if (previous && (index !== at.get(previous.start) + 1 || cue.start - previous.end > 2 ||
+      /[\p{L}\p{N}]/u.test(text.slice(previous.endOffset, cue.offset)))) finish();
+    run.push(cue);
+  }
+  finish();
+  return output;
 }

@@ -1,5 +1,23 @@
 const blockSize = 192 * 1024;
 
+export async function transcribePriorityClip(bookId, id, center, wave, signal) {
+  const bridge = window.AndroidWhisper;
+  const pcm = wave ? await encoded(wave.slice(44)) : '';
+  signal.throwIfAborted();
+  if (!bridge?.requestPriorityClip?.(bookId, id, center, pcm)) return;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const reply = bridge.priorityResult(bookId, id);
+      if (reply) {
+        const result = JSON.parse(reply);
+        return Array.isArray(result.segments) ? result : undefined;
+      }
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  } finally { bridge.releasePriorityClip(bookId, id); }
+}
+
 function encoded(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -55,6 +73,7 @@ export async function transcribeOnDevice(id, blob, language, backend, progress, 
     let cursor = 0;
     let lastProgress = -1;
     let lastBackend;
+    let lastThrough;
     let stopping = false;
     for (;;) {
       if (signal.aborted && !stopping) {
@@ -69,12 +88,13 @@ export async function transcribeOnDevice(id, blob, language, backend, progress, 
       }
       if (state.state === 'error') throw new Error(state.message);
       cursor = state.cursor;
-      if (state.progress !== lastProgress || state.backend !== lastBackend || state.preview.length) {
+      if (state.progress !== lastProgress || state.backend !== lastBackend || state.through !== lastThrough || state.preview.length) {
         lastProgress = state.progress;
         lastBackend = state.backend;
-        progress(lastProgress, state.preview, lastBackend);
+        lastThrough = state.through;
+        progress(lastProgress, state.preview, lastBackend, lastThrough, state.more);
       }
-      await new Promise(resolve => setTimeout(resolve, 650));
+      await new Promise(resolve => setTimeout(resolve, state.more ? 0 : 650));
     }
   } finally {
     if (!finished) bridge.discard(id);

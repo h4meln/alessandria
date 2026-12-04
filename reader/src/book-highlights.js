@@ -3,7 +3,7 @@ import { remainingTextRanges } from './ink.js';
 
 export const hasTextSections = book => book.kind === 'text' || book.kind === 'epub';
 
-function savedRanges(ink) {
+export function savedRanges(ink) {
   const ranges = [];
   for (const [key, strokes] of Object.entries(ink || {})) {
     const page = Number(key);

@@ -106,6 +106,45 @@ final class FolderImport {
         new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.atomic.AtomicBoolean ctcBusy = new java.util.concurrent.atomic.AtomicBoolean();
 
+    private java.io.File acousticModel() {
+        return new java.io.File(context.getFilesDir(), "italian-ctc-94009e74.onnx");
+    }
+
+    @JavascriptInterface public boolean hasItalianAcoustics() {
+        if (acousticModel().length() != 356296099L) return false;
+        try { Class.forName("it.alessandria.reader.AcousticAlignment", false, context.getClassLoader()); return true; }
+        catch (ClassNotFoundException unavailable) { return false; }
+    }
+
+    @JavascriptInterface public boolean alignItalianClip(String treeValue, String documentId, String id,
+            double center, String reference, String encodedPcm, double origin) {
+        Uri tree = Uri.parse(treeValue);
+        if (!hasItalianAcoustics() || !granted(tree) || documentId == null || !Double.isFinite(center)
+                || center < 0 || !Double.isFinite(origin) || origin < 0 || reference == null
+                || reference.length() > 500 || reference.isBlank() || encodedPcm == null || encodedPcm.length() > 1100000
+                || !id.matches("[0-9a-f-]{36}") || !ctcBusy.compareAndSet(false, true)) return false;
+        ctcResults.put(id, "");
+        new Thread(() -> {
+            try {
+                byte[] pcm;
+                double start = origin;
+                if (encodedPcm.isEmpty()) {
+                    var clip = WhisperEngine.extractCtcClip(context, DocumentsContract.buildDocumentUriUsingTree(tree, documentId), center);
+                    pcm = clip.pcm();
+                    start = clip.origin();
+                } else pcm = android.util.Base64.decode(encodedPcm, android.util.Base64.DEFAULT);
+                if (pcm.length < 800 || pcm.length > 800000 || pcm.length % 2 != 0) throw new IOException("Unexpected PCM size");
+                var align = Class.forName("it.alessandria.reader.AcousticAlignment")
+                    .getMethod("align", java.io.File.class, java.io.File.class, byte[].class, double.class, String.class);
+                String result = (String)align.invoke(null, acousticModel(), context.getCacheDir(), pcm, start, reference);
+                ctcResults.replace(id, result);
+            } catch (Exception | LinkageError failure) {
+                ctcResults.replace(id, "{}");
+            } finally { ctcBusy.set(false); }
+        }, "local-italian-acoustics").start();
+        return true;
+    }
+
     @JavascriptInterface public boolean alignCtc(String treeValue, String documentId, String id,
             double center, String excerpt) {
         Uri tree = Uri.parse(treeValue);
@@ -116,6 +155,10 @@ final class FolderImport {
         new Thread(() -> {
             java.net.HttpURLConnection connection = null;
             try {
+                // Avoid decoding the source when no optional companion is listening.
+                try (java.net.Socket probe = new java.net.Socket()) {
+                    probe.connect(new java.net.InetSocketAddress("127.0.0.1", 8765), 300);
+                }
                 var clip = WhisperEngine.extractCtcClip(context,
                     DocumentsContract.buildDocumentUriUsingTree(tree, documentId), center);
                 byte[] request = new JSONObject().put("reference", excerpt).put("origin", clip.origin())

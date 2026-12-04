@@ -29,6 +29,10 @@ final class WhisperEngine {
 
     interface Progress {
         void update(int percent) throws IOException;
+        default void decoded(long samples) {}
+    }
+    interface PriorityWork {
+        boolean run(long handle);
     }
 
     private static final class Native {
@@ -65,7 +69,7 @@ final class WhisperEngine {
     }
 
     static JSONObject transcribe(Context context, File audio, android.net.Uri document, File checkpointPath, String language, boolean gpu, int threads, Progress progress,
-            java.util.function.Consumer<JSONObject> preview) throws Exception {
+            java.util.function.Consumer<JSONObject> preview, PriorityWork priority) throws Exception {
         File model = prepareModel(context);
         long handle = Native.load(model.getAbsolutePath(), gpu);
         long size = audio == null ? -1 : audio.length();
@@ -77,6 +81,8 @@ final class WhisperEngine {
         }
         try (WhisperCheckpoint checkpoint = new WhisperCheckpoint(checkpointPath, size, language)) {
             SegmentWindow window = new SegmentWindow(handle, language, threads, progress, preview, checkpoint);
+            window.priority = priority;
+            window.power = (android.os.PowerManager)context.getSystemService(Context.POWER_SERVICE);
             decode(audio, context, document, window, Double.NaN, Double.NaN, 0);
             window.flush();
             return new JSONObject().put("segments", window.segments);
@@ -122,6 +128,20 @@ final class WhisperEngine {
 
     record CtcClip(byte[] pcm, double origin) {}
 
+    static JSONObject priorityClip(long handle, Context context, File audio, android.net.Uri document,
+            String language, int threads, Progress progress, double center, byte[] pcm) throws Exception {
+        SegmentWindow window = new SegmentWindow(handle, language, threads, progress, ignored -> {}, null);
+        window.firstChunkSize = WINDOW_SAMPLES;
+        if (pcm == null) {
+            decode(audio, context, document, window, Double.NaN, center, 24);
+        } else {
+            java.nio.ShortBuffer samples = java.nio.ByteBuffer.wrap(pcm).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+            while (samples.hasRemaining()) window.sample(samples.get() / 32768f, SAMPLE_RATE);
+        }
+        window.flush();
+        return new JSONObject().put("segments", window.segments).put("pauses", window.pauses);
+    }
+
     static CtcClip extractCtcClip(Context context, android.net.Uri document, double center) throws Exception {
         SegmentWindow window = new SegmentWindow(0, "", 1, ignored -> {}, ignored -> {}, null);
         window.clipPcm = new java.io.ByteArrayOutputStream();
@@ -152,6 +172,9 @@ final class WhisperEngine {
             long durationUs = source.containsKey(MediaFormat.KEY_DURATION) ? source.getLong(MediaFormat.KEY_DURATION) : 0;
             window.mediaDuration = durationUs / 1_000_000.0;
             window.duration = window.mediaDuration;
+            if (window.checkpoint != null && window.replay > 60L * SAMPLE_RATE) {
+                skipCheckpointPackets(extractor, source, window);
+            }
             long sampleEnd = Long.MAX_VALUE;
             if (Double.isFinite(sampleAtFraction) || Double.isFinite(center)) {
                 boolean targeted = Double.isFinite(center);
@@ -182,6 +205,11 @@ final class WhisperEngine {
             long lastOutput = SystemClock.elapsedRealtime();
             while (!outputEnded) {
                 window.checkProgress();
+                // Run at most one nearby repair per sequential chunk, using the
+                // same loaded model. The main decoder retains its exact position.
+                long consumed = window.processed - window.replay;
+                if (window.priority != null && consumed >= window.nextPriority && window.priority.run(window.handle))
+                    window.nextPriority = consumed + WINDOW_SAMPLES;
                 if (!inputEnded) {
                     int index = decoder.dequeueInputBuffer(10000);
                     if (index >= 0) {
@@ -198,7 +226,7 @@ final class WhisperEngine {
                 int index = decoder.dequeueOutputBuffer(info, 10000);
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     pcm = new PcmFormat(decoder.getOutputFormat());
-                    window.phase = 0;
+                    if (!firstPcm || pcm.rate != source.getInteger(MediaFormat.KEY_SAMPLE_RATE)) window.phase = 0;
                     window.weighted = 0;
                 } else if (index >= 0) {
                     try {
@@ -262,12 +290,40 @@ final class WhisperEngine {
         }
     }
 
+    // MP3 VBR seek tables can land on a different word. Walk frame headers in
+    // source order and skip decoding already checkpointed PCM. Retain eight
+    // seconds for decoder warm-up. Other formats use the original PCM replay.
+    private static void skipCheckpointPackets(MediaExtractor extractor, MediaFormat source, SegmentWindow window) throws IOException {
+        if (!"audio/mpeg".equals(source.getString(MediaFormat.KEY_MIME)) ||
+            !source.containsKey(MediaFormat.KEY_SAMPLE_RATE) || extractor.getSampleTime() != 0) return;
+        int rate = source.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+        if (rate <= 0) return;
+        int frame = rate >= 32000 ? 1152 : 576;
+        long limit = (window.replay - 8L * SAMPLE_RATE) * rate / SAMPLE_RATE;
+        long samples = 0;
+        while (samples + frame <= limit) {
+            if (!extractor.advance()) { extractor.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC); return; }
+            samples += frame;
+            // Verify the frame clock continuously; never use a duration/size estimate.
+            if (Math.abs(extractor.getSampleTime() - samples * 1000000L / rate) > 1000) {
+                extractor.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                return;
+            }
+            if ((samples / frame & 4095) == 0) window.checkProgress();
+        }
+        window.replay -= samples * SAMPLE_RATE / rate;
+        window.phase = (int)(samples * SAMPLE_RATE % rate);
+    }
+
     private static final class SegmentWindow {
         final long handle;
         final String language;
         final Progress progress;
         final JSONArray segments;
         final WhisperCheckpoint checkpoint;
+        PriorityWork priority;
+        android.os.PowerManager power;
+        long nextPriority;
         long replay;
         final float[] samples = new float[WINDOW_SAMPLES];
         final int threads;
@@ -336,7 +392,12 @@ final class WhisperEngine {
                 double offset = origin + processed / (double) SAMPLE_RATE;
                 int length = Math.max(count, SAMPLE_RATE);
                 if (length > count) java.util.Arrays.fill(samples, count, length, 0);
-                String result = new String(Native.infer(handle, samples, length, language, threads), StandardCharsets.UTF_8);
+                int effectiveThreads = threads;
+                if (power != null && (power.isPowerSaveMode() ||
+                    power.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE)) {
+                    effectiveThreads = Math.min(2, threads);
+                }
+                String result = new String(Native.infer(handle, samples, length, language, effectiveThreads), StandardCharsets.UTF_8);
                 batch = new JSONArray(result);
                 for (int index = 0; index < batch.length(); index++) {
                     JSONObject segment = batch.getJSONObject(index);
@@ -380,6 +441,7 @@ final class WhisperEngine {
         }
 
         void checkProgress() throws IOException {
+            progress.decoded(processed);
             progress.update(duration > 0 ? Math.min(99, (int) (100 * processed / SAMPLE_RATE / duration)) : 0);
         }
 

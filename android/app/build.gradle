@@ -11,8 +11,8 @@ android {
         applicationId 'it.alessandria.reader'
         minSdk 29
         targetSdk 35
-        versionCode 62
-        versionName '0.4.53'
+        versionCode 107
+        versionName '0.4.98'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         if (!prebuiltWhisper) {
             externalNativeBuild.cmake.arguments '-DANDROID_STL=c++_static'
@@ -49,4 +49,11 @@ tasks.named('preBuild') {
             }
         }
     }
+}
+
+// Optional acoustic backend. The verified Italian weights live in private app storage.
+if (providers.gradleProperty('italianAcousticRuntime').isPresent()) {
+    android.packaging.jniLibs.keepDebugSymbols += ['**/libonnxruntime*.so']
+    android.sourceSets.main.java.srcDir 'src/acoustic/java'
+    dependencies { implementation files(providers.gradleProperty('italianAcousticRuntime').get()) }
 }

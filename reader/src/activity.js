@@ -7,14 +7,10 @@ export function createActivityPanel(reading) {
   const list = document.getElementById('activity-list');
   const readingList = document.getElementById('reading-activity-list');
   const readingFeedback = document.getElementById('reading-activity-feedback');
-  const readingView = document.getElementById('reading-activity-view');
-  const jobView = document.getElementById('job-activity-view');
   const label = document.getElementById('activity-summary');
   const panel = document.getElementById('activity-panel');
+  const jobsPanel = document.getElementById('jobs-panel');
   const button = document.getElementById('activity-open');
-  const readingContent = document.getElementById('reading-activity-content');
-  const jobContent = document.getElementById('job-activity-content');
-  const permission = document.getElementById('enable-job-notifications');
   const persist = () => { localStorage.activityHistory = JSON.stringify(history); };
   function releaseCovers() {
     for (const image of readingList.querySelectorAll('img')) URL.revokeObjectURL(image.src);
@@ -60,22 +56,8 @@ export function createActivityPanel(reading) {
         reading.resume(book);
       };
 
-      const toggle = document.createElement('button');
-      toggle.className = 'icon-btn reading-activity-menu';
-      toggle.type = 'button';
-      toggle.title = 'Reading actions';
-      toggle.setAttribute('aria-label', 'Reading actions for ' + book.title);
-      toggle.setAttribute('aria-expanded', 'false');
-      toggle.innerHTML = icon('more');
       const actions = document.createElement('div');
-      actions.id = 'reading-actions-' + book.id;
       actions.className = 'reading-activity-actions';
-      actions.hidden = true;
-      toggle.setAttribute('aria-controls', actions.id);
-      toggle.onclick = () => {
-        actions.hidden = !actions.hidden;
-        toggle.setAttribute('aria-expanded', String(!actions.hidden));
-      };
 
       function addAction(symbol, caption, accessibleName, callback, message) {
         const button = document.createElement('button');
@@ -89,11 +71,11 @@ export function createActivityPanel(reading) {
           const controls = [...row.querySelectorAll('button')];
           for (const control of controls) control.disabled = true;
           try {
-            if (!await callback(book) || !panel.open || readingContent.hidden) return;
+            if (!await callback(book) || !panel.open) return;
             renderReading();
             readingFeedback.textContent = message;
             const updated = [...readingList.children].find(item => item.dataset.book === book.id);
-            (updated?.querySelector('.reading-activity-menu') || readingView).focus();
+            (updated?.querySelector('.reading-activity-actions button') || panel.querySelector('header button')).focus();
           } catch (error) {
             readingFeedback.classList.add('error');
             readingFeedback.textContent = error.message || String(error);
@@ -104,9 +86,9 @@ export function createActivityPanel(reading) {
         };
         actions.append(button);
       }
-      addAction('reset', 'Clear position', 'Clear position for ' + book.title, reading.clear, 'Saved position cleared.');
-      addAction('trash', 'Remove from list', 'Remove ' + book.title + ' from reading activity', reading.remove, 'Removed from reading activity.');
-      top.append(resume, toggle);
+      addAction('reset', 'Clear', 'Clear position for ' + book.title, reading.clear, 'Saved position cleared.');
+      addAction('trash', 'Delete', 'Remove ' + book.title + ' from reading activity', reading.remove, 'Removed from reading activity.');
+      top.append(resume);
       row.append(top, actions);
       readingList.append(row);
     }
@@ -114,7 +96,7 @@ export function createActivityPanel(reading) {
   function renderJobs() {
     label.textContent = live.size ? String(live.size) : '';
     button.setAttribute('aria-label', live.size ? `Jobs, ${live.size} active` : 'Jobs');
-    if (!panel.open || jobContent.hidden) return;
+    if (!jobsPanel.open) return;
     const focused = document.activeElement?.dataset?.operation;
     let replacement;
     list.replaceChildren();
@@ -142,6 +124,9 @@ export function createActivityPanel(reading) {
       const row = document.createElement('article');
       row.className = 'work-row';
       row.dataset.state = running ? 'active' : 'recent';
+      const symbol = document.createElement('span');
+      symbol.className = 'job-symbol';
+      symbol.innerHTML = icon(running ? 'jobs' : 'recent');
       const info = document.createElement('div');
       const name = document.createElement('strong');
       name.textContent = operation.title;
@@ -149,9 +134,8 @@ export function createActivityPanel(reading) {
       status.textContent = operation.status;
       info.append(name, status);
       if (Number.isFinite(operation.percent) && running) {
-        const progress = document.createElement('progress');
-        progress.max = 100;
-        progress.value = operation.percent;
+        const progress = document.createElement('md-linear-progress');
+        progress.value = Math.max(0, Math.min(1, operation.percent / 100));
         progress.setAttribute('aria-label', operation.title + ' progress');
         info.append(progress);
       }
@@ -174,7 +158,7 @@ export function createActivityPanel(reading) {
           renderJobs();
         };
       }
-      row.append(info, action);
+      row.append(symbol, info, action);
       (running ? activeGroup : recentGroup).append(row);
     }
     if (replacement && !replacement.disabled) replacement.focus({ preventScroll: true });
@@ -189,30 +173,19 @@ export function createActivityPanel(reading) {
     if (queued) finish(id, 'Stopped');
     else renderJobs();
   }
-  permission.onclick = () => window.AndroidLibraryWork?.requestNotifications();
-  function selectView(readingSelected) {
-    readingView.setAttribute('aria-pressed', String(readingSelected));
-    jobView.setAttribute('aria-pressed', String(!readingSelected));
-    readingContent.hidden = !readingSelected;
-    jobContent.hidden = readingSelected;
-    if (readingSelected) renderReading();
-    else {
-      releaseCovers();
-      permission.hidden = !window.AndroidLibraryWork || window.AndroidLibraryWork.notificationsAllowed();
-      renderJobs();
-    }
-    panel.scrollTop = 0;
-  }
-  function openPanel(readingSelected) {
+  document.getElementById('reading-activity-open').onclick = () => {
     readingFeedback.textContent = '';
     if (!panel.open) panel.showModal();
-    selectView(readingSelected);
-    (readingSelected ? readingView : jobView).focus();
-  }
-  document.getElementById('reading-activity-open').onclick = () => openPanel(true);
-  button.onclick = () => openPanel(false);
-  readingView.onclick = () => { if (readingContent.hidden) selectView(true); };
-  jobView.onclick = () => { if (jobContent.hidden) selectView(false); };
+    renderReading();
+  };
+  button.onclick = async () => {
+    if (!jobsPanel.open) jobsPanel.showModal();
+    renderJobs();
+    const bridge = window.AndroidLibraryWork;
+    if (!bridge || localStorage.jobNotificationPrompted || bridge.notificationsAllowed()) return;
+    localStorage.jobNotificationPrompted = 'yes';
+    if (await reading.offerNotifications()) bridge.requestNotifications();
+  };
   panel.addEventListener('close', () => {
     if (!panel.open) releaseCovers();
   });

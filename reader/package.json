@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@material/web": "^2.5.0",
     "@zip.js/zip.js": "2.25.0",
     "node-unrar-js": "2.0.2",
     "pdfjs-dist": "4.10.38"
