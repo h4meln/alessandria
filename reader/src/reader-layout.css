@@ -43,8 +43,18 @@
   transform: translateX(-50%) rotateY(90deg);
   transition: transform .36s cubic-bezier(.18,.78,.26,1);
 }
+.book-carriage {
+  position: absolute; inset: 0; transform-style: preserve-3d; pointer-events: none;
+  transform: translateZ(calc((var(--cover-width) + 24px) * var(--extension, 0)));
+  transition: transform .21s cubic-bezier(.2,.65,.25,1);
+}
+.book:is(.book-pulling,.book-measuring) .book-carriage { transition: none; }
+.book.sweep-book .book-carriage { transition-duration: .13s; }
+@media (prefers-reduced-motion: reduce) {
+  .book .book-carriage { transition: none; }
+}
 .book.peek .inspection-model { transform: translate3d(calc(-50% + 3px),-.18rem,22px) rotateY(68deg); }
-.book.is-leaning:not(.book-extracted):not(.peek) .inspection-model,
+.book.is-leaning:not(.book-extracted):not(.peek) .inspection-model, .book.is-leaning.sweep-book .inspection-model,
 .book-preview.is-leaning .inspection-model { transform-origin: center bottom; rotate: -3deg; }
 .shelf :is(.book,.book-preview).is-leaning { margin-inline-start: .65rem; margin-inline-end: .2rem; }
 .shelf-stack {
@@ -58,7 +68,7 @@
   background: var(--surface); color: var(--text); font-size: .65rem; line-height: 1rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
 }
-.book.is-horizontal.book-extracted .book-pose {
+.book.is-horizontal.book-extracted:not(.sweep-book) .book-pose {
   --unstack: var(--extension, 1);
   transform: translate(calc(var(--book-height) * (1 - var(--unstack))),
     calc((var(--spine-width) - var(--book-height)) * var(--unstack))) rotate(calc(90deg * (1 - var(--unstack))));
@@ -66,14 +76,14 @@
 .book.is-horizontal.book-pulling .book-pose { transition: none; }
 .book.book-extracted { --extension: 1; z-index: 4; touch-action: none; }
 .shelf:has(.book-extracted) { z-index: 5; }
-.book.book-extracted .inspection-model {
+.book.book-extracted:not(.sweep-book) .inspection-model {
   pointer-events: auto;
   touch-action: none;
   /* Slide the spine past its neighbors before pivoting the rigid cover. */
-  --reveal: clamp(0, calc((var(--extension) - .42) / .58), 1);
-  transform: translate3d(calc(-50% + var(--peek-shift, 0px) * var(--extension)),
-    calc(-.7rem * var(--extension)), calc((var(--cover-width) + 24px) * var(--extension)))
-    rotateY(calc(90deg - (90deg + var(--shelf-yaw, -13deg)) * var(--reveal)))
+  --reveal: clamp(0, calc((var(--extension) - .8) / .2), 1);
+  transform: translate3d(calc(-50% + var(--peek-shift, 0px) * var(--reveal)),
+    calc(-.7rem * var(--reveal)), 0)
+    rotateY(calc(90deg - (90deg + var(--shelf-yaw, -24deg)) * var(--reveal)))
     rotateX(calc(7deg * var(--reveal)))
     rotateZ(calc(3deg * min(var(--extension), 1 - var(--extension))));
 }

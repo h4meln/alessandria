@@ -572,8 +572,8 @@ dialog.editorial-dialog .link-timing-actions button {
   gap: .06rem;
   height: var(--shelf-row-height, auto);
   transform-style: preserve-3d;
-  transform-origin: 87% 6rem;
-  transform: perspective(1500px) rotateX(-7deg) rotateY(var(--shelf-yaw, -13deg));
+  transform-origin: 72% 6rem;
+  transform: perspective(1050px) rotateX(-7deg) rotateY(var(--shelf-yaw, -24deg));
 }
 #shelves .book, #shelves .shelf-stack { transform-style: preserve-3d; }
 #shelves .book-pose { perspective: none; }

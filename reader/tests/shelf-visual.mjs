@@ -79,7 +79,7 @@ try {
   const touch = (type, dx) => session.send('Input.dispatchTouchEvent', {
     type, touchPoints: dx === undefined ? [] : [{x:point.x + dx, y:point.y}],
   });
-  const depth = () => book.locator('.inspection-model').evaluate(el =>
+  const depth = () => book.locator('.book-carriage').evaluate(el =>
     new DOMMatrix(getComputedStyle(el).transform).m43);
   await touch('touchStart', 0);
   await page.waitForTimeout(380);
@@ -116,6 +116,12 @@ try {
     await dispatch('touchMove', upright.at(-1));
     await dispatch('touchMove', stack);
     assert.equal(await row.locator('.sweep-current').getAttribute('data-book-id'), stack.id);
+    const travel = await row.locator('.sweep-current .book-carriage').evaluate(el => {
+      const m = new DOMMatrix(getComputedStyle(el).transform);
+      return [m.m41,m.m42,m.m43,m.m11,m.m22,m.m33];
+    });
+    assert.ok(travel[0]===0 && travel[1]===0 && travel[2]>70 && travel.slice(3).every(v=>v===1),
+      'the horizontal book travels along the shelf normal without rotating');
     await dispatch('touchMove', upright[0]);
     assert.equal(await row.locator('.sweep-current').getAttribute('data-book-id'), upright[0].id);
     await dispatch('touchCancel');
@@ -132,6 +138,7 @@ try {
   }));
   assert.ok(widths.every(({expected,depth,slot})=>Math.abs(depth-expected)<1 && Math.abs(slot-depth)<=1),
     'each solid and its slot use the same page-count scale in every row');
+  assert.equal(await page.evaluate(()=>document.getAnimations().filter(a=>a.id==='shelf-placement').length),0);
   await session.detach();
   await page.locator('#shelf-view-open').click();
   await page.locator('#shelf-list-toggle').click();

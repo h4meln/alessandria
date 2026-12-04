@@ -176,7 +176,7 @@ const preparedShelves = new Map();
 const shelfRows = new Map();
 const shelfAngle = $('shelf-view-angle');
 function setShelfAngle(angle) {
-  const value = Number.isFinite(angle) ? Math.max(-24, Math.min(24, Math.round(angle))) : 13;
+  const value = Number.isFinite(angle) ? Math.max(-32, Math.min(32, Math.round(angle))) : 24;
   shelfAngle.value = value;
   $('shelves').style.setProperty('--shelf-yaw', `${-value}deg`);
   for (const button of $('shelf-view').querySelectorAll('[data-angle]')) {
@@ -184,7 +184,9 @@ function setShelfAngle(angle) {
   }
   localStorage.shelfAngle = String(value);
 }
-setShelfAngle(localStorage.shelfAngle === undefined ? 13 : Number(localStorage.shelfAngle));
+const previousAngle = localStorage.shelfAngle;
+setShelfAngle(previousAngle === undefined || (!localStorage.shelfDepthUpdated && previousAngle === '13') ? 24 : Number(previousAngle));
+localStorage.shelfDepthUpdated = '1';
 $('shelf-view-open').onclick = () => $('shelf-view').showModal();
 const listToggle = $('shelf-list-toggle');
 listToggle.setAttribute('aria-pressed', String(localStorage.shelfList === 'true'));
@@ -198,6 +200,25 @@ shelfAngle.oninput = () => setShelfAngle(shelfAngle.value);
 for (const button of $('shelf-view').querySelectorAll('[data-angle]')) {
   button.onclick = () => { setShelfAngle(Number(button.dataset.angle)); $('shelf-view').close(); };
 }
+const placedBooks = new Set();
+const shelfEntrance = new IntersectionObserver(records => {
+  let order = 0;
+  for (const {target,isIntersecting} of records) {
+    if (!isIntersecting) continue;
+    shelfEntrance.unobserve(target);
+    for (const book of target.querySelectorAll('.book')) {
+      if (placedBooks.has(book.dataset.bookId)) continue;
+      placedBooks.add(book.dataset.bookId);
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) continue;
+      const motion = book.querySelector('.book-carriage').animate([
+        {transform:'translateZ(calc(var(--cover-width) + 24px))', visibility:'hidden', offset:0},
+        {transform:'translateZ(calc(var(--cover-width) + 24px))', visibility:'visible', offset:.01, easing:'cubic-bezier(.22,.52,.3,1)'},
+        {transform:'translateZ(0px)', visibility:'visible'},
+      ], {duration:320,delay:order++*65,fill:'backwards'});
+      motion.id = 'shelf-placement';
+    }
+  }
+}, {root:$('shelf-scroll')});
 const shelfViewport = new IntersectionObserver(records => {
   for (const { target, isIntersecting } of records) {
     const row = shelfRows.get(target);
@@ -205,6 +226,7 @@ const shelfViewport = new IntersectionObserver(records => {
     if (isIntersecting && !target.childElementCount) {
       const contents = createShelfRow(row.layout, row.urls);
       target.replaceChildren(...contents.children);
+      shelfEntrance.observe(target);
     } else if (!isIntersecting && !target.contains(document.activeElement) && !target.querySelector('.book-extracted')) {
       unloadShelfRow(target, row);
     }
@@ -268,6 +290,7 @@ function prunePreparedShelves(keep = []) {
   }
 }
 function unloadShelfRow(element, row) {
+  shelfEntrance.unobserve(element);
   element.replaceChildren();
   for (const url of row.urls) URL.revokeObjectURL(url);
   row.urls.length = 0;
@@ -543,7 +566,10 @@ function createShelfRow({ entries, name }, coverUrls) {
       spine.append(point);
     }
     pose.append(model);
-    button.append(pose);
+    const carriage = document.createElement('span');
+    carriage.className = 'book-carriage';
+    carriage.append(pose);
+    button.append(carriage);
     function extract(event) {
       if (event.detail === 'sweep') { button.classList.add('book-extracted'); return; }
       $('shelves').querySelectorAll('.book-extracted:not(.sweep-book)').forEach(item => item.classList.remove('book-extracted'));

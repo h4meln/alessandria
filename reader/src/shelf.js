@@ -196,8 +196,9 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
         return event.clientY >= rect.top - 12 && event.clientY <= rect.bottom + 12;
       });
     if (!row || !shelves.contains(row)) return;
+    for (const motion of row.getAnimations({subtree:true})) if (motion.id === 'shelf-placement') motion.cancel();
     const slots = [...row.querySelectorAll('.book')].map(book => ({
-      book, rect:book.getBoundingClientRect(), coverWidth:book.querySelector('.inspection-model').offsetWidth,
+      book, rect:book.getBoundingClientRect(), 
       corners:[...book.querySelectorAll('.spine-corner')].map(point => {
         const {x,y} = point.getBoundingClientRect(); return [x,y];
       })
@@ -220,22 +221,6 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
       cancelFolderSwipe(contact.id);
       preview();
       // Keep hit targets on the shelf as the visible solids move toward the finger.
-      const edges = contact.slots.filter(({rect,coverWidth}) =>
-        rect.left < 2*coverWidth || innerWidth-rect.right < 2*coverWidth);
-      for (const {book} of edges) {
-        book.style.removeProperty('--peek-shift');
-        book.classList.add('book-measuring','book-extracted');
-      }
-      const shifts = edges.map(({book,coverWidth}) => {
-        const front = book.querySelector('.inspection-front').getBoundingClientRect();
-        return front.width ? Math.max(10-front.left, Math.min(0,innerWidth-10-front.right))*coverWidth/front.width : 0;
-      });
-      edges.forEach(({book},i) => {
-        book.classList.remove('book-extracted');
-        book.style.setProperty('--peek-shift', shifts[i]+'px');
-      });
-      if (edges.length) edges[0].book.getBoundingClientRect();
-      for (const {book} of edges) book.classList.remove('book-measuring');
       contact.book.setPointerCapture?.(contact.id);
       enterSweep(contact.book);
     }

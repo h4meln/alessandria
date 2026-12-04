@@ -151,8 +151,8 @@ export const interfaceHtml = `
     ${heading('shelf-view', 'Shelf viewpoint')}
     <div class="shelf-view-controls">
       <label id="shelf-view-angle-label" for="shelf-view-angle">Viewing angle</label>
-      <md-slider id="shelf-view-angle" min="-24" max="24" step="1" value="13" aria-label="Shelf viewing angle"></md-slider>
-      <div class="shelf-view-options"><button type="button" data-angle="-16">Left</button><button type="button" data-angle="0">Front</button><button type="button" data-angle="16">Right</button></div>
+      <md-slider id="shelf-view-angle" min="-32" max="32" step="1" value="24" aria-label="Shelf viewing angle"></md-slider>
+      <div class="shelf-view-options"><button type="button" data-angle="-24">Left</button><button type="button" data-angle="0">Front</button><button type="button" data-angle="24">Right</button></div>
       <button id="shelf-list-toggle" type="button" aria-pressed="false">Book list</button>
     </div>
   </dialog>
