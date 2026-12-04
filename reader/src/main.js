@@ -2505,6 +2505,7 @@ async function setupReaderFollow(state, audiobook) {
   let scriptWords;
   let alignScript;
   let transcriptCues;
+  let measuredOnsets = new Map();
   let previewCursor = 0;
   let previewCues = [];
   let cues = [];
@@ -2927,6 +2928,7 @@ async function setupReaderFollow(state, audiobook) {
     const manual = (link?.spokenWordCorrections ?? []).filter(cue =>
       compatibleWordCorrection(text, cue, acoustic) &&
       text.slice(cue.offset, cue.endOffset).normalize('NFKC').toLowerCase() === cue.word);
+    measuredOnsets = new Map([...acoustic.filter(c=>confirmedCue(c) && onClock(c)), ...manual].map(c=>[c.offset,c.start]));
     const baseline = [...transcriptCues, ...stored.filter(cue => !cue.estimated)];
     // Replace old matches inside freshly verified audio or ebook spans.
     let measured = mergeTimingEvidence(orderedCues(manual),
@@ -3427,7 +3429,15 @@ async function setupReaderFollow(state, audiobook) {
     if (Number.isFinite(position)
       && (direct || (before && after))) {
       const confirmed = direct && confirmedCue(before);
-      playAt(confirmed ? position + Math.min(.04, (before.end - position) / 2) : position, confirmed);
+      const acousticStart = direct ? measuredOnsets.get(before.offset) : undefined;
+      const precise = Number.isFinite(acousticStart) && Math.abs(acousticStart-position)<.9;
+      // Coarse STT boundaries can land inside the first syllable. Retain a
+      // short lead-in for explicit taps without altering the karaoke clock.
+      const leadIn = Math.min(.24, .045*(tapped?.word?.length ?? 4));
+      const previousStart = direct ? cues[index-1]?.start : before?.start;
+      const landing = precise ? acousticStart : Math.max(previousStart ?? 0, position-leadIn);
+      const bounded = confirmedCue(before) && confirmedCue(after) && after.start-before.end<4;
+      playAt(landing, confirmed || bounded);
       if (!confirmed) notice('Estimated audiobook position', false, 1800);
       return true;
     }
