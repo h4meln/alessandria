@@ -17,3 +17,7 @@ December 4 device check on 0.4.75, Xiaomi 24091RPADG. DUNE played continuously f
 On Xiaomi 24091RPADG, with DUNE paused at 25 seconds, the queue processed the next three displayed pages and stopped at 70% with playback paused. The run log spanned 10:39:20–10:43:34 UTC. The previous 1:32 repair rejected a clip with 29% word error. The revised path retains exact independently timed phrases, reuses the playback-clock MP3 prefix and gives previously confirmed timestamps precedence. The standalone tiny Q5_1 fixture took 13.218 seconds on four CPU threads for 11 seconds of audio. The isolated Vulkan probe was killed. An independent ONNX acoustic probe returned emissions in 3.94 seconds but aborted during native finalization and was excluded from the APK. An exact word-tap check on the installed build produced one seek each at 27.250, 28.1654 and 131.006599 seconds.
 
 This run fails the full-confirmation and autoplay acceptance gate. A probe reporting no new compatible timestamps does not establish that the corresponding ebook words are absent from the recording.
+
+## Tablet validation on 0.4.98
+
+Version 0.4.98 passed the opening gate on the tablet with existing saved evidence. A single preparation request at 25 seconds resolved the remaining six words and started playback automatically in about 13 seconds. Rendered pages 8–10 each had zero unresolved tokens. Page 11 preparation started during playback. This measures checkpointed startup. No cold-start time is established.
