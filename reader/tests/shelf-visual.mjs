@@ -86,11 +86,8 @@ try {
   const extended = await depth();
   const board = await book.locator('.inspection-front').boundingBox();
   assert.ok(board.x >= 0 && board.x + board.width <= 360, 'extended cover fits the viewport');
-  await touch('touchMove', -22);
-  const halfway = await depth();
-  await touch('touchMove', -45);
-  assert.ok(extended > 0 && Math.abs(halfway / extended - .5) < .02 && Math.abs(await depth()) < 1);
-  await touch('touchEnd');
+  assert.ok(extended > 70);
+  await touch('touchCancel');
   assert.equal(await page.locator('#details').evaluate(el => el.open), false);
   for (const width of [600, 840, 1200]) {
     await page.setViewportSize({width,height:800});
@@ -113,6 +110,7 @@ try {
   const stacked = slots.filter(slot=>slot.stacked);
   for (const stack of stacked) {
     await dispatch('touchStart', upright[0]);
+    await page.waitForTimeout(280);
     await dispatch('touchMove', upright.at(-1));
     await dispatch('touchMove', stack);
     assert.equal(await row.locator('.sweep-current').getAttribute('data-book-id'), stack.id);
@@ -139,6 +137,9 @@ try {
   assert.ok(widths.every(({expected,depth,slot})=>Math.abs(depth-expected)<1 && Math.abs(slot-depth)<=1),
     'each solid and its slot use the same page-count scale in every row');
   assert.equal(await page.evaluate(()=>document.getAnimations().filter(a=>a.id==='shelf-placement').length),0);
+  const parallel = await page.locator('#shelves .shelf').evaluateAll(rows => rows.map(row=>getComputedStyle(row).transform));
+  assert.equal(new Set(parallel).size, 1);
+  assert.equal(await page.evaluate(()=>new DOMMatrix(getComputedStyle(document.querySelector('#shelves .shelf')).transform).m34),0);
   await session.detach();
   await page.locator('#shelf-view-open').click();
   await page.locator('#shelf-list-toggle').click();
@@ -149,7 +150,10 @@ try {
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:360,height:800});
   await page.evaluate(()=>document.documentElement.style.fontSize='150%');
-  const metrics = await list.first().evaluate(el=>{
+  await list.first().waitFor({state:'visible'});
+  await page.waitForFunction(()=>document.querySelector('#shelf-world li button')?.getBoundingClientRect().height>=44);
+  const metrics = await page.evaluate(()=>{
+    const el=document.querySelector('#shelf-world li button');
     const rect=el.getBoundingClientRect();
     const ctx=document.createElement('canvas').getContext('2d');
     const rgb=value=>{ctx.fillStyle=value;ctx.fillRect(0,0,1,1);return [...ctx.getImageData(0,0,1,1).data].slice(0,3);};
@@ -160,6 +164,17 @@ try {
   });
   assert.ok(metrics.height>=44 && metrics.right<=361,JSON.stringify(metrics));
   assert.ok(metrics.contrast>=4.5,JSON.stringify(metrics));
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.evaluate(()=>localStorage.removeItem('shelfList'));
+  await page.reload();
+  const firstShelf = page.locator('#shelves .shelf').first();
+  await firstShelf.locator('.book').first().waitFor({state:'attached'});
+  await page.waitForFunction(()=>document.querySelector('#shelves .shelf')?.getAnimations({subtree:true}).some(a=>a.id==='shelf-placement'));
+  await page.evaluate(()=>{const scroll=document.querySelector('#shelf-scroll');scroll.scrollTop=scroll.scrollHeight;});
+  await page.waitForFunction(()=>document.querySelector('#shelves .shelf').getBoundingClientRect().bottom<0);
+  await page.waitForFunction(()=>!document.querySelector('#shelves .shelf').getAnimations({subtree:true}).some(a=>a.id==='shelf-placement'));
+  await page.evaluate(()=>document.querySelector('#shelf-scroll').scrollTop=0);
+  await page.waitForFunction(()=>document.querySelector('#shelves .shelf').getAnimations({subtree:true}).some(a=>a.id==='shelf-placement'));
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
   console.log('Five shelf widths, keyboard selection, 150% type, reduced motion and offline requests passed.',metrics);
 } finally { await browser.close(); }

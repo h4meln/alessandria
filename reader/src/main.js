@@ -200,16 +200,13 @@ shelfAngle.oninput = () => setShelfAngle(shelfAngle.value);
 for (const button of $('shelf-view').querySelectorAll('[data-angle]')) {
   button.onclick = () => { setShelfAngle(Number(button.dataset.angle)); $('shelf-view').close(); };
 }
-const placedBooks = new Set();
 const shelfEntrance = new IntersectionObserver(records => {
   let order = 0;
   for (const {target,isIntersecting} of records) {
-    if (!isIntersecting) continue;
-    shelfEntrance.unobserve(target);
+    for (const motion of target.getAnimations({subtree:true})) if (motion.id === 'shelf-placement') motion.cancel();
+    if (!isIntersecting || document.hidden || document.querySelector('dialog[open]')) continue;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) continue;
     for (const book of target.querySelectorAll('.book')) {
-      if (placedBooks.has(book.dataset.bookId)) continue;
-      placedBooks.add(book.dataset.bookId);
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) continue;
       const motion = book.querySelector('.book-carriage').animate([
         {transform:'translateZ(calc(var(--cover-width) + 24px))', visibility:'hidden', offset:0},
         {transform:'translateZ(calc(var(--cover-width) + 24px))', visibility:'visible', offset:.01, easing:'cubic-bezier(.22,.52,.3,1)'},
@@ -219,6 +216,17 @@ const shelfEntrance = new IntersectionObserver(records => {
     }
   }
 }, {root:$('shelf-scroll')});
+function replayVisibleShelves() {
+  if (document.hidden || $('library').hidden || document.querySelector('dialog[open]')) return;
+  for (const row of shelfRows.keys()) if (row.childElementCount) {
+    shelfEntrance.unobserve(row);
+    shelfEntrance.observe(row);
+  }
+}
+document.addEventListener('visibilitychange', replayVisibleShelves);
+document.addEventListener('close', event => {
+  if (event.target instanceof HTMLDialogElement) requestAnimationFrame(replayVisibleShelves);
+}, true);
 const shelfViewport = new IntersectionObserver(records => {
   for (const { target, isIntersecting } of records) {
     const row = shelfRows.get(target);

@@ -137,7 +137,7 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
     cancelFolderSwipe(contact.id);
     preview();
     contact.book.dispatchEvent(new Event('shelfextract'));
-    contact.book.setPointerCapture?.(contact.id);
+    viewport.setPointerCapture?.(contact.id);
   }
 
   function release(open = false) {
@@ -146,7 +146,7 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
     contact = undefined;
     if (!gesture) return;
     if (!gesture.pulling) {
-      if (open && gesture.retargeted) {
+      if (open && gesture.book && gesture.retargeted) {
         suppressClick = true;
         gesture.book.dispatchEvent(new Event('shelfopen'));
       }
@@ -204,24 +204,29 @@ export function shelfGestures(shelves, cancelFolderSwipe) {
       })
     }));
     const book = bookAt(slots, event.clientX, event.clientY);
-    if (!book) return;
     contact = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, slots, book, pulling: false,
       retargeted: book !== event.target.closest('.book') };
-    hold = setTimeout(startPull, 160);
+    if (book) hold = setTimeout(startPull, 160);
   }, true);
   document.addEventListener('pointermove', event => {
     if (contact?.id !== event.pointerId) return;
     const dx = event.clientX - contact.x;
     const dy = event.clientY - contact.y;
-    if (!contact.pulling) {
+    const crossed = contact.pulling && !contact.sweeping && Math.abs(dx) >= 6 &&
+      bookAt(contact.slots, event.clientX, event.clientY) !== contact.book;
+    if (!contact.pulling || crossed) {
       if (Math.hypot(dx, dy) < 6) return;
       clearTimeout(hold);
       if (Math.abs(dx) <= Math.abs(dy) * 1.25) { release(); return; }
       contact.sweeping = contact.pulling = suppressClick = true;
+      if (crossed) {
+        contact.book.classList.remove('book-pulling');
+        contact.book.style.removeProperty('--extension');
+      }
       cancelFolderSwipe(contact.id);
       preview();
       // Keep hit targets on the shelf as the visible solids move toward the finger.
-      contact.book.setPointerCapture?.(contact.id);
+      viewport.setPointerCapture?.(contact.id);
       enterSweep(contact.book);
     }
     if (contact.sweeping) { sweep(event.clientX,event.clientY); return; }

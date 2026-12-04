@@ -573,10 +573,10 @@ dialog.editorial-dialog .link-timing-actions button {
   height: var(--shelf-row-height, auto);
   transform-style: preserve-3d;
   transform-origin: 72% 6rem;
-  transform: perspective(1050px) rotateX(-7deg) rotateY(var(--shelf-yaw, -24deg));
+  transform: rotateX(-7deg) rotateY(var(--shelf-yaw, -24deg));
 }
 #shelves .book, #shelves .shelf-stack { transform-style: preserve-3d; }
-#shelves .book-pose { perspective: none; }
+:is(#shelves,.shelf-neighbor) .book-pose { perspective: none; }
 #shelves .book .book-pose, #shelves .book .book-pose * { pointer-events: none !important; }
 #shelves .book.peek .cover { animation: none; }
 #shelves .book:not(.book-extracted):not(.peek) { z-index: 1; }
