@@ -71,10 +71,8 @@ try {
   const book = page.locator('.book:not(.is-horizontal)').nth(2);
   await book.scrollIntoViewIfNeeded();
   const point = await book.evaluate(el => {
-    const r = el.getBoundingClientRect();
-    const y = (r.top + r.bottom) / 2;
-    for (let x = Math.ceil(r.left); x < r.right; x++)
-      if (document.elementFromPoint(x, y)?.closest('.book') === el) return {x, y};
+    const r = el.querySelector('.inspection-spine').getBoundingClientRect();
+    return {x:(r.left+r.right)/2,y:(r.top+r.bottom)/2};
   });
   assert.ok(point, 'spine has a touch target');
   const session = await page.context().newCDPSession(page);
@@ -84,16 +82,56 @@ try {
   const depth = () => book.locator('.inspection-model').evaluate(el =>
     new DOMMatrix(getComputedStyle(el).transform).m43);
   await touch('touchStart', 0);
-  await touch('touchMove', -52);
+  await page.waitForTimeout(380);
   const extended = await depth();
   const board = await book.locator('.inspection-front').boundingBox();
   assert.ok(board.x >= 0 && board.x + board.width <= 360, 'extended cover fits the viewport');
-  await touch('touchMove', -30);
+  await touch('touchMove', -22);
   const halfway = await depth();
-  await touch('touchMove', 6);
+  await touch('touchMove', -45);
   assert.ok(extended > 0 && Math.abs(halfway / extended - .5) < .02 && Math.abs(await depth()) < 1);
   await touch('touchEnd');
   assert.equal(await page.locator('#details').evaluate(el => el.open), false);
+  for (const width of [600, 840, 1200]) {
+    await page.setViewportSize({width,height:800});
+    await page.waitForTimeout(200);
+    if (await page.locator('.shelf:has(.is-leaning):has(.shelf-stack)').count()) break;
+  }
+  const row = page.locator('#shelves .shelf:has(.is-leaning):has(.shelf-stack)').first();
+  await row.scrollIntoViewIfNeeded();
+  const slots = await row.locator('.book').evaluateAll(books => books.map(book => {
+    const corners = [...book.querySelectorAll('.spine-corner')].map(c => c.getBoundingClientRect());
+    return {id:book.dataset.bookId,x:corners.reduce((s,p)=>s+p.x,0)/4,y:corners.reduce((s,p)=>s+p.y,0)/4,
+      stacked:book.classList.contains('is-horizontal')};
+  }));
+  await row.evaluate(el => {
+    window.sweepVisits = [];
+    el.addEventListener('shelfextract', e=>window.sweepVisits.push(e.target.dataset.bookId),true);
+  });
+  const dispatch = (type, p) => session.send('Input.dispatchTouchEvent', {type,touchPoints:p?[{x:p.x,y:p.y}]:[]});
+  const upright = slots.filter(slot=>!slot.stacked);
+  const stacked = slots.filter(slot=>slot.stacked);
+  for (const stack of stacked) {
+    await dispatch('touchStart', upright[0]);
+    await dispatch('touchMove', upright.at(-1));
+    await dispatch('touchMove', stack);
+    assert.equal(await row.locator('.sweep-current').getAttribute('data-book-id'), stack.id);
+    await dispatch('touchMove', upright[0]);
+    assert.equal(await row.locator('.sweep-current').getAttribute('data-book-id'), upright[0].id);
+    await dispatch('touchCancel');
+    await page.waitForTimeout(400);
+  }
+  const visits = await page.evaluate(()=>window.sweepVisits);
+  assert.ok(slots.every(slot=>visits.includes(slot.id)), 'sweep visits every upright, leaning and stacked book');
+  assert.equal(await row.locator('.book-extracted').count(),0);
+  const widths = await page.locator('#shelves .shelf .book').evaluateAll(books => books.map(el => {
+    const pages = 80 + (Number(el.dataset.bookId.slice(-12)) - 1) * 5;
+    const expected = Math.max(1.05, .48 + pages * .0042) * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return {expected,depth:el.querySelector('.inspection-spine').offsetWidth,
+      slot:el.matches('.is-horizontal') ? el.offsetHeight : el.offsetWidth};
+  }));
+  assert.ok(widths.every(({expected,depth,slot})=>Math.abs(depth-expected)<1 && Math.abs(slot-depth)<=1),
+    'each solid and its slot use the same page-count scale in every row');
   await session.detach();
   await page.locator('#shelf-view-open').click();
   await page.locator('#shelf-list-toggle').click();

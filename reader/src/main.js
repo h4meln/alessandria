@@ -249,7 +249,7 @@ function measureBook(book) {
         const task = pdf.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false });
         try { count = (await task.promise).numPages; }
         finally { await task.destroy(); }
-      } else count = (book.kind === 'epub' ? await epubPages(blob) : await plainPages(book.filename, blob)).length;
+      } else count = book.kind === 'epub' ? await epubPages(blob, true) : (await plainPages(book.filename, blob)).length;
     }
     if (!count || !books.includes(book) || book.pageCount) return;
     book.pageCount = count;
@@ -450,8 +450,7 @@ function renderLibrary({ reuseShelves = false } = {}) {
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
   const available = shelves.clientWidth || Math.min(window.innerWidth * .8, 1120);
   const width = Math.max(0, available - 1.5 * rem);
-  const baseWidth = matchMedia('(pointer: coarse), (max-width: 600px)').matches ? 2.05 : 1.65;
-  const packing = (subset, name = '') => packShelves(subset, width, rem, baseWidth)
+  const packing = (subset, name = '') => packShelves(subset, width, rem)
     .map((entries, index) => ({ entries, name: index === 0 ? name : '' }));
   const packFolders = root => sectionsByRoot.get(root.id).flatMap(section =>
     packing(matches.filter(book => section.books.has(book)), section.name));
@@ -536,10 +535,18 @@ function createShelfRow({ entries, name }, coverUrls) {
     pose.className = 'book-pose';
     const model = createBookModel(book, cover(book, coverUrls));
     model.style.removeProperty('--depth');
+    const spine = model.querySelector('.inspection-spine');
+    for (const corner of ['tl','tr','br','bl']) {
+      const point = document.createElement('i');
+      point.className = 'spine-corner ' + corner;
+      point.ariaHidden = 'true';
+      spine.append(point);
+    }
     pose.append(model);
     button.append(pose);
-    function extract() {
-      $('shelves').querySelectorAll('.book-extracted').forEach(item => item.classList.remove('book-extracted'));
+    function extract(event) {
+      if (event.detail === 'sweep') { button.classList.add('book-extracted'); return; }
+      $('shelves').querySelectorAll('.book-extracted:not(.sweep-book)').forEach(item => item.classList.remove('book-extracted'));
       const box = button.getBoundingClientRect();
       button.style.removeProperty('--peek-shift');
       if (box.left < model.offsetWidth * 2 || innerWidth - box.right < model.offsetWidth * 2) {
@@ -1073,6 +1080,8 @@ function readFolderSelection() {
 const readBookFiles = (book, signal) => book.folderFile ? openFolderBook(book, signal) : openFiles(book.id);
 const coverQueue = new Set();
 let generatingCovers = false;
+let shelfSizesChanged = false;
+let lastSizeRefresh = 0;
 async function smallCover(blob) {
   const image = await createImageBitmap(blob);
   try {
@@ -1085,8 +1094,9 @@ async function smallCover(blob) {
   } finally { image.close(); }
 }
 function queueFolderCover(book) {
-  if (book.folderFile && ['manga', 'epub'].includes(book.kind) &&
-    ((!book.cover && !book.coverChecked) || book.cover?.size > 256 * 1024)) coverQueue.add(book);
+  const needsCover = ['manga', 'epub'].includes(book.kind) &&
+    ((!book.cover && !book.coverChecked) || book.cover?.size > 256 * 1024);
+  if (book.folderFile && (needsCover || (!book.pageCount && book.kind !== 'audio'))) coverQueue.add(book);
   if (generatingCovers || !coverQueue.size) return;
   generatingCovers = true;
   const next = async () => {
@@ -1099,16 +1109,28 @@ function queueFolderCover(book) {
     coverQueue.delete(candidate);
     try {
       if (books.includes(candidate)) {
-        const entry = candidate.cover ? undefined : await readBookFiles(candidate);
+        const needsCount = !candidate.pageCount;
+        const folderPdf = candidate.kind === 'pdf';
+        const entry = !folderPdf && (!candidate.cover || needsCount) ? await readBookFiles(candidate) : undefined;
         const first = entry?.sources?.[0];
-        let image = candidate.cover || (first ? await first.loadImage() : undefined);
-        if (!image && candidate.kind === 'epub' && entry?.files?.[0]) {
+        let image = candidate.cover || (!candidate.coverChecked && first ? await first.loadImage() : undefined);
+        if (!image && !candidate.coverChecked && candidate.kind === 'epub' && entry?.files?.[0]) {
           image = await epubCover(entry.files[0]);
         }
-        if (image && image.size < 24 * 1024 * 1024) candidate.cover = await smallCover(image) || candidate.cover;
+        if (image && image.size < 24 * 1024 * 1024 && (image !== candidate.cover || image.size > 256 * 1024)) candidate.cover = await smallCover(image) || candidate.cover;
         if (entry?.sources?.length) candidate.pageCount = entry.sources.length;
+        const file = entry?.files?.[0];
+        if (needsCount && folderPdf) {
+          const pdf = await loadPdf();
+          const task = pdf.getDocument({url:folderDocumentUrl(candidate.folderFile),isEvalSupported:false});
+          try { candidate.pageCount = (await task.promise).numPages; } finally { await task.destroy(); }
+        } else if (needsCount && file) {
+          if (candidate.kind === 'epub') candidate.pageCount = await epubPages(file, true);
+          else if (candidate.kind === 'text') candidate.pageCount = (await plainPages(candidate.filename,file)).length;
+        }
+        if (needsCount && candidate.pageCount) shelfSizesChanged = true;
         candidate.coverChecked = true;
-        await saveBook(candidate);
+        if (books.includes(candidate)) await saveBook(candidate);
         if (candidate.cover) {
           const shelfBook = $('shelves').querySelector(`[data-book-id="${CSS.escape(candidate.id)}"]`);
           const updateFaces = (root, urls) => {
@@ -1130,6 +1152,12 @@ function queueFolderCover(book) {
         }
       }
     } catch { /* A missing folder file can be retried on rescan. */ }
+    if (shelfSizesChanged && (!coverQueue.size || performance.now()-lastSizeRefresh > 12000) &&
+        !active && !document.querySelector('dialog[open], .book-extracted, #shelf-scroll:active')) {
+      shelfSizesChanged = false;
+      lastSizeRefresh = performance.now();
+      renderLibrary();
+    }
     if (coverQueue.size) setTimeout(next, 120);
     else generatingCovers = false;
   };

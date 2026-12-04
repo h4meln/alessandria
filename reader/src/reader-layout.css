@@ -159,3 +159,17 @@
 ::highlight(timing-confirmed-text) { color: var(--text); }
 ::highlight(timing-omitted-text) { color: var(--text); text-decoration: underline dotted; }
 ::highlight(timing-variant-text) { color: var(--text); text-decoration: underline dashed; }
+.spine-corner { position: absolute; inline-size: 0; block-size: 0; pointer-events: none; }
+.spine-corner.tl, .spine-corner.bl { left: 0; }
+.spine-corner.tr, .spine-corner.br { right: 0; }
+.spine-corner.tl, .spine-corner.tr { top: 0; }
+.spine-corner.bl, .spine-corner.br { bottom: 0; }
+#shelves .shelf .book.sweep-current { z-index: 8; }
+#shelves .shelf-stack:has(.sweep-current) { z-index: 8; }
+#shelves .book.sweep-book .inspection-model,
+#shelves .book.sweep-book .book-pose { transition-duration: 125ms; }
+#shelves .book.is-leaning .inspection-model { transition-property: transform, rotate; }
+@media (prefers-reduced-motion: reduce) {
+  #shelves .book.sweep-book .inspection-model, #shelves .book.sweep-book .book-pose { transition-duration: 0ms; }
+}
+#shelf-scroll, .shelf-viewport, #shelves { touch-action: pan-y; }

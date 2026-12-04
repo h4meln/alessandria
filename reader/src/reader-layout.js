@@ -1,13 +1,13 @@
 import { attachTextPinch } from './text-pinch.js';
 import { textOffsets } from './text-range.js';
+import { dimensions } from './shelf.js';
 
 export function createBookModel(book, front) {
   const model = document.createElement('span');
   model.className = 'inspection-model';
   model.dataset.binding = String((parseInt(book.id.slice(-2), 16) || 0) % 4);
   model.style.setProperty('--binding', book.color || ['#504158', '#285151', '#794737', '#40506b'][Number(model.dataset.binding)]);
-  const depth = Math.max(12, Math.min(42, 11 + (book.spinePages || book.pageCount || 140) / 22));
-  model.style.setProperty('--depth', depth + 'px');
+  model.style.setProperty('--depth', dimensions(book).width + 'rem');
   for (const face of ['back', 'spine', 'fore', 'top', 'bottom', 'front']) {
     const side = document.createElement('span');
     side.className = 'inspection-face inspection-' + face;

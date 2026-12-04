@@ -264,7 +264,7 @@ export async function epubCover(blob) {
   return blobCover.slice(0, blobCover.size, mime);
 }
 
-export async function epubPages(blob) {
+export async function epubPages(blob, countOnly = false) {
   const entries = await readZip(blob);
   const read = async name => {
     if (!entries.has(name)) throw new Error('Missing EPUB entry: ' + name);
@@ -282,6 +282,7 @@ export async function epubPages(blob) {
     return href && /^image\//i.test(type) ? [[resolveEntry(packagePath, href), type]] : [];
   }));
   const pages = [];
+  let count = 0;
   for (const chapter of book.querySelectorAll('spine > itemref')) {
     const href = manifest.get(chapter.getAttribute('idref'));
     if (!href) continue;
@@ -301,6 +302,24 @@ export async function epubPages(blob) {
     };
     document.querySelectorAll('script, style, nav, template').forEach(node => node.remove());
     const blocks = [...document.body.querySelectorAll('p, h1, h2, h3, h4, li, pre, img, image')];
+    if (countOnly) {
+      let sectionCount = 0;
+      for (const node of blocks) {
+        if (node.matches('img,image')) {
+          const src = node.getAttribute('src') || node.getAttribute('href') || node.getAttribute('xlink:href');
+          const pathToImage = src && resolveEntry(path, src);
+          if (pathToImage && entries.has(pathToImage) && (imageTypes.has(pathToImage) || isImage(pathToImage))) {
+            sectionCount += rawLength ? 2 : 1;
+            rawLength = 0;
+          }
+        } else if (node.textContent.trim()) {
+          rawLength += node.textContent.length;
+          if (rawLength >= 3500) { sectionCount++; rawLength = 0; }
+        }
+      }
+      count += Math.max(1, sectionCount + Number(rawLength > 0));
+      continue;
+    }
     for (const node of blocks) {
       const source = node.getAttribute('src') || node.getAttribute('href') || node.getAttribute('xlink:href');
       if (source && ['IMG', 'image'].includes(node.tagName)) {
@@ -333,6 +352,7 @@ export async function epubPages(blob) {
     flush();
     pages.push(...(chapterPages.length ? chapterPages : [{ text: textBlocks(document).join('\n\n') }]));
   }
+  if (countOnly) return count;
   if (!pages.length) throw new Error('This EPUB has no readable chapters.');
   return pages;
 }
