@@ -14,3 +14,12 @@ A 12-second capture of the tablet audio output at ten minutes corroborated the f
 
 The transcription card has separate page readiness and whole-book progress. On the tablet the elapsed audio and native progress continued updating. Checked screen widths of 360, 600, 840, 1200 and 1600 CSS pixels showed no horizontal overflow of the card. The whole book was still processing at the time of the checks.
 The isolated Android decoder comparison at 600 seconds verified all 448,000 recovered samples against sequential decoding. The targeted 24-second clip also matched sequential PCM up to its final 40 ms, excluded for end-of-stream decoder padding. At one hour, a separate 38-second DUNE run followed page 52 without unsolicited seeks; observed highlights included “ragazzo”, “rabbia” and “Questa” at the corresponding independently transcribed words.
+
+## Reader controls and later DUNE passages on 0.4.104
+
+Build 115 was installed on the Xiaomi 24091RPADG. The standalone play, pause, rewind and forward controls passed functional checks. The linked reader transport and preparation card fit across all five reference widths. All 16 alignment tests passed.
+
+In a captured two-hour passage on page 101, 28 acoustic anchors synchronized the recording with the source. At the midpoint of 29 high-confidence decoded words, the displayed word matched 20 times. Short adjacent words and joined recognition tokens accounted for several mismatches. A separate playback run across the same position recorded 33 distinct highlighted words at one-second sampling and zero unsolicited seeks. Earlier opening pages 8–10 each had zero unresolved words.
+
+Tapping “megalopoli” previously sought to 7227.89 seconds. In build 115 the same touch sought to 7227.61, about 63 ms before the measured onset. “Rabbia” sought to 3610.846, about 13 ms after its onset. Each tap generated one seek. The estimated “favoloso” tap started playback immediately, and its captured output began with that word. Approximate timestamps and bounded lead-in remain distinct from verified acoustic onsets.
+At one hour on page 52, the same capture procedure found 26 clock anchors and 15 exact midpoint highlights out of 28 checked words. Both samples used acoustic recognition of tablet output. Neither is a whole-book accuracy estimate.
