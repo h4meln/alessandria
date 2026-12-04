@@ -2553,6 +2553,8 @@ async function setupReaderFollow(state, audiobook) {
   let coverageDuration;
   let liveCheck;
   let lastAhead;
+  let checkSeekWindow = true;
+  const checkedSeekWindows = new Set();
   let tryLive = false;
   const weakChecks = new Map();
   const checkBucket = time => Math.floor(time / 12);
@@ -2638,6 +2640,21 @@ async function setupReaderFollow(state, audiobook) {
             return delta>=.08 && delta<=.9 && result.heard.some(w=>w.confidence>=.85 &&
               w.word.normalize('NFKC').toLowerCase()===spelling && Math.abs(w.start-c.start)<=.10 && Math.abs(w.end-c.end)<=.15);
           });
+          // Use the unconstrained acoustic reading when it locates the same
+          // passage independently. It can time exact words the forced path missed.
+          const free = createTimedWordAligner(excerpt)([{words:result.heard.map(w=>({...w,text:w.word}))}]);
+          const heardAt = new Map(result.heard.map(w=>[w.start,w]));
+          const reliable = free.filter(c=>!c.estimated && heardAt.get(c.start)?.confidence>=.85);
+          const witnesses = reliable.filter(c=>{
+            const old=knownByOffset.get(c.offset);
+            return old && Math.abs(old.start-c.start)<1 && c.word.length>=3;
+          });
+          if (witnesses.length>=3) for (const c of reliable) {
+            const old=knownByOffset.get(c.offset);
+            if (old && (old.acousticRefined || old.scoredNarration || Math.abs(old.start-c.start)>.9 ||
+              Math.abs(old.start-c.start)<.06)) continue;
+            if (!precise.some(item=>item.offset===c.offset)) precise.push({...c,confidence:heardAt.get(c.start).confidence});
+          }
           const additions = [...literal, ...variants]
             .map(c => ({...c, word:excerpt.slice(c.offset,c.endOffset).normalize('NFKC').toLowerCase(),
               offset:c.offset+base, endOffset:c.endOffset+base})).filter(addsConfirmedWord);
@@ -2719,7 +2736,7 @@ async function setupReaderFollow(state, audiobook) {
       run.signal.throwIfAborted();
       const blob = reference ? undefined : (await openFiles(audiobook.id))?.files?.[0];
       if (!reference && !blob) throw new Error('Audiobook file is unavailable.');
-      if (ahead && localItalian && reference && requested?.excerpt &&
+      if (ahead && localItalian && reference && (requested?.excerpt || requested?.seekWindow) &&
           await tryAheadCtc(center, reference, run.signal, requested.excerpt)) {
         showStage(100, false);
         return;
@@ -3429,6 +3446,7 @@ async function setupReaderFollow(state, audiobook) {
     if ($('linked-preparation')) $('linked-preparation').hidden = true;
     nextLiveCheck = 0;
     lastAhead = undefined;
+    checkSeekWindow = true;
     tryLive = false;
     liveCheck?.abort();
     setBrowsing(false);
@@ -3478,7 +3496,16 @@ async function setupReaderFollow(state, audiobook) {
           && (lastAhead === undefined || Math.abs(lastAhead - target) >= 16));
       const current = cues[lastStartedIndex(cues, position)];
       const currentUncertain = !current || current.estimated || position - current.end > 2;
-      if (tryLive && currentUncertain && !next) {
+      const seekBucket = checkBucket(position);
+      if (checkedSeekWindows.has(seekBucket)) checkSeekWindow = false;
+      if (checkSeekWindow && localItalian && !checkedSeekWindows.has(seekBucket)) {
+        checkSeekWindow = false;
+        checkedSeekWindows.add(seekBucket);
+        if (checkedSeekWindows.size>32) checkedSeekWindows.delete(checkedSeekWindows.values().next().value);
+        nextLiveCheck = position + 5;
+        checkNarration({center:position+4.5, preparation:true, playing:true, acousticOnly:true,
+          seekWindow:true, page:displayIndex(state), coverage:plan.percent});
+      } else if (tryLive && currentUncertain && !next) {
         tryLive = false;
         nextLiveCheck = position + 32;
         checkNarration("automatic");
