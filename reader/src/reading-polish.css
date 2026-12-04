@@ -24,7 +24,7 @@
 .surface:not(.facsimile) { border-radius: .25rem; box-shadow: var(--shadow-soft); }
 .page-text {
   max-width: 100%; padding: clamp(1.15rem, 5.3vw, 3.65rem);
-  font-size: calc(clamp(1.13rem, 2.5vw, 1.35rem) * var(--text-scale, 1)); line-height: 1.65;
+  font-size: calc(clamp(1.13rem, 2.5vw, 1.35rem) * var(--text-scale, 1)); line-height: var(--reading-leading,1.65);
 }
 #reader-body[data-typeface="sans"] .page-text { font-family: system-ui, sans-serif; }
 .epub-heading, .epub-bold { font-weight: 700; }

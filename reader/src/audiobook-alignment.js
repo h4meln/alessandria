@@ -1101,3 +1101,41 @@ export function sequentialNarrationWords(text, matched, segments) {
   }
   return mergeTimingEvidence(strong, pairs.filter((cue,i)=>cue!==pairs[i-1]));
 }
+
+// Place a free acoustic decode inside the printed passage using independent
+// time anchors. Repeated short words require consistent order on both sides.
+export function acousticPassage(words, heard, known) {
+  if (!words.length || !heard.length) return [];
+  const key = value => value.normalize('NFKC').toLowerCase().replaceAll('’', "'");
+  const written = words.map(w => key(w.word));
+  const sounds = heard.map(w => key(w.word));
+  const byOffset = new Map(known.map(c => [c.offset,c]));
+  const anchors = [];
+  for (let i=0; i<words.length; i++) {
+    const old=byOffset.get(words[i].offset);
+    if (!old || written[i].length<3) continue;
+    const matches=[];
+    for (let j=0; j<heard.length; j++) {
+      if (written[i]===sounds[j] && heard[j].confidence>=.85 && Math.abs(heard[j].start-old.start)<1) matches.push(j);
+    }
+    if (matches.length===1 && (!anchors.length || matches[0]>anchors.at(-1).j)) anchors.push({i,j:matches[0]});
+  }
+  if (anchors.length<3) return [];
+  const pairs=new Map();
+  function accept(i,j) {
+    if (written[i]===sounds[j] && heard[j].confidence>=.75) pairs.set(i,j);
+  }
+  for (const {i,j} of anchors) accept(i,j);
+  for (let a=1;a<anchors.length;a++) {
+    const left=anchors[a-1], right=anchors[a];
+    if (heard[right.j].start-heard[left.j].end>8) continue;
+    let i=left.i+1, j=left.j+1;
+    while (i<right.i && j<right.j && written[i]===sounds[j]) accept(i++,j++);
+    let k=right.i-1, n=right.j-1;
+    while (k>=i && n>=j && written[k]===sounds[n]) accept(k--,n--);
+  }
+  return [...pairs].sort((a,b)=>a[0]-b[0]).map(([i,j])=>({
+    offset:words[i].offset,endOffset:words[i].endOffset,word:words[i].word,start:heard[j].start,
+    end:heard[j].end,confidence:heard[j].confidence,acousticRefined:true
+  }));
+}

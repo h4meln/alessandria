@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {corroborateAcousticWords} from '../src/audiobook-alignment.js';
 import {verifyItalianReadings} from '../src/audiobook-alignment.js';
 import {verifiedOmissions} from '../src/audiobook-alignment.js';
-import {sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants} from '../src/audiobook-alignment.js';
+import {acousticPassage, sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants} from '../src/audiobook-alignment.js';
 
 test('confirm independently heard alternate wording only between timed neighbors', () => {
   const ref='quelle frasi nuove';
@@ -172,4 +172,12 @@ test('sequential recovery requires consecutive measured speech and printed words
   cues[4].estimated=true;
   const matched=sequentialNarrationWords(text,cues,[{words:heard}]);
   assert.deepEqual(matched.map(c=>c.word),['sotto','le']);
+});
+
+test('acoustic timing places repeated short words between independent phrase anchors',()=>{
+  const script=tokens('first in the lane in the last place');
+  const heard=script.map((w,i)=>({word:w.word,start:i*.2,end:i*.2+.12,confidence:.95}));
+  const anchors=[0,3,6,7].map(i=>({...script[i],start:heard[i].start+.2}));
+  assert.deepEqual(acousticPassage(script,heard,anchors).map(w=>w.start),heard.map(w=>w.start));
+  assert.equal(acousticPassage(script,heard,anchors.slice(0,2)).length,0);
 });

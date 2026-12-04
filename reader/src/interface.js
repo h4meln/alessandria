@@ -292,6 +292,7 @@ export const interfaceHtml = `
 `;
 
 export const readingAppearance = `<section id="reading-appearance" aria-label="Reading appearance" hidden>
+  <div class="appearance-heading"><strong>Reading appearance</strong>${iconButton('close-appearance','close','Close reading appearance')}</div>
   <div class="reading-size">
     <span id="reading-size-label">Text size</span>
     <div class="reading-size-controls" role="group" aria-labelledby="reading-size-label">
@@ -300,10 +301,13 @@ export const readingAppearance = `<section id="reading-appearance" aria-label="R
       ${iconButton('text-larger', 'plus', 'Increase text size')}
     </div>
   </div>
-  <div class="reading-typeface" role="group" aria-label="Typeface">
+  <div class="appearance-row"><span>Typeface</span><div class="reading-typeface" role="group" aria-label="Typeface">
     <button type="button" data-reading-font="serif" aria-pressed="true">Serif</button>
     <button type="button" data-reading-font="sans" aria-pressed="false">Sans</button>
-  </div>
+  </div></div>
+  <label class="appearance-row">Line spacing<select id="line-spacing">
+    <option value="1.4">Compact</option><option value="1.65">Standard</option><option value="1.9">Spacious</option>
+  </select></label>
 </section>`;
 
 export function pageTools(rtl, reflowable, searchable) {

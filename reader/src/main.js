@@ -24,7 +24,7 @@ import { importItems, epubPages, epubCover, plainPages, imageBlob, extension, is
 import { attachInk } from './ink.js';
 import { interfaceHtml, formatOptions, sortOptions, icon, iconButton, pageTools, readingAppearance } from './interface.js';
 import { transcribeOnDevice, transcribePriorityClip } from './device-transcription.js';
-import { sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants, verifiedOmissions, verifyItalianReadings, corroborateAcousticWords, compatibleWordCorrection, exactNarrationRuns, choosePreparationProbe, preparationComplete, nextPreparationProbe, tokens as narrationTokens, matchAudiobook, timedPassageWords, alignTimedWords, orderedCues, mergeTimingEvidence, narrationClock, adaptiveSampling, assessAudioSample, createTimedWordAligner, estimateNarrationGap, calibrateWindow, guideNarration, narrationAhead, verifyNarrationWindow } from './audiobook-alignment.js';
+import { acousticPassage, sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants, verifiedOmissions, verifyItalianReadings, corroborateAcousticWords, compatibleWordCorrection, exactNarrationRuns, choosePreparationProbe, preparationComplete, nextPreparationProbe, tokens as narrationTokens, matchAudiobook, timedPassageWords, alignTimedWords, orderedCues, mergeTimingEvidence, narrationClock, adaptiveSampling, assessAudioSample, createTimedWordAligner, estimateNarrationGap, calibrateWindow, guideNarration, narrationAhead, verifyNarrationWindow } from './audiobook-alignment.js';
 import { packShelves, shelfGestures } from './shelf.js';
 import { groupLibrary, attachFolderPaging } from './folder-shelves.js';
 import { createBookSearch, revealBookMatch } from './book-search.js';
@@ -2061,6 +2061,14 @@ function setupReadingAppearance(state) {
   const smaller = $('text-smaller');
   const larger = $('text-larger');
   const fonts = [...panel.querySelectorAll('[data-reading-font]')];
+  const spacing = $('line-spacing');
+  spacing.value = String([1.4,1.65,1.9].includes(book.readingLeading) ? book.readingLeading : 1.65);
+  spacing.onchange = () => {
+    book.readingLeading=Number(spacing.value);
+    updateAppearance();
+    persist(book);
+  };
+  $('close-appearance').onclick = () => { toggle.click(); toggle.focus(); };
   const minimum = 80;
   const maximum = 150;
   const clampSize = value => Math.max(minimum, Math.min(maximum, Math.round(value)));
@@ -2069,6 +2077,7 @@ function setupReadingAppearance(state) {
   function updateAppearance() {
     body.style.setProperty('--text-scale', size / 100);
     body.dataset.typeface = font;
+    body.style.setProperty('--reading-leading',spacing.value);
     $('reading-scale').value = size + '%';
     smaller.disabled = size <= minimum;
     larger.disabled = size >= maximum;
@@ -2566,14 +2575,16 @@ async function setupReaderFollow(state, audiobook) {
     return estimateNarrationGap(speech, cue, cues[index + 1], time, 'offset', silence);
   }
 
-  async function tryAheadCtc(center, reference, signal, target) {
+  async function tryAheadCtc(center, reference, signal, target, seekBucket) {
     let excerpt = target;
     if (!excerpt) {
       const begin = offsetAtTime(center - 4.5);
       const end = offsetAtTime(center + 4.5);
-      if (!Number.isFinite(begin) || !Number.isFinite(end)) return false;
-      const first = speech.wordAt(begin);
-      const last = speech.wordAt(end);
+      const firstTimed = cues[Math.max(0,lastStartedIndex(cues,center-4.5))];
+      const lastTimed = cues[lastStartedIndex(cues,center+4.5)];
+      if (!Number.isFinite(begin ?? firstTimed?.offset) || !Number.isFinite(end ?? lastTimed?.offset)) return false;
+      const first = speech.wordAt(begin ?? firstTimed.offset);
+      const last = speech.wordAt(end ?? lastTimed.offset);
       if (!first || !last || first.offset >= last.offset) return false;
       excerpt = text.slice(first.offset, last.endOffset);
     }
@@ -2595,7 +2606,12 @@ async function setupReaderFollow(state, audiobook) {
         }
       }
       signal.throwIfAborted();
-      if (!bridge.alignItalianClip(reference.tree, reference.documentId, id, center, excerpt, pcm, origin)) return false;
+      const timeout = performance.now() + (seekBucket===undefined ? 0 : 8000);
+      while (!bridge.alignItalianClip(reference.tree,reference.documentId,id,center,excerpt,pcm,origin)) {
+        if (performance.now()>=timeout) return false;
+        await new Promise(resolve=>setTimeout(resolve,250));
+        signal.throwIfAborted();
+      }
     } else if (!bridge.alignCtc(reference.tree, reference.documentId, id, center, excerpt)) return false;
     try {
       const deadline = performance.now() + (localItalian ? 60000 : 23000);
@@ -2609,6 +2625,10 @@ async function setupReaderFollow(state, audiobook) {
         const result = JSON.parse(response);
         if (result.format !== 'alessandria-ctc-v1' || result.reference !== excerpt) return false;
         signal.throwIfAborted();
+        if (seekBucket!==undefined) {
+          checkedSeekWindows.add(seekBucket);
+          if (checkedSeekWindows.size>32) checkedSeekWindows.delete(checkedSeekWindows.values().next().value);
+        }
         const base = text.indexOf(excerpt);
         if (base < 0 || text.indexOf(excerpt, base + 1) >= 0) return 0;
         // A forced path can fail around an omission. Its unconstrained decode
@@ -2661,6 +2681,20 @@ async function setupReaderFollow(state, audiobook) {
               offset:c.offset+base, endOffset:c.endOffset+base})).filter(addsConfirmedWord);
           if (precise.length>=3) for (const c of precise) additions.push({...c, acousticRefined:true,
             word:excerpt.slice(c.offset,c.endOffset).normalize('NFKC').toLowerCase(), offset:c.offset+base,endOffset:c.endOffset+base});
+          const heard=result.heard;
+          const firstCue=Math.max(0,lastStartedIndex(cues,heard[0].start-1));
+          const lastCue=lastStartedIndex(cues,heard.at(-1).end+1);
+          const nearby=cues.slice(firstCue,lastCue+1).filter(confirmedCue);
+          if (nearby.length>=3) {
+            const firstWord=Math.max(0,lastStartedIndex(scriptWords,nearby[0].offset,w=>w.offset));
+            const lastWord=lastStartedIndex(scriptWords,nearby.at(-1).endOffset,w=>w.offset);
+            const previous=new Map(nearby.map(c=>[c.offset,c]));
+            for (const c of acousticPassage(scriptWords.slice(firstWord,lastWord+1),heard,nearby)) {
+              const old=previous.get(c.offset);
+              if (old?.scoredNarration || (old?.acousticRefined && Math.abs(old.start-c.start)<.04)) continue;
+              if (!additions.some(item=>item.offset===c.offset)) additions.push(c);
+            }
+          }
           const absent = verifiedOmissions(excerpt, known, result.heard, clips)
             .map(item => ({...item, offset:item.offset+base, endOffset:item.endOffset+base}))
             .filter(item => !omissionAt(item.offset) && !additions.some(c => c.offset === item.offset));
@@ -2738,7 +2772,7 @@ async function setupReaderFollow(state, audiobook) {
       const blob = reference ? undefined : (await openFiles(audiobook.id))?.files?.[0];
       if (!reference && !blob) throw new Error('Audiobook file is unavailable.');
       if (ahead && localItalian && reference && (requested?.excerpt || requested?.seekWindow) &&
-          await tryAheadCtc(center, reference, run.signal, requested.excerpt)) {
+          await tryAheadCtc(center, reference, run.signal, requested.excerpt, requested.seekBucket)) {
         showStage(100, false);
         return;
       }
@@ -3167,6 +3201,14 @@ async function setupReaderFollow(state, audiobook) {
   let preparationPosition;
   const preparationAttempts = [];
   const focusedAttempts = new Set();
+  function seekWindowTarget(position,coverage) {
+    if (!checkSeekWindow || !localItalian) return;
+    checkSeekWindow=false;
+    const bucket=checkBucket(position);
+    if (checkedSeekWindows.has(bucket)) return;
+    return {center:position+4.5,preparation:true,acousticOnly:true,seekWindow:true,seekBucket:bucket,
+      playing:!audioElement.paused,page:displayIndex(state),coverage};
+  }
   function schedulePreparation(delay = 350) {
     if (preparationTimer !== undefined || preparing || !canPrepare || !following ||
       !audioElement.paused || audioElement.seeking || state.paginating ||
@@ -3190,14 +3232,14 @@ async function setupReaderFollow(state, audiobook) {
     }
     const plan = preparationPlan(preparationAttempts);
     const { missing, pendingPage } = plan;
-    let target = plan.target;
+    let target = (!checkingNarration && !startWhenReady && seekWindowTarget(position,plan.percent)) || plan.target;
     if (!target && missing !== 0 && plan.needsClockProbe !== false) {
       // Missing timings can leave no text-to-audio estimate. Read the next
       // short windows from the playback clock and let Whisper locate the text.
       const center = nextPreparationProbe(position, audioElement.duration, plan.secondsOfText, preparationAttempts);
       if (center !== undefined) target = { center, preparation: true, page: pendingPage ?? displayIndex(state) };
     }
-    if (missing === 0 || !target) {
+    if ((missing === 0 && !target?.seekWindow) || !target) {
       if (!checkingNarration) {
         narrationStatus = { percent: plan.percent, place: `Page ${displayIndex(state) + 1}`,
           center: position, busy: false };
@@ -3506,15 +3548,10 @@ async function setupReaderFollow(state, audiobook) {
           && (lastAhead === undefined || Math.abs(lastAhead - target) >= 16));
       const current = cues[lastStartedIndex(cues, position)];
       const currentUncertain = !current || current.estimated || position - current.end > 2;
-      const seekBucket = checkBucket(position);
-      if (checkedSeekWindows.has(seekBucket)) checkSeekWindow = false;
-      if (checkSeekWindow && localItalian && !checkedSeekWindows.has(seekBucket)) {
-        checkSeekWindow = false;
-        checkedSeekWindows.add(seekBucket);
-        if (checkedSeekWindows.size>32) checkedSeekWindows.delete(checkedSeekWindows.values().next().value);
+      const seekTarget=seekWindowTarget(position,plan.percent);
+      if (seekTarget) {
         nextLiveCheck = position + 5;
-        checkNarration({center:position+4.5, preparation:true, playing:true, acousticOnly:true,
-          seekWindow:true, page:displayIndex(state), coverage:plan.percent});
+        checkNarration(seekTarget);
       } else if (tryLive && currentUncertain && !next) {
         tryLive = false;
         nextLiveCheck = position + 32;
@@ -3733,6 +3770,22 @@ function refreshDock() {
     $('session-play').setAttribute('aria-label', playLabel);
   }
 }
+const narrationSpeeds = [.75, 1, 1.15, 1.25, 1.5, 1.75, 2];
+function installSpeed(container, book) {
+  const select=document.createElement('select');
+  select.className='narration-speed';
+  select.setAttribute('aria-label','Narration speed');
+  for (const speed of narrationSpeeds) select.add(new Option(speed+'×',String(speed)));
+  select.value=String(narrationSpeeds.includes(book.narrationSpeed) ? book.narrationSpeed : 1);
+  select.onchange=()=>{
+    if (playback?.book!==book) return;
+    book.narrationSpeed=Number(select.value);
+    audioElement.defaultPlaybackRate=audioElement.playbackRate=book.narrationSpeed;
+    persist(book);
+  };
+  container.append(select);
+}
+
 function installLinkedTransport(state, book) {
   const panel = document.createElement('section');
   panel.className = 'linked-reader-transport';
@@ -3746,7 +3799,7 @@ function installLinkedTransport(state, book) {
   </div><div class="linked-seek-track">
     <span class="linked-played-wave" aria-hidden="true"></span>
     <md-slider id="linked-reader-seek" min="0" max="0" step="0.1" value="0" aria-label="Audiobook position"></md-slider>
-  </div><output id="linked-reader-time"></output>`;
+  </div><div class="listening-position"><output id="linked-reader-time"></output></div>`;
   $('reader').append(panel);
   $('reader').insertAdjacentHTML('beforeend', `<aside id="linked-preparation" role="status" hidden>
     <md-circular-progress class="narration-spinner" indeterminate aria-hidden="true"></md-circular-progress><div class="transcription-copy"><strong>Transcribe</strong><small></small>
@@ -3754,6 +3807,7 @@ function installLinkedTransport(state, book) {
       <md-linear-progress class="transcription-meter" aria-label="Whole audiobook transcribed" hidden></md-linear-progress></div>
     <svg class="narration-coverage" viewBox="0 0 160 4" preserveAspectRatio="none" role="img" aria-label="Audiobook timing coverage. Brighter sections contain more confirmed speech."><path opacity=".15"></path><path opacity=".35"></path><path opacity=".65"></path><path></path></svg>
   </aside>`);
+  installSpeed(panel.querySelector('.listening-position'), book);
   const play = $('linked-play-toggle');
   const seek = $('linked-reader-seek');
   play.onclick = () => {
@@ -3763,6 +3817,7 @@ function installLinkedTransport(state, book) {
   $('linked-skip-back').onclick = () => window.playbackCommand('back');
   $('linked-skip-next').onclick = () => window.playbackCommand('forward');
   let seekGestureAt = -Infinity;
+  let previewingPosition = false;
   seek.addEventListener('pointerdown', () => {
     seekGestureAt = performance.now();
     clearTimeout(state.chromeTimer);
@@ -3775,9 +3830,15 @@ function installLinkedTransport(state, book) {
       seek.value = audioElement.currentTime;
       return;
     }
-    audioElement.currentTime = Number(seek.value);
+    previewingPosition = true;
+    sync();
     toggleReadingChrome(state, true);
   };
+  seek.onchange = () => {
+    if (previewingPosition && playback?.book===book) audioElement.currentTime=Number(seek.value);
+    previewingPosition=false;
+  };
+  seek.addEventListener('pointercancel',()=>{previewingPosition=false;sync();});
   const sync = () => {
     const available = playback?.book === book;
     play.disabled = seek.disabled = !available;
@@ -3788,7 +3849,7 @@ function installLinkedTransport(state, book) {
       play.innerHTML = icon(label.toLowerCase());
     }
     seek.max = available && Number.isFinite(audioElement.duration) ? audioElement.duration : 0;
-    seek.value = available ? audioElement.currentTime : 0;
+    if (!previewingPosition) seek.value = available ? audioElement.currentTime : 0;
     panel.style.setProperty('--played', (seek.max ? 100 * seek.value / seek.max : 0) + '%');
     panel.toggleAttribute('data-playing', available && !audioElement.paused);
     $('linked-reader-time').textContent = clock(Number(seek.value)) + (Number(seek.max) ? " / " + clock(Number(seek.max)) : "");
@@ -3818,6 +3879,7 @@ function preparePlayback(book, blob) {
   if (playback) stopPlayback();
   playback = { book, url: typeof blob === 'string' ? blob : URL.createObjectURL(blob) };
   audioElement.src = playback.url;
+  audioElement.defaultPlaybackRate=audioElement.playbackRate=narrationSpeeds.includes(book.narrationSpeed) ? book.narrationSpeed : 1;
 }
 function stopPlayback({ savePosition = true } = {}) {
   if (savePosition) saveAudio();
@@ -3948,6 +4010,8 @@ function setupAudio(state, blob) {
     syncReaderPlayback = undefined;
     if (coverImage) URL.revokeObjectURL(coverImage.src);
   };
+  installSpeed(footer.querySelector('.playback-row'), book);
+  let previewingPosition = false;
   const scrubber = $('audio-seek');
   const play = $('audio-toggle');
   play.onclick = () => audio.paused ? audio.play().catch(report) : audio.pause();
@@ -3959,13 +4023,15 @@ function setupAudio(state, blob) {
       play.setAttribute('aria-label', label);
     }
     scrubber.max = Number.isFinite(audio.duration) ? audio.duration : 0;
-    scrubber.value = audio.currentTime || 0;
-    $('audio-current').textContent = clock(audio.currentTime);
+    if (!previewingPosition) scrubber.value = audio.currentTime || 0;
+    $('audio-current').textContent = clock(Number(scrubber.value));
     $('audio-end').textContent = clock(audio.duration);
     if (state.followLinked && !$('linked-audio-reader').hidden) updateLinkedPassage(state);
   }
   syncReaderPlayback = syncPlayback;
-  scrubber.oninput = () => { audio.currentTime = Number(scrubber.value); };
+  scrubber.oninput = () => { previewingPosition=true; syncPlayback(); };
+  scrubber.onchange = () => { audio.currentTime=Number(scrubber.value); previewingPosition=false; };
+  scrubber.addEventListener('pointercancel',()=>{previewingPosition=false;syncPlayback();});
   syncPlayback();
   refreshDock();
   $('audio-back').onclick = () => { audio.currentTime = Math.max(0, audio.currentTime - 15); };
