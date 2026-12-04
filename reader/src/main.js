@@ -24,7 +24,7 @@ import { importItems, epubPages, epubCover, plainPages, imageBlob, extension, is
 import { attachInk } from './ink.js';
 import { interfaceHtml, formatOptions, sortOptions, icon, iconButton, pageTools, readingAppearance } from './interface.js';
 import { transcribeOnDevice, transcribePriorityClip } from './device-transcription.js';
-import { consistentWithNarration, scoredNarrationVariants, verifiedOmissions, verifyItalianReadings, corroborateAcousticWords, compatibleWordCorrection, exactNarrationRuns, choosePreparationProbe, preparationComplete, nextPreparationProbe, tokens as narrationTokens, matchAudiobook, timedPassageWords, alignTimedWords, orderedCues, mergeTimingEvidence, narrationClock, adaptiveSampling, assessAudioSample, createTimedWordAligner, estimateNarrationGap, calibrateWindow, guideNarration, narrationAhead, verifyNarrationWindow } from './audiobook-alignment.js';
+import { sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants, verifiedOmissions, verifyItalianReadings, corroborateAcousticWords, compatibleWordCorrection, exactNarrationRuns, choosePreparationProbe, preparationComplete, nextPreparationProbe, tokens as narrationTokens, matchAudiobook, timedPassageWords, alignTimedWords, orderedCues, mergeTimingEvidence, narrationClock, adaptiveSampling, assessAudioSample, createTimedWordAligner, estimateNarrationGap, calibrateWindow, guideNarration, narrationAhead, verifyNarrationWindow } from './audiobook-alignment.js';
 import { packShelves, shelfGestures } from './shelf.js';
 import { groupLibrary, attachFolderPaging } from './folder-shelves.js';
 import { createBookSearch, revealBookMatch } from './book-search.js';
@@ -2522,6 +2522,7 @@ async function setupReaderFollow(state, audiobook) {
   let browsing = false;
   const button = document.createElement('button');
   button.type = 'button';
+  button.className = 'follow-narration';
   button.innerHTML = icon('audio') + '<span>Follow audiobook</span>';
   button.setAttribute('aria-pressed', 'true');
   function setBrowsing(value) {
@@ -2626,9 +2627,22 @@ async function setupReaderFollow(state, audiobook) {
           paths.push(...(result.cues ?? []));
           paths.sort((a,b)=>(a.confidence??0)-(b.confidence??0));
           const variants = scoredNarrationVariants(excerpt, literal, paths, result.heard, clips);
+          // When independent decoding hears the printed word too, the local
+          // acoustic onset can refine an existing coarse Whisper timestamp.
+          const knownByOffset = new Map(known.map(c=>[c.offset,c]));
+          const precise = (result.cues ?? []).filter(c=>{
+            const old = knownByOffset.get(c.offset);
+            if (!old || old.acousticRefined || old.scoredNarration || c.confidence<.85) return false;
+            const delta = Math.abs(old.start-c.start);
+            const spelling = excerpt.slice(c.offset,c.endOffset).normalize('NFKC').toLowerCase();
+            return delta>=.08 && delta<=.9 && result.heard.some(w=>w.confidence>=.85 &&
+              w.word.normalize('NFKC').toLowerCase()===spelling && Math.abs(w.start-c.start)<=.10 && Math.abs(w.end-c.end)<=.15);
+          });
           const additions = [...literal, ...variants]
             .map(c => ({...c, word:excerpt.slice(c.offset,c.endOffset).normalize('NFKC').toLowerCase(),
               offset:c.offset+base, endOffset:c.endOffset+base})).filter(addsConfirmedWord);
+          if (precise.length>=3) for (const c of precise) additions.push({...c, acousticRefined:true,
+            word:excerpt.slice(c.offset,c.endOffset).normalize('NFKC').toLowerCase(), offset:c.offset+base,endOffset:c.endOffset+base});
           const absent = verifiedOmissions(excerpt, known, result.heard, clips)
             .map(item => ({...item, offset:item.offset+base, endOffset:item.endOffset+base}))
             .filter(item => !omissionAt(item.offset) && !additions.some(c => c.offset === item.offset));
@@ -2864,7 +2878,7 @@ async function setupReaderFollow(state, audiobook) {
     if (stream?.length > previewCursor) {
       const batch = normalizeTranscript({segments:stream.slice(Math.max(0, previewCursor-3))});
       const matched = orderedCues(alignScript(batch));
-      previewCues = mergeTimingEvidence(previewCues, exactNarrationRuns(text, matched, batch));
+      previewCues = mergeTimingEvidence(previewCues, sequentialNarrationWords(text, matched, batch));
       previewCursor = stream.length;
     }
     const onClock = cue => consistentWithNarration(cue, previewCues);
@@ -3688,10 +3702,10 @@ function installLinkedTransport(state, book) {
   panel.setAttribute('aria-label', 'Audiobook playback');
   panel.innerHTML = `<svg class="play-shape-definition" width="0" height="0" aria-hidden="true"><defs>
     <clipPath id="material-play-flower" clipPathUnits="objectBoundingBox"><path d="M.5 0C.59 0 .63 .09 .69 .11C.76 .13 .85 .1 .91 .16C.97 .22 .92 .31 .95 .37C.97 .43 1 .46 1 .5C1 .59 .91 .63 .89 .69C.87 .76 .9 .85 .84 .91C.78 .97 .69 .92 .63 .95C.57 .97 .54 1 .5 1C.41 1 .37 .91 .31 .89C.24 .87 .15 .9 .09 .84C.03 .78 .08 .69 .05 .63C.03 .57 0 .54 0 .5C0 .41 .09 .37 .11 .31C.13 .24 .1 .15 .16 .09C.22 .03 .31 .08 .37 .05C.43 .03 .46 0 .5 0Z"/></clipPath>
-  </defs></svg><div class="linked-reader-actions">
-    <md-icon-button id="linked-skip-back" aria-label="Back 15 seconds">${icon('back')}</md-icon-button>
+  </defs></svg><div class="linked-reader-actions" role="group" aria-label="Playback controls">
+    <md-icon-button id="linked-skip-back" aria-label="Back 15 seconds">${icon('rewind15')}</md-icon-button>
     <md-filled-icon-button id="linked-play-toggle" aria-label="Play audiobook">${icon('play')}</md-filled-icon-button>
-    <md-icon-button id="linked-skip-next" aria-label="Forward 15 seconds">${icon('next')}</md-icon-button>
+    <md-icon-button id="linked-skip-next" aria-label="Forward 15 seconds">${icon('forward15')}</md-icon-button>
   </div><div class="linked-seek-track">
     <span class="linked-played-wave" aria-hidden="true"></span>
     <md-slider id="linked-reader-seek" min="0" max="0" step="0.1" value="0" aria-label="Audiobook position"></md-slider>
@@ -3878,9 +3892,9 @@ function setupAudio(state, blob) {
       <md-slider id="audio-seek" min="0" max="0" step=".1" value="0" aria-label="Playback position"></md-slider>
       <output id="audio-end">00:00</output></div>
     <div class="playback-row">
-      <button type="button" id="audio-back" aria-label="Back 15 seconds">${icon('undo')}<span>15s</span></button>
-      <button type="button" id="audio-toggle" class="primary" aria-label="Play">${icon('play')}</button>
-      <button type="button" id="audio-next" aria-label="Forward 15 seconds"><span>15s</span>${icon('undo')}</button>
+      <md-icon-button id="audio-back" aria-label="Back 15 seconds">${icon('rewind15')}</md-icon-button>
+      <md-filled-icon-button id="audio-toggle" aria-label="Play">${icon('play')}</md-filled-icon-button>
+      <md-icon-button id="audio-next" aria-label="Forward 15 seconds">${icon('forward15')}</md-icon-button>
     </div></div>`;
   $('reader').append(footer);
   const audio = state.audio = audioElement;

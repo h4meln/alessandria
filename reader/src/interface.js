@@ -1,6 +1,8 @@
 import { instrument } from './instruments.js';
 
 const shapes = {
+  rewind15: '<path d="M10 2 6.5 5.5 10 9M7 5.5h5a8.2 8.2 0 1 1-8 9.8"/><text x="12" y="17" fill="currentColor" stroke="none" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8" font-weight="700">15</text>',
+  forward15: '<path d="m14 2 3.5 3.5L14 9m3-3.5h-5a8.2 8.2 0 1 0 8 9.8"/><text x="12" y="17" fill="currentColor" stroke="none" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8" font-weight="700">15</text>',
   play: '<path d="m9 5 11 7-11 7z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M8 5v14m8-14v14" stroke-width="3.5"/>',
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" stroke="none"/>',

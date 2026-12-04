@@ -72,7 +72,7 @@ export function installLayout(body, toolbar, state, refresh) {
   layout.value = state.book.readerLayout || 'width';
   body.dataset.layout = layout.value;
   body.dir = state.rtl ? 'rtl' : 'ltr';
-  toolbar.querySelector('.reader-toolbar').append(layout);
+  toolbar.querySelector('.reader-tool-actions').append(layout);
   const setZoom = value => {
     const zoom = Math.max(1, Math.min(4, value));
     body.style.setProperty('--page-zoom', zoom);

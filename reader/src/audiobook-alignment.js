@@ -1077,3 +1077,27 @@ export function exactNarrationRuns(text, cues, segments) {
   finish();
   return output;
 }
+
+// The sequential decoder gives a single ordered clock. Inside a passage
+// located by the phrase aligner, retain consecutive measured word pairs
+// separated from a longer exact run by a recognition error.
+export function sequentialNarrationWords(text, matched, segments) {
+  const strong = exactNarrationRuns(text, matched, segments);
+  const heard = new Map();
+  let ordinal = 0;
+  for (const segment of segments) for (const interval of segment.words ?? []) {
+    const words = tokens(interval.text);
+    if (words.length === 1) heard.set(interval.start, {word:words[0].word, ordinal});
+    ordinal += Math.max(1, words.length);
+  }
+  const pairs = [];
+  for (let i=1; i<matched.length; i++) {
+    const left=matched[i-1], right=matched[i];
+    if (left.estimated || right.estimated || right.start-left.end>1.5 ||
+        right.offset<left.endOffset || /[\p{L}\p{N}]/u.test(text.slice(left.endOffset,right.offset))) continue;
+    const a=heard.get(left.start), b=heard.get(right.start);
+    if (a?.word===left.word && b?.word===right.word && b.ordinal===a.ordinal+1 &&
+        Math.max(left.word.length,right.word.length)>=4) pairs.push(left,right);
+  }
+  return mergeTimingEvidence(strong, pairs.filter((cue,i)=>cue!==pairs[i-1]));
+}

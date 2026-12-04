@@ -703,3 +703,44 @@ dialog.editorial-dialog .link-timing-actions button {
 .transcription-book time { font-size: .68rem; }
 .transcription-book b { margin-inline-start: auto; color: var(--text); }
 .transcription-meter:not([hidden]) { display: block; width: 100%; margin-top: .22rem; --md-linear-progress-track-height: 3px; }
+
+/* Navigation and playback use distinct connected groups above the reading surface. */
+#reader .page-buttons {
+  gap: 2px; padding: 3px; border-radius: 2rem; background: var(--surface-2, var(--panel));
+}
+#reader .page-buttons button { min-height: 2.625rem; background: var(--surface); border: 0; border-radius: .38rem; }
+#reader .page-buttons button:first-child { border-start-start-radius: 2rem; border-end-start-radius: 2rem; }
+#reader .page-buttons button:last-child { border-start-end-radius: 2rem; border-end-end-radius: 2rem; }
+#reader #page-position { padding-inline: .75rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+#reader .reader-tool-actions { gap: .2rem; }
+#reader .reader-tool-actions [aria-pressed="true"] { border-radius: .7rem; color: var(--accent); background: var(--highlight); }
+#reader .linked-reader-transport { border: 1px solid var(--line); border-radius: 1.35rem 1.35rem .8rem .8rem; row-gap: .1rem; }
+#reader .linked-reader-transport #linked-reader-time { background: transparent; padding: 0 .2rem; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+#reader .linked-reader-transport .linked-reader-actions { width: min(100%, 12rem); min-height: 2.75rem; padding-inline: .15rem; }
+#reader .audio-transport { border-radius: 1.65rem 1.65rem .9rem .9rem; background: var(--surface-2,var(--panel)); padding: .85rem clamp(.75rem,3vw,2rem); }
+#reader .audio-transport .playback-row { display: flex; margin: .45rem auto .2rem; width: fit-content; gap: .4rem; align-items: center; }
+#reader .playback-row md-icon-button { --md-icon-button-icon-color: var(--text); background: var(--surface); border-radius: 2rem; }
+#reader #audio-toggle { --md-filled-icon-button-container-width: 5rem; --md-filled-icon-button-container-height: 3.2rem; --md-filled-icon-button-container-shape: 1.15rem; --md-filled-icon-button-container-color: var(--accent); --md-filled-icon-button-icon-color: var(--on-accent,#151821); }
+#reader #audio-toggle svg { width: 1.6rem; height: 1.6rem; }
+#reader .seek-control output { font-variant-numeric: tabular-nums; font-weight: 550; }
+@media(max-width:420px) {
+  #reader .reader-toolbar { flex-wrap: wrap; }
+  #reader .reader-tool-actions { gap: 0; }
+}
+#reader .linked-reader-transport { grid-template-columns: minmax(0,1fr); }
+#reader .linked-seek-track, #reader #linked-reader-seek { min-inline-size: 0; }
+#reader .linked-reader-transport #linked-reader-time { justify-self: stretch; }
+#reader .album-art {
+  flex: 0 1 auto; margin: auto; width: min(72vw, 44vh, 24rem);
+  padding: 0; background: transparent; border-radius: 1.4rem;
+}
+#reader .album-art .cover { box-shadow: 0 .8rem 2rem #0005; }
+@media (max-width: 480px) {
+  #reader .reader-toolbar:has(.follow-narration) { display: grid; grid-template-columns: auto minmax(0,1fr); gap: .2rem .55rem; }
+  #reader .reader-toolbar:has(.follow-narration) .page-buttons { grid-column: 1; grid-row: 1; }
+  #reader .reader-toolbar .follow-narration { grid-column: 2; grid-row: 1; justify-self: end; }
+  #reader .reader-toolbar:has(.follow-narration) .reader-tool-actions { grid-column: 1/-1; justify-content: center; flex-wrap: wrap; }
+}
+
+#reader :is(#audio-next,#audio-back,#linked-skip-back,#linked-skip-next) svg { width: 1.55rem; height: 1.55rem; transform: none; }
+#reader .reader-tool-actions select { max-width: 7.2rem; }

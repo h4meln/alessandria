@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {corroborateAcousticWords} from '../src/audiobook-alignment.js';
 import {verifyItalianReadings} from '../src/audiobook-alignment.js';
 import {verifiedOmissions} from '../src/audiobook-alignment.js';
-import {consistentWithNarration, scoredNarrationVariants} from '../src/audiobook-alignment.js';
+import {sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants} from '../src/audiobook-alignment.js';
 
 test('confirm independently heard alternate wording only between timed neighbors', () => {
   const ref='quelle frasi nuove';
@@ -162,4 +162,14 @@ test('reject old sample clocks that contradict a sequential phrase', () => {
   assert.equal(consistentWithNarration({...sample, start:490, end:490.3}, phrase), false);
   assert.equal(consistentWithNarration({...sample, start:680, end:680.4}, phrase), false);
   assert.equal(consistentWithNarration(sample, [{offset:30,start:700,end:701}]), true);
+});
+
+test('sequential recovery requires consecutive measured speech and printed words', () => {
+  const text='sotto le stelle brillanti sulla strada';
+  const cues=tokens(text).map((w,i)=>({...w,start:i,end:i+.5}));
+  const heard=cues.map(c=>({...c,text:c.word}));
+  heard[2].text='luci';
+  cues[4].estimated=true;
+  const matched=sequentialNarrationWords(text,cues,[{words:heard}]);
+  assert.deepEqual(matched.map(c=>c.word),['sotto','le']);
 });
