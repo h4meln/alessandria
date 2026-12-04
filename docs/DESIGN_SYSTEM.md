@@ -7,3 +7,5 @@ The shelf uses rigid CSS faces and a saved viewpoint. The flat-list view support
 The reading appearance sheet saves line spacing per book. Both audiobook transports preview time during a scrub and seek once on release. Playback speed is saved with the audiobook.
 
 On the touch shelf, a 44 CSS pixel sideways pull brings the cover fully forward. A stationary 160 ms hold also extracts the book. Vertical swipes scroll the library. Selection uses the original finger coordinate so Android's enlarged touch targets cannot substitute a neighboring spine.
+
+In the touch shelf, either horizontal direction can start extraction. Reversing the same drag pushes the book back immediately, including after the finger travels past full extension. The spine slides clear before the cover pivots. Release near full extension opens details after a short settling motion. An incomplete pull settles back onto the shelf. The reduced-motion setting skips the release animation. At the screen edges the shelf measures the projected front board to keep the complete cover visible.

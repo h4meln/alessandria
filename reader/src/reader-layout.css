@@ -79,6 +79,7 @@
 }
 .book.book-extracted .inspection-model { transition-duration: .2s; }
 .book.book-pulling .inspection-model { transition: none; }
+.book.book-measuring :is(.inspection-model, .book-pose) { transition: none !important; }
 .book.book-extracted .inspection-face { box-shadow: inset 0 0 .45rem #0005, 0 0 .18rem #0006; }
 .shelf-subfolders, .library-link-mode { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; width: 100%; padding: .45rem .75rem; }
 .shelf-subfolders button { display: inline-flex; align-items: center; gap: .35rem; min-height: 2rem; padding: .2rem .55rem; }

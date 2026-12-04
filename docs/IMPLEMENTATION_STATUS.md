@@ -29,3 +29,9 @@ At one hour on page 52, the same capture procedure found 26 clock anchors and 15
 On the Xiaomi tablet, comparing the displayed word to independently decoded Italian audio at word midpoints yielded 21 exact matches across 28 observations near one hour and 23 across 26 near two hours. Edition differences and recognition errors can affect these counts. These samples do not establish whole-book accuracy. The sequential DUNE job had processed over six hours at test time.
 
 At a narrow spine boundary, Android initially delivered the drag to the adjacent book. On build 118 the same coordinate extracted the visually touched book to full extension, release opened its details, and a vertical gesture left details closed. Desktop Chromium layout checks covered widths from 360 through 1600 CSS pixels.
+
+## DUNE and shelf motion on 0.4.106
+
+On the Xiaomi tablet, a reversed drag produced rendered depths of 143.5, 71.8 and 0 CSS pixels. After full extraction, release opened the touched book. Reversing to zero and releasing kept details closed. The Chromium regression also checks that the board fits a 360-pixel viewport.
+
+The final alignment implementation was checked against two 12-second captures of DUNE on the Xiaomi using the local Italian acoustic runtime. Case-insensitive exact matches at measured word midpoints were 23/26 near one hour and 27/29 near two hours. Spellings, merged recognizer tokens and missed short words can still differ. These are sampled comparisons, not accuracy over the entire audiobook.

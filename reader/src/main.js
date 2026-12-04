@@ -541,10 +541,18 @@ function createShelfRow({ entries, name }, coverUrls) {
     function extract() {
       $('shelves').querySelectorAll('.book-extracted').forEach(item => item.classList.remove('book-extracted'));
       const box = button.getBoundingClientRect();
-      const half = model.offsetWidth / 2;
-      const center = box.left + box.width / 2;
-      const shift = Math.max(8 + half - center, Math.min(0, innerWidth - 8 - half - center));
-      button.style.setProperty('--peek-shift', shift + 'px');
+      button.style.removeProperty('--peek-shift');
+      if (box.left < model.offsetWidth * 2 || innerWidth - box.right < model.offsetWidth * 2) {
+        // Measure the projected front board at full extension. Its screen
+        // position changes with shelf yaw, perspective and the book's depth.
+        button.classList.add('book-extracted', 'book-measuring');
+        const front = model.querySelector('.inspection-front').getBoundingClientRect();
+        const shift = Math.max(10 - front.left, Math.min(0, innerWidth - 10 - front.right));
+        if (front.width > 0 && shift) button.style.setProperty('--peek-shift', shift * model.offsetWidth / front.width + 'px');
+        button.classList.remove('book-extracted');
+        model.getBoundingClientRect();
+        button.classList.remove('book-measuring');
+      }
       button.classList.add('book-extracted');
     }
     button.addEventListener('shelfextract', extract);

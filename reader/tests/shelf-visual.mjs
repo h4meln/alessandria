@@ -67,7 +67,9 @@ try {
   }
   // Check the rendered solid, not just the gesture state on its button. A
   // variable overridden on the nested model once made every pull look full.
+  await page.setViewportSize({width:360,height:800});
   const book = page.locator('.book:not(.is-horizontal)').nth(2);
+  await book.scrollIntoViewIfNeeded();
   const point = await book.evaluate(el => {
     const r = el.getBoundingClientRect();
     const y = (r.top + r.bottom) / 2;
@@ -84,6 +86,8 @@ try {
   await touch('touchStart', 0);
   await touch('touchMove', -52);
   const extended = await depth();
+  const board = await book.locator('.inspection-front').boundingBox();
+  assert.ok(board.x >= 0 && board.x + board.width <= 360, 'extended cover fits the viewport');
   await touch('touchMove', -30);
   const halfway = await depth();
   await touch('touchMove', 6);
