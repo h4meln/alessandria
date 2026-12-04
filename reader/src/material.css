@@ -689,3 +689,17 @@ dialog.editorial-dialog .link-timing-actions button {
   .linked-reader-transport[data-playing] .linked-played-wave { animation: none; }
   .book-pose > .inspection-model { transition: none; }
 }
+
+#linked-preparation:not([hidden]) {
+  border-radius: 1.1rem .55rem 1.1rem .55rem;
+  background: var(--surface);
+  align-items: flex-start;
+  gap: .5rem;
+}
+.transcription-copy { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.transcription-copy strong { font-size: .86rem; line-height: 1.35; }
+.transcription-copy small { font-size: .74rem; line-height: 1.4; }
+.transcription-book:not([hidden]) { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem; margin-top: .3rem; color: var(--muted); font-size: .7rem; }
+.transcription-book time { font-size: .68rem; }
+.transcription-book b { margin-inline-start: auto; color: var(--text); }
+.transcription-meter:not([hidden]) { display: block; width: 100%; margin-top: .22rem; --md-linear-progress-track-height: 3px; }

@@ -8,7 +8,7 @@ import java.util.Arrays;
 
 /** Compare the production MP3 recovery path to PCM decoded from sample zero. */
 public final class ResumePcmProbe {
-    private static byte[] capture(File audio, long sample, WhisperCheckpoint checkpoint) throws Exception {
+    private static byte[] capture(File audio, long sample, WhisperCheckpoint checkpoint, boolean targeted) throws Exception {
         Class<?> type = Class.forName("it.alessandria.reader.WhisperEngine$SegmentWindow");
         Constructor<?> ctor = type.getDeclaredConstructors()[0];
         ctor.setAccessible(true);
@@ -18,13 +18,21 @@ public final class ResumePcmProbe {
         for (String name : new String[]{"replay","processed","clipPcm"}) {
             Field field = type.getDeclaredField(name);
             field.setAccessible(true);
-            field.set(window, name.equals("clipPcm") ? pcm : sample);
+            field.set(window, name.equals("clipPcm") ? pcm : targeted ? 0L : sample);
         }
         Method decode = WhisperEngine.class.getDeclaredMethod("decode", File.class, android.content.Context.class,
             android.net.Uri.class, type, double.class, double.class, int.class);
         decode.setAccessible(true);
-        try { decode.invoke(null, audio, null, null, window, Double.NaN, Double.NaN, 0); }
+        try { decode.invoke(null, audio, null, null, window, Double.NaN, targeted ? sample/16000.0+12 : Double.NaN, 24); }
         catch (InvocationTargetException e) { if (!"captured".equals(e.getCause().getMessage())) throw e; }
+        if (targeted) {
+            Method flush = type.getDeclaredMethod("flush");
+            flush.setAccessible(true);
+            flush.invoke(window);
+            Field origin = type.getDeclaredField("origin");
+            origin.setAccessible(true);
+            if (Math.abs(origin.getDouble(window)-sample/16000.0)>.001) throw new AssertionError("Incorrect target origin");
+        }
         if (pcm.size() == 0) throw new AssertionError("No samples returned");
         return pcm.toByteArray();
     }
@@ -33,8 +41,11 @@ public final class ResumePcmProbe {
         long sample = Long.parseLong(args[1]) * 16000;
         File path = File.createTempFile("clock-", ".jsonl", new File(args[2]));
         try (WhisperCheckpoint checkpoint = new WhisperCheckpoint(path, audio.length(), "")) {
-            byte[] sequential = capture(audio, sample, null);
-            byte[] resumed = capture(audio, sample, checkpoint);
+            byte[] sequential = capture(audio, sample, null, false);
+            byte[] resumed = capture(audio, sample, checkpoint, false);
+            byte[] clip = capture(audio,sample,null,true);
+            if (clip.length < 23*32000 || !Arrays.equals(clip,Arrays.copyOf(sequential,clip.length)))
+                throw new AssertionError("Targeted window differs from the sequential audio clock");
             if (!Arrays.equals(sequential, resumed)) {
                 if (args.length > 3 && args[3].equals("diagnose")) {
                     java.nio.file.Files.write(new File(args[2], "sequential.pcm").toPath(), sequential);

@@ -420,6 +420,19 @@ export function orderedCues(items) {
   return output.reverse();
 }
 
+// A sampled decoder may return the right passage from a different clock.
+export function consistentWithNarration(cue, ordered, tolerance = 4) {
+  let lo=0, hi=ordered.length;
+  while (lo<hi) {
+    const mid=(lo+hi)>>>1;
+    if (ordered[mid].offset<cue.offset) lo=mid+1; else hi=mid;
+  }
+  // Require a phrase on the other clock. One badly timed ASR token must
+  // not invalidate a locally measured word or an ordinary pause.
+  const before=ordered[lo-3], after=ordered[lo+2];
+  return !(before && cue.end<before.start-tolerance || after && cue.start>after.end+tolerance);
+}
+
 // Fill gaps only when both the narration clock and ebook order agree.
 export function mergeTimingEvidence(anchors, candidates) {
   const compatible = candidates.flatMap(cue => {

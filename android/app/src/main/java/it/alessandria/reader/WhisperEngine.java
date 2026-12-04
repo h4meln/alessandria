@@ -176,6 +176,7 @@ final class WhisperEngine {
                 skipCheckpointPackets(extractor, source, window);
             }
             long sampleEnd = Long.MAX_VALUE;
+            boolean frameClock = false;
             if (Double.isFinite(sampleAtFraction) || Double.isFinite(center)) {
                 boolean targeted = Double.isFinite(center);
                 long length = targeted ? seconds * 1_000_000L : durationUs <= SHORT_AUDIO_US ? SHORT_AUDIO_US
@@ -186,9 +187,17 @@ final class WhisperEngine {
                 // Decode the opening sequentially to avoid inaccurate seek
                 // positions in MP3 files lacking a reliable seek index.
                 boolean fromStart = window.clipPcm != null && start < 180_000_000;
-                if (start > 0 && !fromStart) extractor.seekTo(start, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
-                if (fromStart) window.clipSkip = Math.round(start * (SAMPLE_RATE / 1_000_000.0));
-                long actual = Math.max(0, extractor.getSampleTime());
+                frameClock = start > 0 && "audio/mpeg".equals(source.getString(MediaFormat.KEY_MIME)) &&
+                    extractor.getSampleTime() == 0 && source.containsKey(MediaFormat.KEY_SAMPLE_RATE);
+                if (frameClock) {
+                    window.replay = Math.round(start * (SAMPLE_RATE / 1_000_000.0));
+                    if (window.replay > 8L * SAMPLE_RATE) skipCheckpointPackets(extractor, source, window);
+                } else if (start > 0 && !fromStart) {
+                    extractor.seekTo(start, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+                } else if (fromStart) {
+                    window.clipSkip = Math.round(start * (SAMPLE_RATE / 1_000_000.0));
+                }
+                long actual = frameClock ? start : Math.max(0, extractor.getSampleTime());
                 window.origin = actual / 1_000_000.0;
                 window.duration = length / 1_000_000.0;
                 sampleEnd = (fromStart ? start : actual) + length;
@@ -235,7 +244,7 @@ final class WhisperEngine {
                             data.position(info.offset);
                             data.limit(info.offset + info.size);
                             if (firstPcm && Double.isFinite(center)) {
-                                window.origin = Math.max(0, info.presentationTimeUs) / 1_000_000.0;
+                                if (!frameClock) window.origin = Math.max(0, info.presentationTimeUs) / 1_000_000.0;
                                 window.collectPauses = true;
                             }
                             firstPcm = false;

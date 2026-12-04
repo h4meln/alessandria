@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {corroborateAcousticWords} from '../src/audiobook-alignment.js';
 import {verifyItalianReadings} from '../src/audiobook-alignment.js';
 import {verifiedOmissions} from '../src/audiobook-alignment.js';
-import {scoredNarrationVariants} from '../src/audiobook-alignment.js';
+import {consistentWithNarration, scoredNarrationVariants} from '../src/audiobook-alignment.js';
 
 test('confirm independently heard alternate wording only between timed neighbors', () => {
   const ref='quelle frasi nuove';
@@ -153,4 +153,13 @@ test('confirm a matched compound from its measured acoustic interval', () => {
   assert.ok(cue && !cue.estimated);
   assert.equal(text.slice(cue.offset,cue.endOffset),'l’antico');
   assert.equal(cue.start,6);
+});
+
+test('reject old sample clocks that contradict a sequential phrase', () => {
+  const phrase = Array.from({length:8}, (_, i) => ({offset:10*i, start:600+i*.3, end:600+i*.3+.24}));
+  const sample = {offset:35, start:601, end:601.4};
+  assert.equal(consistentWithNarration(sample, phrase), true);
+  assert.equal(consistentWithNarration({...sample, start:490, end:490.3}, phrase), false);
+  assert.equal(consistentWithNarration({...sample, start:680, end:680.4}, phrase), false);
+  assert.equal(consistentWithNarration(sample, [{offset:30,start:700,end:701}]), true);
 });

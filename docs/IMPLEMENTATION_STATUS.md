@@ -8,3 +8,8 @@ Version 0.4.98 was installed on the Xiaomi 24091RPADG. The DUNE opening spans pr
 - Five reference screenshots exercise shelf widths from 360 to 1600 pixels. The flat book list supports keyboard navigation and large type. The reduced-motion visual checks and the 14 alignment regressions passed.
 - The Italian acoustic runtime is included. Testing used the separately provisioned quantized Italian model described in tasks/01_native_whisper_spike.md. The bundled Whisper tiny model works independently.
 - Playback and seeking on the test tablet in airplane mode contacted only the Android WebView asset origin. Other GPUs and device families remain unverified.
+## Later-page checks on 0.4.101
+
+A 12-second capture of the tablet audio output at ten minutes corroborated the full sequential transcript. Older sample clocks placed the reader several pages early. The reader now rejects cues contradicted by a sequential phrase and reads targeted MP3 clips on the source frame clock. The three opening pages still showed zero unresolved words. The later 80-second playback run produced 68 distinct highlighted words at the one-second observation interval and zero unsolicited seeks. Some individual observations still differed from the independent transcript. The tested layout showed page 15 at ten minutes. Taps on “sinistra” and “verdi” sought once to 611.33 and 665.64 seconds respectively.
+
+The transcription card has separate page readiness and whole-book progress. On the tablet the elapsed audio and native progress continued updating. Checked screen widths of 360, 600, 840, 1200 and 1600 CSS pixels showed no horizontal overflow of the card. The whole book was still processing at the time of the checks.
