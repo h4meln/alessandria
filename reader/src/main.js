@@ -127,6 +127,7 @@ function importedEbookDirectories() {
 function libraryBooks() {
   const editions = importedEbookDirectories();
   return books.filter(book => {
+    if (removedSources.has(book.sourceId ?? sourceParts(book)[0])) return false;
     if (!isImageBook(book)) return true;
     const [source, directory, origin] = sourceParts(book);
     return origin !== 'images' || !editions.has(sourceDirectory(source, directory));
@@ -206,7 +207,9 @@ theme();
 let filter = 'all';
 let tag = '';
 let folderSources = [];
+let removedSources = new Set();
 try {
+  removedSources = new Set(JSON.parse(localStorage.removedFolderSources || '[]'));
   const savedSources = JSON.parse(localStorage.folderSources || '[]');
   if (Array.isArray(savedSources)) folderSources = savedSources;
 } catch { /* No saved folders. */ }
@@ -1188,7 +1191,7 @@ function renderFolderSources() {
   target.replaceChildren();
   for (const source of folderSources) {
     const wrapper = document.createElement('div');
-    wrapper.className = 'folder-source';
+    wrapper.className = 'folder-source-row';
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'folder-path';
@@ -1209,11 +1212,27 @@ function renderFolderSources() {
       renderLibrary();
       refreshFolder(source);
     };
-    wrapper.append(button);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'remove-folder-path';
+    remove.setAttribute('aria-label','Remove folder ' + source.path);
+    remove.innerHTML = icon('close');
+    remove.disabled = button.disabled;
+    remove.onclick = () => {
+      folderSources = folderSources.filter(item => item.id !== source.id);
+      removedSources.add(source.id);
+      localStorage.removedFolderSources = JSON.stringify([...removedSources]);
+      localStorage.folderSources = JSON.stringify(folderSources);
+      if (shownFolder?.sourceId === source.id) chooseShelfFolder('');
+      renderFolderSources();
+      renderLibrary();
+    };
+    wrapper.append(button,remove);
     target.append(wrapper);
   }
 }
 function rememberFolder(source) {
+  if (removedSources.delete(source.id)) localStorage.removedFolderSources = JSON.stringify([...removedSources]);
   if (folderSources.some(existing => existing.id === source.id)) return;
   folderSources.push(source);
   localStorage.folderSources = JSON.stringify(folderSources);
@@ -1237,6 +1256,55 @@ function readFolderSelection() {
 }
 
 const readBookFiles = (book, signal) => book.folderFile ? openFolderBook(book, signal) : openFiles(book.id);
+async function audioDocument(book, blob, signal) {
+  if (book.folderFile || !native || !blob?.size) return book.folderFile;
+  // Legacy copied imports may have a second library record for the same file.
+  // A filename alone is insufficient to reuse that record's folder permission.
+  const candidates = [book,...books.filter(other => other !== book && other.filename === book.filename)];
+  for (const candidate of candidates) {
+    const [tree,path] = sourceParts(candidate);
+    if (!path || !folderSources.some(source => source.tree === tree)) continue;
+    try {
+      const response = await fetch('/folder-import/lookup?' + new URLSearchParams({tree,path}), {signal});
+      if (!response.ok) continue;
+      const ref = {...await response.json(), tree};
+      if (ref.size !== blob.size) continue;
+      const n = Math.min(16384,blob.size);
+      let same = true;
+      for (const start of new Set([0,Math.floor((blob.size-n)/2),blob.size-n])) {
+        const chunk = await fetch(folderDocumentUrl(ref) + '&start=' + start + '&end=' + (start+n), {signal});
+        if (!chunk.ok) { same = false; break; }
+        const disk = new Uint8Array(await chunk.arrayBuffer());
+        const copy = new Uint8Array(await blob.slice(start,start+n).arrayBuffer());
+        if (disk.length !== n || !copy.every((byte,i) => byte === disk[i])) {same = false; break;}
+      }
+      if (same) return ref;
+    } catch { signal.throwIfAborted(); }
+  }
+}
+
+async function reuseSampledNarration(book, file, signal) {
+  const link = book.ebookLink;
+  if (!(file instanceof Blob) || !link || link.sampledTranscript?.length || book.transcript?.length) return;
+  for (const other of books) {
+    if (other === book || other.filename !== book.filename || other.folderFile ||
+        other.ebookLink?.bookId !== link.bookId || !other.ebookLink.sampledTranscript?.length) continue;
+    const candidate = (await openFiles(other.id))?.files?.[0];
+    if (!candidate || candidate.size !== file.size || !file.size) continue;
+    const size = Math.min(32768,file.size);
+    let matches = true;
+    for (const offset of [0,Math.floor((file.size-size)/2),file.size-size]) {
+      const [a,b] = await Promise.all([file,candidate].map(f=>f.slice(offset,offset+size).arrayBuffer()));
+      const bytes = new Uint8Array(b);
+      if (!new Uint8Array(a).every((v,i)=>v===bytes[i])) { matches = false; break; }
+    }
+    signal.throwIfAborted();
+    if (!matches || book.ebookLink !== link) continue;
+    book.ebookLink = {...link,sampledTranscript:other.ebookLink.sampledTranscript,sampleWindows:other.ebookLink.sampleWindows ?? []};
+    persist(book);
+    return;
+  }
+}
 const coverQueue = new Set();
 let generatingCovers = false;
 let shelfSizesChanged = false;
@@ -1865,8 +1933,9 @@ async function audiobookDuration(book, blob, signal) {
 
 async function sampleAudiobookAdaptively(book, text, id, signal, language, backend, maximum, quick) {
   const blob = book.folderFile ? undefined : (await openFiles(book.id))?.files?.[0];
+  const document = await audioDocument(book,blob,signal);
   if (!book.folderFile && !blob?.size) throw new Error('The audiobook file is empty or missing.');
-  if (blob?.size > maximum) throw new Error('The copied audio exceeds the configured transcription size limit.');
+  if (!document && blob?.size > maximum) throw new Error('The copied audio exceeds the configured transcription size limit.');
   const duration = await audiobookDuration(book, blob, signal);
   if (!duration || !window.AndroidWhisper?.startWindow) {
     if (quick) throw new Error('Quick alignment needs the audiobook duration and Android window sampling.');
@@ -1908,7 +1977,7 @@ async function sampleAudiobookAdaptively(book, text, id, signal, language, backe
             : (covered + seconds * percent / 100) / planner.minimum;
           const progress = Math.min(99, Math.round(100 * fraction));
           activity.update(id, `Sampling ${clock(center)} · ${device || 'On device'} · ${Math.round(100 * covered / duration)}% of audio`, progress);
-        }, probeSignal, false, { center, seconds, document: book.folderFile, bookId: book.folderFile ? undefined : cacheKey });
+        }, probeSignal, false, { center, seconds, document, bookId: document ? undefined : cacheKey });
         const segments = normalizeTranscript(result).filter(segment => (segment.start + segment.end) / 2 >= sample.start
           && (segment.start + segment.end) / 2 < sample.end);
         const previous = sample.previous?.score >= .55 ? sample.previous : undefined;
@@ -2027,8 +2096,9 @@ function enqueue(book, engine = settings.engine, continuous = book.continuousTra
     signal.throwIfAborted();
     started = true;
     if (!books.includes(book)) return;
-    const document = device && window.AndroidFolders?.transcribeDocument ? book.folderFile : undefined;
-    const item = document ? undefined : await readBookFiles(book, signal);
+    const direct = device && window.AndroidFolders?.transcribeDocument;
+    const item = direct && book.folderFile ? undefined : await readBookFiles(book, signal);
+    const document = direct ? await audioDocument(book,item?.files?.[0],signal) : undefined;
     if ((!document && !item) || !books.includes(book)) return;
     if (!document) {
       const audioSize = item.files[0].size;
@@ -2057,7 +2127,12 @@ function enqueue(book, engine = settings.engine, continuous = book.continuousTra
         for (const segment of batch) preview.push(segment.text.trim());
         previews.set(book.id, preview);
         if (active?.book === book && $('transcript')) renderTranscript(active);
-      }, signal, false, undefined, document);
+      }, signal, false, undefined, document, (fraction,remaining) => {
+        const detail = Math.round(fraction*100) + '% prepared' + (remaining >= 1 ? ' · ~' + Math.ceil(remaining) + ' s left' : '');
+        audioProgress.set(book.id,{percent:0,stage:'Preparing audio',detail});
+        activity.update(book.id,'Preparing audio · ' + detail);
+        active?.refreshTranscriptionProgress?.(book);
+      });
     } else {
       window.AndroidLibraryWork?.keepRunning("server", true);
       const body = new FormData();
@@ -2103,7 +2178,8 @@ function enqueue(book, engine = settings.engine, continuous = book.continuousTra
     if (previews.delete(book.id) && active?.book === book && $('transcript')) renderTranscript(active);
     delete book.pendingTranscription;
     if (continuous) {
-      book.continuousTranscription = stopped || signal.aborted ? 'stopped' : failed ? 'failed' : 'complete';
+      book.continuousTranscription = book.continuousTranscription === 'yielding' ? 'deferred' :
+        stopped || signal.aborted ? 'stopped' : failed ? 'failed' : 'complete';
       continuousPreviews.delete(book.id);
       active?.updateContinuousNarration?.(book);
     }
@@ -2209,6 +2285,8 @@ async function openBook(book, match) {
         const audio = audiobook.folderFile ? audioSource(audiobook) : (await openFiles(audiobook.id))?.files?.[0];
         if (ticket !== generation) return;
         if (!audio) throw new Error('Audiobook file is missing.');
+        await reuseSampledNarration(audiobook,audio,sourceController.signal);
+        if (ticket !== generation) return;
         preparePlayback(audiobook, audio);
         installLinkedTransport(state, audiobook);
         refreshDock();
@@ -3139,8 +3217,8 @@ async function setupReaderFollow(state, audiobook) {
       if (requested?.acousticOnly) return;
       const language = (settings.language || '').toLowerCase();
       let opening = capture ? await playbackAudioWindow(audioElement, run.signal) : undefined;
-      if (!capture && reference && center < 400 && /\.mp3$/i.test(audiobook.filename) && globalThis.OfflineAudioContext) {
-        try { opening = await openingAudioWindow(audioSource(audiobook), center, run.signal, openingCache); }
+      if (!capture && center < 400 && /\.mp3$/i.test(audiobook.filename) && globalThis.OfflineAudioContext) {
+        try { opening = await openingAudioWindow(playback.url, center, run.signal, openingCache); }
         catch { run.signal.throwIfAborted(); }
       }
       // A retry may have new ebook anchors even though the speech input is
@@ -3417,6 +3495,9 @@ async function setupReaderFollow(state, audiobook) {
     return cue && !cue.estimated && (cue.corroborated || (cue.confidence ?? 1) >= .7);
   }
 
+  let bufferSeconds = 0;
+  let bufferStartedAt = 0;
+  let bufferMessage = '';
   function renderNarrationStatus() {
     const badge = $('linked-preparation');
     if (!badge || active !== state || playback?.book !== audiobook) return;
@@ -3427,7 +3508,8 @@ async function setupReaderFollow(state, audiobook) {
     const whole = audiobook.continuousTranscription === 'running' ? audioProgress.get(audiobook.id) : undefined;
     badge.hidden = !canPrepare || (!waitingForPower && !tapProbe && !whole && !status?.busy && !paused && !nearby);
     if (badge.hidden) return;
-    const stage = waitingForPower ? 'Low battery' : tapProbe ? 'Checking word timing' : status?.busy ? 'Aligning words' : whole ? 'Transcribing' : 'Transcription';
+    const stage = waitingForPower ? 'Low battery' : tapProbe ? 'Checking word timing' :
+      whole?.stage || (waitingToPlay ? 'Preparing read-along' : status?.busy ? 'Aligning words' : whole ? 'Transcribing' : 'Transcription');
     badge.dataset.power = String(waitingForPower);
     const place = status?.place ?? `Page ${displayIndex(state) + 1}`;
     const localDetail = Number.isFinite(status?.percent) ? `${place} · ${status.percent}%` : place;
@@ -3446,10 +3528,15 @@ async function setupReaderFollow(state, audiobook) {
       const elapsed = through ? clock(through) : '';
       if (wholeRow.querySelector('time').textContent !== elapsed) wholeRow.querySelector('time').textContent = elapsed;
     }
-    const detail = waitingForPower ? 'Paused · plug in to resume' : localDetail;
+    const elapsed = (performance.now()-bufferStartedAt)/1000;
+    const eta = waitingToPlay && bufferSeconds >= .5 && bufferSeconds < 3 && elapsed >= 1
+      ? ' · ~' + Math.max(1,Math.ceil(elapsed*(3-bufferSeconds)/bufferSeconds)) + ' s left' : '';
+    const detail = waitingForPower ? 'Paused · plug in to resume' : whole?.detail ||
+      (waitingToPlay ? (whole?.backend === 'Preparing' ? 'Waiting for Whisper' : 'Matching narration') +
+        ' · ' + bufferSeconds.toFixed(1) + ' / 3 s ready' + eta : bufferMessage || localDetail);
     if (badge.querySelector('strong').textContent !== stage) badge.querySelector('strong').textContent = stage;
     if (badge.querySelector('small').textContent !== detail) badge.querySelector('small').textContent = detail;
-    badge.dataset.busy = String(!waitingForPower && Boolean(tapProbe || status?.busy || whole));
+    badge.dataset.busy = String(!waitingForPower && Boolean(waitingToPlay || tapProbe || status?.busy || whole));
 
     const duration = audioElement.duration;
     if (!Number.isFinite(duration) || duration <= 0 || (coverageCues === cues && coverageDuration === duration)) return;
@@ -3585,10 +3672,28 @@ async function setupReaderFollow(state, audiobook) {
   };
   state.requestBufferedPlay = async (position = audioElement.currentTime) => {
     const request = ++playRequest;
+    bufferMessage = '';
+    bufferSeconds = 0;
+    bufferStartedAt = performance.now();
+    if (following && canPrepare && !waitingForPower) {
+      // The native worker runs one full book at a time. Keep its checkpoint
+      // when a user explicitly requests read-along in another book.
+      for (const other of books) if (other !== audiobook && jobs.has(other.id) && other.continuousTranscription === 'running') {
+        other.continuousTranscription = 'yielding';
+        activity.stop(other.id);
+      }
+    }
+    if (following && canPrepare && !waitingForPower && !jobs.has(audiobook.id) &&
+        ['failed','running','deferred'].includes(audiobook.continuousTranscription)) {
+      delete audiobook.continuousTranscription;
+      beginContinuousTranscription();
+    }
     waitingToPlay = following;
+    if (following) beginContinuousTranscription();
     playbackBuffering(true);
-    const started = performance.now();
-    let checked = false;
+    let deadline = performance.now() + (canPrepare && !localItalian ? 90000 : 35000);
+    let lastThrough = audioProgress.get(audiobook.id)?.through ?? 0;
+    let nextCheck = 0;
     try {
       while (following) {
         if (request !== playRequest || active !== state || playback?.book !== audiobook) return;
@@ -3603,14 +3708,23 @@ async function setupReaderFollow(state, audiobook) {
           ready.push(cue);
           if (ready.length >= 3 && cue.end >= Math.min(audioElement.duration || Infinity, Math.max(position,ready[0].start) + 3)) break;
         }
+        bufferSeconds = ready.length ? Math.min(3,Math.max(0,ready.at(-1).end-Math.max(position,ready[0].start))) : 0;
+        renderNarrationStatus();
         if (ready.length >= 3 && ready.at(-1).end >= Math.min(audioElement.duration || Infinity,Math.max(position,ready[0].start) + 3)) break;
-        if (waitingForPower || !canPrepare || performance.now() - started > 35000) {
+        const now = performance.now();
+        const through = audioProgress.get(audiobook.id)?.through ?? 0;
+        if (through > lastThrough && lastThrough < position + 45) {
+          lastThrough = through;
+          deadline = now + (localItalian ? 35000 : 90000);
+        }
+        if (waitingForPower || !canPrepare || now > deadline) {
+          bufferMessage = 'No confirmed speech here yet. Turn Follow off to listen.';
           notice('No confirmed timing here yet. Turn off Follow audiobook to listen immediately.', false, 5200);
           return;
         }
-        if (!checked && localItalian && audiobook.folderFile && !checkingNarration) {
-          checked = true;
-          checkNarration({center:position+7,preparation:true,auditClock:true}).catch(report);
+        if (now >= nextCheck && !checkingNarration) {
+          nextCheck = now + 6000;
+          checkNarration({center:position+7,preparation:true,auditClock:Boolean(localItalian && audiobook.folderFile)}).catch(report);
         }
         schedulePreparation();
         await new Promise(resolve => setTimeout(resolve,200));
@@ -3619,7 +3733,7 @@ async function setupReaderFollow(state, audiobook) {
         waitingToPlay = false;
         await startAudioPlayback();
       }
-    } finally { if (request === playRequest) { waitingToPlay = false; playbackBuffering(false); } }
+    } finally { if (request === playRequest) { waitingToPlay = false; playbackBuffering(false); renderNarrationStatus(); } }
   };
   let preparationTimer;
   let preparationPosition;

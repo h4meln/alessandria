@@ -214,6 +214,27 @@ final class FolderImport {
         String path = request.getPath();
         if (path == null || !path.startsWith(PREFIX)) return null;
         try {
+            if (path.equals(PREFIX + "lookup")) {
+                Uri tree = Uri.parse(request.getQueryParameter("tree"));
+                if (!granted(tree)) return json(403, "Forbidden", "{}");
+                String id = DocumentsContract.getTreeDocumentId(tree);
+                String[] columns = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE};
+                long size = -1;
+                for (String name : request.getQueryParameter("path").split("/")) {
+                    Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
+                    id = null;
+                    try (Cursor cursor = resolver.query(children, columns, null, null, null)) {
+                        while (cursor != null && cursor.moveToNext()) {
+                            if (!name.equals(cursor.getString(1))) continue;
+                            if (id != null) return json(409, "Ambiguous", "{}");
+                            id = cursor.getString(0);
+                            size = cursor.isNull(2) ? -1 : cursor.getLong(2);
+                        }
+                    }
+                    if (id == null) throw new FileNotFoundException();
+                }
+                return json(200, "OK", new JSONObject().put("documentId", id).put("size", size).toString());
+            }
             if (path.equals(PREFIX + "index")) {
                 files = Collections.emptyMap();
                 String value = request.getQueryParameter("tree");

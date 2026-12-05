@@ -643,8 +643,18 @@ dialog.editorial-dialog .link-timing-actions button {
   border: 1px solid transparent; border-radius: 99px; background: transparent; text-align: start;
 }
 #folder-sources .folder-path:hover { background: var(--panel); border-color: var(--line); }
-#folder-sources .folder-path span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#folder-sources .folder-path span { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 #folder-sources .folder-path svg { width: 1rem; height: 1rem; color: var(--accent); }
+#folder-sources .folder-source-row {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) 2.75rem;
+  align-items: center;
+  gap: .35rem;
+}
+#folder-sources .remove-folder-path {display:grid;place-items:center;width:2.75rem;height:2.75rem;border:0;border-radius:50%;background:var(--panel);color:var(--text);}
+#folder-sources .remove-folder-path svg {width:1.2rem;height:1.2rem;}
 #app #open-shelf-folder { border-radius: 99px; }
 #manage-form .source-tiles { grid-template-columns: 1fr; }
 #manage-form .source-tiles .tile { width: 100%; }

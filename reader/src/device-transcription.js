@@ -27,7 +27,7 @@ function encoded(blob) {
   });
 }
 
-export async function transcribeOnDevice(id, blob, language, backend, progress, signal, sampled = false, windowRequest, fullDocument) {
+export async function transcribeOnDevice(id, blob, language, backend, progress, signal, sampled = false, windowRequest, fullDocument, onStage) {
   signal.throwIfAborted();
   const bridge = window.AndroidWhisper;
   if (!bridge) throw new Error('On-device Whisper is available in the Android app.');
@@ -59,10 +59,18 @@ export async function transcribeOnDevice(id, blob, language, backend, progress, 
       );
       if (!started) throw new Error('Could not read the requested audiobook segment.');
     } else if (!resume && !startedSaved) {
+      const startedAt = performance.now();
+      let lastReport = -Infinity;
       for (let offset = 0; offset < blob.size; offset += blockSize) {
         signal.throwIfAborted();
         const data = await encoded(blob.slice(offset, offset + blockSize));
         if (!bridge.append(id, data)) throw new Error('Could not save the temporary audio copy. Check available device storage.');
+        const copied = Math.min(blob.size,offset+blockSize);
+        const now = performance.now();
+        if (onStage && (now - lastReport >= 500 || copied === blob.size)) {
+          lastReport = now;
+          onStage(copied/blob.size, (now-startedAt)/1000 * (blob.size-copied)/copied);
+        }
       }
       signal.throwIfAborted();
       if (windowRequest?.bookId) bridge.retainWindowInput?.(id, windowRequest.bookId);
