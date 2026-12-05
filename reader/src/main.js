@@ -1194,15 +1194,13 @@ function renderFolderSources() {
     wrapper.className = 'folder-source-row';
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'folder-path';
-    const folderName = source.path.split(/[\\/]/).filter(Boolean).at(-1) || source.path;
-    button.setAttribute('aria-label', 'Import again from ' + folderName);
-    button.title = source.path;
-    button.innerHTML = icon('folder');
+    button.className = 'reimport-folder-path';
+    button.setAttribute('aria-label', 'Import again from ' + source.path);
+    button.innerHTML = icon('refresh');
+    wrapper.innerHTML = icon('folder');
     const name = document.createElement('span');
+    name.className = 'folder-path';
     name.textContent = source.path;
-    button.append(name);
-    button.insertAdjacentHTML('beforeend', icon('refresh'));
     button.disabled = importBusy || scanningFolder;
     button.onclick = () => {
       settings.copyFolderBooks = $('copy-folder-books').selected;
@@ -1227,7 +1225,7 @@ function renderFolderSources() {
       renderFolderSources();
       renderLibrary();
     };
-    wrapper.append(button,remove);
+    wrapper.append(name, button, remove);
     target.append(wrapper);
   }
 }

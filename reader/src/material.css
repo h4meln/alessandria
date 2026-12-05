@@ -637,24 +637,34 @@ dialog.editorial-dialog .link-timing-actions button {
 .reader-highlight-extract p { max-width: 68ch; color: var(--text); font: 1.15rem/1.6 Georgia, serif; padding-block: .45rem; border-bottom: 1px solid var(--line); }
 @media (prefers-reduced-motion: reduce) { #app :is(button, summary, md-icon-button, md-filled-icon-button):active { scale: 1; } }
 #manage-form #folder-sources { display: grid; width: 100%; gap: .3rem; margin-top: .75rem; }
-#folder-sources .folder-path {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
-  gap: .5rem; width: 100%; min-height: 2.7rem; padding: .3rem .6rem;
-  border: 1px solid transparent; border-radius: 99px; background: transparent; text-align: start;
-}
-#folder-sources .folder-path:hover { background: var(--panel); border-color: var(--line); }
-#folder-sources .folder-path span { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
-#folder-sources .folder-path svg { width: 1rem; height: 1rem; color: var(--accent); }
 #folder-sources .folder-source-row {
   display: grid;
-  width: 100%;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr) 2.75rem;
+  grid-template-columns: 1rem minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: .35rem;
+  column-gap: .125rem;
+  padding-inline-start: .5rem;
+  color: var(--text);
 }
-#folder-sources .remove-folder-path {display:grid;place-items:center;width:2.75rem;height:2.75rem;border:0;border-radius:50%;background:var(--panel);color:var(--text);}
-#folder-sources .remove-folder-path svg {width:1.2rem;height:1.2rem;}
+#folder-sources .folder-path {
+  padding-inline: .375rem;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font: 500 1rem/1.4 system-ui, sans-serif;
+}
+#folder-sources .folder-source-row > svg { width: 1rem; height: 1rem; color: var(--accent); }
+#folder-sources .folder-source-row button {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+}
+#folder-sources .folder-source-row button:hover { background: var(--panel); }
+#folder-sources .folder-source-row button svg { width: 1.2rem; height: 1.2rem; }
 #app #open-shelf-folder { border-radius: 99px; }
 #manage-form .source-tiles { grid-template-columns: 1fr; }
 #manage-form .source-tiles .tile { width: 100%; }
