@@ -1,9 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {corroborateAcousticWords} from '../src/audiobook-alignment.js';
+import {corroborateAcousticWords, narrationProbeCenter} from '../src/audiobook-alignment.js';
+
+test('acoustic search seeds stay inside ordered nearby anchors', () => {
+  const clock = {unitsAt: offset => offset};
+  const before = {endOffset: 10, end: 50};
+  const after = {offset: 30, start: 80};
+  assert.equal(narrationProbeCenter(clock, before, after, 20), 65);
+  assert.equal(narrationProbeCenter(clock, before, after, 40), undefined);
+  assert.equal(narrationProbeCenter(clock, before, {...after, start: 45}, 20), undefined);
+  assert.equal(narrationProbeCenter(clock, before, {...after, start: 700}, 20), undefined);
+});
 import {verifyItalianReadings} from '../src/audiobook-alignment.js';
 import {verifiedOmissions} from '../src/audiobook-alignment.js';
-import {shortWordAttack, acousticPassage, sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants} from '../src/audiobook-alignment.js';
+import {locateDecodedPassage, narrationPauses, shortWordAttack, acousticPassage, sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants} from '../src/audiobook-alignment.js';
 
 test('confirm independently heard alternate wording only between timed neighbors', () => {
   const ref='quelle frasi nuove';
@@ -200,4 +210,56 @@ test('short acoustic attacks respect the previous sound and leave uncertain word
   assert.equal(shortWordAttack({end:9},next),9.96);
   assert.equal(shortWordAttack({end:9},{...next,confidence:.5}),10);
   assert.equal(shortWordAttack({end:9},undefined),undefined);
+});
+
+test('overlapping clip pauses preserve the complete measured silence and clip at word boundaries', () => {
+  assert.deepEqual(narrationPauses([
+    {cues:[{start:3,end:20}],pauses:[[2,8],[10,18]]},
+    {cues:[{start:5,end:22}],pauses:[[5,6],[12,14],[17,25]]},
+  ]), [[3,8],[10,22]]);
+});
+
+test('repeated copies of a single timestamp cannot calibrate a decoder clock', () => {
+  const cue={offset:8,endOffset:14,start:10};
+  assert.equal(calibrateWindow(Array(8).fill(cue),[{...cue,start:15}]),0);
+});
+
+test('soft tracking and tapping invert the same silence-aware bridge at unusual speaking rates', () => {
+  const clock={unitsAt:x=>x,offsetAt:x=>x,unitsPerSecond:6};
+  const before={end:10,endOffset:20},after={start:42,offset:50},pauses=[[14,17]];
+  const position=estimateNarrationGap(clock,before,after,31,'offset',pauses,true);
+  assert.ok(Math.abs(estimateNarrationGap(clock,before,after,position,'time',pauses,true)-31)<.001);
+});
+
+test('an isolated repeated word between phrase anchors is not assigned arbitrarily', () => {
+  const prefix='one two three four five', suffix='six seven eight nine ten';
+  const script=prefix+' red red '+suffix;
+  const words=(prefix+' amber red violet '+suffix).split(' ').map((text,i)=>({text,start:i*.3,end:(i+1)*.3}));
+  const cues=createTimedWordAligner(script)([{words}]);
+  assert.ok(cues.some(c=>c.word==='five') && cues.some(c=>c.word==='six'));
+  assert.ok(!cues.some(c=>c.word==='red'));
+});
+
+test('a free audio sample can relocate a passage without using a saved timestamp', () => {
+  const sentence = 'the quiet traveler waited beside the old stone bridge';
+  const text = 'On the other side of the hill. ' + sentence;
+  const heard = sentence.split(' ').map((word,i)=>({word,start:400+i*.4,end:400.3+i*.4,confidence:.96}));
+  const match = locateDecodedPassage(heard,createTimedWordAligner(text));
+  assert.equal(match.find(c=>c.word==='traveler').start,400.8);
+  assert.ok(match.every(c=>c.acousticRefined && text.slice(c.offset,c.endOffset)===c.word));
+  assert.equal(locateDecodedPassage(heard,createTimedWordAligner(sentence+' '+sentence)).length,0);
+  assert.equal(locateDecodedPassage(heard.map(c=>({...c,confidence:.4})),createTimedWordAligner(text)).length,0);
+});
+
+test('fresh acoustic evidence separates two identical pronouns around a verb despite an overlapping stale cue', () => {
+  const sentence = 'ieri lei gli aveva spiegato gli ultimi dettagli del viaggio';
+  const heard = sentence.split(' ').map((word, i) => ({
+    word, start: 100 + i / 2, end: 100.4 + i / 2, confidence: .97,
+  }));
+  const fresh = locateDecodedPassage(heard, createTimedWordAligner(sentence));
+  const pronouns = fresh.filter(cue => cue.word === 'gli');
+  const stale = {...pronouns[0], end: 103};
+  const repaired = mergeTimingEvidence(fresh, [stale]);
+  assert.deepEqual(repaired.filter(cue => cue.word === 'gli').map(cue => cue.start), [101, 102.5]);
+  assert.equal(repaired.find(cue => cue.start <= 102.2 && cue.end > 102.2)?.word, 'spiegato');
 });

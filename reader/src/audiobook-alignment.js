@@ -1,5 +1,27 @@
 const phraseLength = 4;
+
+// Use the free decode, independently of the text supplied to the forced aligner.
+// Several distinctive words must identify one ordered passage on the sample clock.
+export function locateDecodedPassage(heard, align) {
+  if (!heard?.length) return [];
+  const confidence = new Map(heard.map(word => [word.start, word.confidence]));
+  const matches = align([{words: heard.map(word => ({...word, text: word.word}))}])
+    .filter(cue => !cue.estimated && confidence.get(cue.start) >= .8);
+  if (matches.length < 6 || new Set(matches.filter(cue => cue.word.length >= 4).map(cue => cue.word)).size < 3) return [];
+  if (matches.some((cue, i) => i && (cue.offset < matches[i-1].endOffset || cue.offset - matches[i-1].endOffset > 200))) return [];
+  return matches.map(cue => ({...cue, confidence: confidence.get(cue.start), acousticRefined: true}));
+}
 const wordsPerSample = 34;
+
+// An acoustic search may start inside a poorly timed gap. This time is only
+// a probe location: it must never become a word timestamp without evidence.
+export function narrationProbeCenter(clock, before, after, offset) {
+  if (!before || !after || before.endOffset > offset || after.offset < offset ||
+      !(after.start > before.end) || after.start - before.end > 600) return;
+  const left = clock.unitsAt(before.endOffset), right = clock.unitsAt(after.offset);
+  if (right > left) return before.end + (after.start - before.end) *
+    (clock.unitsAt(offset) - left) / (right - left);
+}
 const maxSamples = 96;
 
 export function tokens(text) {
@@ -103,6 +125,26 @@ export function narrationClock(text, wordsPerMinute, cues, words = tokens(text))
   };
 }
 
+// Merge overlapping silence measurements from independently decoded clips.
+// Keeping intervals disjoint also makes a binary search by end time valid.
+export function narrationPauses(windows) {
+  const intervals = [];
+  for (const window of windows) {
+    const first = window.cues?.[0]?.start, last = window.cues?.at(-1)?.end;
+    for (const [start, end] of window.pauses ?? []) {
+      const a = Math.max(first, start), b = Math.min(last, end);
+      if (b > a) intervals.push([a, b]);
+    }
+  }
+  const result = [];
+  for (const interval of intervals.sort((a, b) => a[0] - b[0])) {
+    const previous = result.at(-1);
+    if (previous && interval[0] <= previous[1]) previous[1] = Math.max(previous[1], interval[1]);
+    else result.push(interval);
+  }
+  return result;
+}
+
 // Convert a gap in either direction using the same clock, so a word tap and
 // the reading highlight agree even when neither has a measured timestamp.
 export function estimateNarrationGap(clock, before, after, value, direction, pauses = [], softFollow = false) {
@@ -134,7 +176,7 @@ export function estimateNarrationGap(clock, before, after, value, direction, pau
     // Nearby confirmed words bound the error even when a short phrase
     // includes a pause or the narrator reads it unusually quickly.
     const shortGap = end - start <= 12 && right - left <= 36;
-    const nearby = softFollow && byTime && end - start <= 45 && right - left <= 110;
+    const nearby = softFollow && end - start <= 45 && right - left <= 110;
     if (shortGap || nearby || (pace ? inRange(observed / pace, .5, 2) : inRange(observed, .08, 16))) {
       const fraction = byTime ? spokenElapsed(value) / spokenDuration : (value - lo) / (hi - lo);
       const initial = clock.rateAt?.(start) ?? observed;
@@ -293,20 +335,29 @@ function alignTranscriptWords(written, index, transcript, from, text) {
             ? 1 + scores[i + 1][j + 1] : Math.max(scores[i + 1][j], scores[i][j + 1]);
         }
       }
-      let i = 0;
-      let j = 0;
-      while (i < n && j < m) {
-        const word = written[last.book + j + 1];
+      // Each rank in a longest common subsequence represents one spoken word.
+      // Confirm a pair only if every optimal alignment uses it at that rank.
+      const choices = new Array(scores[0][0]);
+      let prefix = new Uint8Array(m + 1);
+      for (let i = 0; i < n; i++) {
+        const next = new Uint8Array(m + 1);
         const timed = spoken[last.audio + i + 1];
-        if (word.word === timed.word) {
-          if (!used.has(word.offset)) {
-            used.add(word.offset);
-            result.push({ ...timed, offset: from + word.offset, endOffset: from + word.endOffset });
-          }
-          i++;
-          j++;
-        } else if (scores[i + 1][j] >= scores[i][j + 1]) i++;
-        else j++;
+        for (let j = 0; j < m; j++) {
+          const word = written[last.book + j + 1];
+          if (word.word === timed.word) {
+            const rank = prefix[j];
+            next[j + 1] = rank + 1;
+            if (rank + 1 + scores[i + 1][j + 1] === choices.length)
+              choices[rank] = choices[rank] === undefined ? {word, timed} : null;
+          } else next[j + 1] = Math.max(prefix[j + 1], next[j]);
+        }
+        prefix = next;
+      }
+      for (const choice of choices) {
+        if (!choice || used.has(choice.word.offset)) continue;
+        const {word, timed} = choice;
+        used.add(word.offset);
+        result.push({ ...timed, offset: from + word.offset, endOffset: from + word.endOffset });
       }
     }
     last = { audio, book };
@@ -648,8 +699,9 @@ export function timedPassageWords(passage) {
 // Require multiple distinct words and a tight cluster before shifting a probe.
 export function calibrateWindow(cues, reference, maxShift = 12) {
   const anchors = new Map(reference.filter(cue => !cue.estimated).map(cue => [cue.offset, cue.start]));
-  const offsets = cues.filter(cue => !cue.estimated && cue.endOffset - cue.offset >= 4
-    && anchors.has(cue.offset)).map(cue => anchors.get(cue.offset) - cue.start)
+  const distinct = new Map(cues.filter(cue => !cue.estimated && cue.endOffset - cue.offset >= 4
+    && anchors.has(cue.offset)).map(cue => [cue.offset, anchors.get(cue.offset) - cue.start]));
+  const offsets = [...distinct.values()]
     .filter(delta => Math.abs(delta) <= maxShift).sort((a, b) => a - b);
   if (offsets.length < 6) return 0;
   const median = offsets[offsets.length >> 1];

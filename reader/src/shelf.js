@@ -2,7 +2,7 @@ export function dimensions(book) {
   const count = Number(book.spinePages) || Number(book.pageCount);
   const width = Number.isFinite(count) && count > 0
     ? Math.min(5.1, Math.max(1.05, .48 + count * .0042)) : 2.55;
-  const height = { pdf: 11.55, manga: 11.4, audio: 10.75 }[book.kind] || 11.15;
+  const height = 11.15;
   const cover = height * 0.67;
   return { height, cover, width };
 }
@@ -43,230 +43,218 @@ export function packShelves(items, width, rem) {
   return shelves;
 }
 
-export function shelfGestures(shelves, cancelFolderSwipe) {
+export function shelfGestures(shelves, cancelFolderSwipe, placements = new WeakMap()) {
   const viewport = shelves.closest('.shelf-viewport') ?? shelves;
-  let selected;
-  let candidate;
-  let timer;
+  let hover;
   let pointer;
   let quietUntil = 0;
-  let frame;
-
-  function preview(book) {
-    if (selected === book) return;
-    selected?.classList.remove('peek');
-    selected = book;
-    selected?.classList.add('peek');
-  }
-
-  function delayPreview(book) {
-    if (candidate === book) return;
-    clearTimeout(timer);
-    candidate = book;
-    timer = setTimeout(() => {
-      preview(book?.isConnected ? book : undefined);
-    }, book ? 210 : 160);
-  }
 
   function clear() {
-    clearTimeout(timer);
-    candidate = undefined;
-    preview();
+    hover = undefined;
+    pointer = undefined;
+    resetSweep();
     const extracted = shelves.querySelector('.book-extracted');
     extracted?.classList.remove('book-extracted', 'book-pulling');
     extracted?.style.removeProperty('--extension');
   }
 
   function update() {
-    frame = undefined;
     if (!pointer || performance.now() < quietUntil || contact) return;
-    const { x, y } = pointer;
-    const next = document.elementFromPoint(x, y)?.closest('.book');
-    delayPreview(shelves.contains(next) ? next : undefined);
+    const {x, y} = pointer;
+    const row = document.elementFromPoint(x,y)?.closest('.shelf');
+    if (!row || !shelves.contains(row)) {
+      hover = undefined;
+      setSweepBook(undefined);
+      return;
+    }
+    if (hover?.row !== row) {
+      hover = {row, slots:restingSlots(row), lastX:x, lastY:y};
+    }
+    sweep(hover, x, y);
   }
 
   let contact;
-  let hold;
+  let deferredOpen;
   let suppressClick = false;
-  let settling;
-  const returns = new Map();
-
-  function leaveSweep(book) {
-    if (!book) return;
-    book.classList.remove('sweep-current');
-    clearTimeout(returns.get(book));
-    returns.set(book, setTimeout(() => {
-      book.classList.remove('sweep-book', 'book-extracted');
-      returns.delete(book);
-    }, 150));
+  let currentBook;
+  const returningBooks = new Map();
+  const returnDuration = 330;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  function stopPlacement(book) {
+    placements.get(book)?.cancel();
+    placements.delete(book);
   }
 
-  function enterSweep(book) {
-    if (contact.current === book) return;
-    leaveSweep(contact.current);
-    contact.current = book;
+  function finishReturn(book) {
+    const motion = returningBooks.get(book);
+    if (!motion) return;
+    returningBooks.delete(book);
+    motion.cancel();
+    book.classList.remove('sweep-book');
+  }
+
+  function returnBook(book) {
+    const carriage = book.querySelector('.book-carriage');
+    const from = getComputedStyle(carriage).transform;
+    book.classList.remove('sweep-current', 'book-extracted');
+    book.style.removeProperty('--extension');
+    if (reducedMotion.matches) {
+      book.classList.remove('sweep-book');
+      return;
+    }
+    // Keep a short trailing wave even when one input sample crosses many spines.
+    for (const [older, motion] of returningBooks) {
+      if (returningBooks.size > 1) finishReturn(older);
+      else motion.currentTime = Math.max(motion.currentTime ?? 0, returnDuration * .45);
+    }
+    const motion = carriage.animate([
+      {transform:from},
+      {transform:'translateZ(0px)'},
+    ], {duration:returnDuration, easing:'cubic-bezier(.3,.2,.3,1)'});
+    returningBooks.set(book, motion);
+    motion.onfinish = () => {
+      if (returningBooks.get(book) === motion) finishReturn(book);
+    };
+  }
+
+  function setSweepBook(book) {
+    if (book === currentBook) return;
+    if (currentBook) returnBook(currentBook);
+    currentBook = book;
     if (!book) return;
-    clearTimeout(returns.get(book));
-    returns.delete(book);
-    book.classList.add('sweep-current', 'sweep-book');
-    if (!book.classList.contains('book-extracted')) book.dispatchEvent(new CustomEvent('shelfextract',{detail:'sweep'}));
+    finishReturn(book);
+    stopPlacement(book);
+    book.classList.add('sweep-book', 'sweep-current');
+    book.style.setProperty('--extension', '1');
+    book.dispatchEvent(new CustomEvent('shelfextract', {detail:'sweep'}));
+  }
+
+  function resetSweep() {
+    setSweepBook(undefined);
+    for (const book of returningBooks.keys()) finishReturn(book);
+  }
+
+  function restingSlots(row) {
+    // Read the resting spine positions together without disturbing the placement
+    // animations. A vertical scroll must leave unvisited books in their queue.
+    row.classList.add('measure-spines');
+    const slots = [...row.querySelectorAll('.book')].map(book => {
+      const corners = Array.from(book.querySelectorAll('.spine-corner'), point => point.getBoundingClientRect());
+      return {book, corners, left:Math.min(...corners.map(p=>p.x)), right:Math.max(...corners.map(p=>p.x)),
+        top:Math.min(...corners.map(p=>p.y)), bottom:Math.max(...corners.map(p=>p.y))};
+    });
+    row.classList.remove('measure-spines');
+    return slots;
   }
 
   function bookAt(slots, px, py) {
-    const hit = slots.find(({corners}) => corners.every(([ax,ay],j) => {
-      const [bx,by] = corners[(j+1)%4];
-      return (bx-ax)*(py-ay) - (by-ay)*(px-ax) >= -.1;
-    }));
-    return (hit ?? slots.find(({rect}) => px >= rect.left && px < rect.right && py >= rect.top && py < rect.bottom))?.book;
-  }
-
-  function sweep(x, y) {
-    const dx = x - contact.lastX, dy = y - contact.lastY;
-    const steps = Math.max(1, Math.ceil(Math.hypot(dx,dy) / 5));
-    for (let i=1; i<=steps; i++) {
-      const px = contact.lastX + dx*i/steps, py = contact.lastY + dy*i/steps;
-      enterSweep(bookAt(contact.slots, px, py));
-    }
-    contact.lastX = x;
-    contact.lastY = y;
-  }
-  function startPull() {
-    if (!contact?.book.isConnected || contact.pulling) return;
-    contact.pulling = suppressClick = true;
-    contact.extension = 1;
-    cancelFolderSwipe(contact.id);
-    preview();
-    contact.book.dispatchEvent(new Event('shelfextract'));
-    viewport.setPointerCapture?.(contact.id);
-  }
-
-  function release(open = false) {
-    clearTimeout(hold);
-    const gesture = contact;
-    contact = undefined;
-    if (!gesture) return;
-    if (!gesture.pulling) {
-      if (open && gesture.book && gesture.retargeted) {
-        suppressClick = true;
-        gesture.book.dispatchEvent(new Event('shelfopen'));
+    const hit = slots.find(s => px >= s.left && px <= s.right && py >= s.top && py <= s.bottom &&
+      [1,-1].some(sign => s.corners.every((a,j) => {
+        const b = s.corners[(j+1)%4];
+        return sign * ((b.x-a.x)*(py-a.y) - (b.y-a.y)*(px-a.x)) >= -.1;
+      })));
+    if (hit) return hit.book;
+    // Bridge narrow gaps between projected spines without stealing an exact hit.
+    let nearest, best = 5;
+    for (const slot of slots) {
+      for (let i=0; i<slot.corners.length; i++) {
+        const a=slot.corners[i], b=slot.corners[(i+1)%slot.corners.length];
+        const dx=b.x-a.x, dy=b.y-a.y;
+        const t=Math.min(1,Math.max(0,((px-a.x)*dx+(py-a.y)*dy)/(dx*dx+dy*dy || 1)));
+        const distance=Math.hypot(px-a.x-t*dx,py-a.y-t*dy);
+        if(distance<best) { best=distance; nearest=slot.book; }
       }
-      return;
     }
-    const { book } = gesture;
-    if (gesture.sweeping) {
-      leaveSweep(gesture.current);
-      if (open && gesture.current?.isConnected) gesture.current.dispatchEvent(new Event('shelfopen'));
-      return;
+    return nearest;
+  }
+
+  function sweep(tracker, x, y) {
+    const dx = x - tracker.lastX, dy = y - tracker.lastY;
+    const distance = Math.hypot(dx,dy);
+    // Only the trailing edge can still be visible when this event is painted.
+    const steps = Math.max(1, Math.min(12, Math.ceil(distance / 5)));
+    const span = Math.min(1, 60 / (distance || 1));
+    for (let i=1; i<=steps; i++) {
+      const fraction = span * (1 - i/steps);
+      const px = x - dx*fraction, py = y - dy*fraction;
+      setSweepBook(bookAt(tracker.slots, px, py));
     }
-    book.classList.remove('book-pulling');
-    const opening = open && gesture.extension >= .8;
-    const model = book.querySelector('.inspection-model');
-    const from = getComputedStyle(model).transform;
-    book.style.removeProperty('--extension');
-    book.classList.toggle('book-extracted', opening);
-    const finish = () => {
-      if (opening && book.isConnected && !document.querySelector('dialog[open]')) book.dispatchEvent(new Event('shelfopen'));
-    };
-    if (!open || matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
-    // Set the destination pose without a competing CSS transition; add a small
-    // downward acceleration and a damped rebound in the model's parent space.
-    model.style.transition = 'none';
-    const to = getComputedStyle(model).transform;
-    settling = model.animate([
-      { transform: from, easing: 'cubic-bezier(.25,.02,.75,.52)' },
-      { transform: 'translateY(3px) ' + to, offset: .68, easing: 'ease-out' },
-      { transform: 'translateY(-1px) ' + to, offset: .84, easing: 'ease-in' },
-      { transform: to },
-    ], { duration: opening ? 180 : 220 });
-    model.style.removeProperty('transition');
-    settling.onfinish = finish;
+    tracker.lastX = x;
+    tracker.lastY = y;
+  }
+  function release(open) {
+    if (!contact) return;
+    const selected = contact.pulling ? currentBook : contact.pressed;
+    const book = selected?.isConnected ? selected : selected?.dataset.bookId
+      ? shelves.querySelector('.book[data-book-id="' + CSS.escape(selected.dataset.bookId) + '"]') : undefined;
+    const dragged = Boolean(contact.pulling);
+    contact = undefined;
+    setSweepBook(undefined);
+    if (open && book?.isConnected) {
+      // Opening a light-dismissible dialog inside pointerup makes Android
+      // dismiss it on the trailing tap. Consume that click before opening.
+      const show = () => {
+        if (deferredOpen?.show !== show) return;
+        clearTimeout(deferredOpen.timer);
+        deferredOpen = undefined;
+        if (book.isConnected) book.dispatchEvent(new CustomEvent('shelfopen',{detail:dragged}));
+      };
+      deferredOpen = {show, timer:setTimeout(show,220)};
+    }
   }
 
   document.addEventListener('pointerdown', event => {
-    if (!event.isPrimary) return;
-    settling?.cancel();
-    release();
+    if (!event.isPrimary || event.button !== 0) return;
+    if (deferredOpen) { clearTimeout(deferredOpen.timer); deferredOpen = undefined; }
     suppressClick = false;
-    if (event.pointerType !== 'touch' || !viewport.contains(event.target) ||
-        event.target.closest('button:not(.book), input, a')) return;
-    // Android expands nearby tap targets. Resolve narrow spines at the actual finger coordinate.
-    const row = document.elementFromPoint(event.clientX, event.clientY)?.closest('.shelf')
-      ?? [...shelves.querySelectorAll('.shelf')].find(el => {
-        const rect = el.getBoundingClientRect();
-        return event.clientY >= rect.top - 12 && event.clientY <= rect.bottom + 12;
-      });
-    if (!row || !shelves.contains(row)) return;
-    for (const motion of row.getAnimations({subtree:true})) if (motion.id === 'shelf-placement') motion.cancel();
-    const slots = [...row.querySelectorAll('.book')].map(book => ({
-      book, rect:book.getBoundingClientRect(), 
-      corners:[...book.querySelectorAll('.spine-corner')].map(point => {
-        const {x,y} = point.getBoundingClientRect(); return [x,y];
-      })
-    }));
-    const book = bookAt(slots, event.clientX, event.clientY);
-    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, slots, book, pulling: false,
-      retargeted: book !== event.target.closest('.book') };
-    if (book) hold = setTimeout(startPull, 160);
+    const row = event.target.closest('.shelf');
+    if (!row || !shelves.contains(row)) { clear(); return; }
+    const slots = hover?.row === row ? hover.slots : restingSlots(row);
+    const book = bookAt(slots, event.clientX, event.clientY) ?? event.target.closest('.book');
+    if (!book) return;
+    contact = {id:event.pointerId,pressed:book,slots,x:event.clientX,y:event.clientY,lastX:event.clientX,lastY:event.clientY};
+    suppressClick = true;
+    hover = pointer = undefined;
+    setSweepBook(book);
   }, true);
   document.addEventListener('pointermove', event => {
     if (contact?.id !== event.pointerId) return;
-    const dx = event.clientX - contact.x;
-    const dy = event.clientY - contact.y;
-    const crossed = contact.pulling && !contact.sweeping && Math.abs(dx) >= 6 &&
-      bookAt(contact.slots, event.clientX, event.clientY) !== contact.book;
-    if (!contact.pulling || crossed) {
-      if (Math.hypot(dx, dy) < 6) return;
-      clearTimeout(hold);
-      if (Math.abs(dx) <= Math.abs(dy) * 1.25) { release(); return; }
-      contact.sweeping = contact.pulling = suppressClick = true;
-      if (crossed) {
-        contact.book.classList.remove('book-pulling');
-        contact.book.style.removeProperty('--extension');
-      }
+    const dx = event.clientX - contact.x, dy = event.clientY - contact.y;
+    if (!contact.pulling) {
+      if (Math.abs(dy) >= 9 && Math.abs(dy) > Math.abs(dx)) { release(false); return; }
+      if (Math.abs(dx) < 7) return;
+      contact.pulling = true;
       cancelFolderSwipe(contact.id);
-      preview();
-      // Keep hit targets on the shelf as the visible solids move toward the finger.
-      viewport.setPointerCapture?.(contact.id);
-      enterSweep(contact.book);
+      viewport.setPointerCapture(event.pointerId);
     }
-    if (contact.sweeping) { sweep(event.clientX,event.clientY); return; }
-    const delta = event.clientX - contact.lastX;
-    if (!delta) return;
-    // After a stationary hold the book is already out, so either first motion pushes it back.
-    contact.direction ??= -Math.sign(delta);
-    contact.extension = Math.max(0, Math.min(1, contact.extension + delta * contact.direction / 44));
-    contact.lastX = event.clientX;
-    contact.book.classList.add('book-pulling');
-    contact.book.style.setProperty('--extension', String(contact.extension));
+    sweep(contact,event.clientX,event.clientY);
   });
-  document.addEventListener('touchmove', event => {
-    if (contact?.pulling && event.cancelable) event.preventDefault();
-  }, { passive: false });
-  shelves.addEventListener('contextmenu', event => {
-    if (contact?.pulling) event.preventDefault();
+  shelves.addEventListener('contextmenu', event => { if (contact) event.preventDefault(); });
+  document.addEventListener('pointerup', event => {
+    if (contact?.id !== event.pointerId) return;
+    if (contact.pulling) sweep(contact,event.clientX,event.clientY);
+    release(true);
   });
-  for (const type of ['pointerup', 'pointercancel']) {
-    document.addEventListener(type, event => {
-      if (contact?.id === event.pointerId) release(type === 'pointerup');
-    });
-  }
-  shelves.addEventListener('click', event => {
+  document.addEventListener('pointercancel', event => { if (contact?.id === event.pointerId) release(false); });
+  document.addEventListener('click', event => {
     if (!suppressClick || !event.detail) return;
     suppressClick = false;
     event.preventDefault();
     event.stopImmediatePropagation();
+    deferredOpen?.show();
   }, true);
 
   document.addEventListener('pointermove', event => {
     if (event.pointerType === 'touch' || event.buttons) return;
-    if (pointer && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) < 3) return;
+    if (pointer && pointer.x === event.clientX && pointer.y === event.clientY) return;
     pointer = { x: event.clientX, y: event.clientY };
-    if (frame === undefined) frame = requestAnimationFrame(update);
+    update();
   }, { passive: true });
 
   document.addEventListener('scroll', () => {
     quietUntil = performance.now() + 220;
-    if (!contact?.pulling) { release(); clear(); }
+    if (contact && !contact.pulling) release();
+    if (!contact && (hover || pointer || currentBook || returningBooks.size)) clear();
   }, { capture: true, passive: true });
   document.documentElement.addEventListener('pointerleave', event => {
     if (event.pointerType !== 'touch') clear();

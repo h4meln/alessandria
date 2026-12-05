@@ -21,18 +21,19 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> picker;
     private ReaderSession session;
     private boolean darkChrome;
-    private boolean immersiveReader;
+
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(0xff171c19);
-        getWindow().setNavigationBarColor(0xff171c19);
+        getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        getWindow().setNavigationBarContrastEnforced(false);
         root = new FrameLayout(this);
         root.setBackgroundColor(0xff171c19);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets safeArea = Build.VERSION.SDK_INT >= 30
-                ? insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                ? insets.getInsets(WindowInsets.Type.displayCutout()
                     | WindowInsets.Type.ime())
                 : insets.getSystemWindowInsets();
             view.setPadding(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom);
@@ -65,11 +66,8 @@ public final class MainActivity extends Activity {
 
     void applyChrome(boolean dark, boolean immersive) {
         darkChrome = dark;
-        immersiveReader = immersive;
         int color = dark ? 0xff211a26 : 0xfffaf6ef;
         root.setBackgroundColor(color);
-        getWindow().setStatusBarColor(color);
-        getWindow().setNavigationBarColor(color);
         applySystemBars();
     }
 
@@ -81,11 +79,11 @@ public final class MainActivity extends Activity {
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             controller.setSystemBarsAppearance(darkChrome ? 0 : lightBars, lightBars);
             controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            if (immersiveReader) controller.hide(WindowInsets.Type.systemBars());
-            else controller.show(WindowInsets.Type.systemBars());
+            controller.hide(WindowInsets.Type.systemBars());
         } else {
             int flags = darkChrome ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            if (immersiveReader) flags |= View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            flags |= View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
             getWindow().getDecorView().setSystemUiVisibility(flags);
         }

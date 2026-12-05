@@ -68,6 +68,7 @@ try {
   // Check the rendered solid, not just the gesture state on its button. A
   // variable overridden on the nested model once made every pull look full.
   await page.setViewportSize({width:360,height:800});
+  await page.waitForTimeout(300);
   const book = page.locator('.book:not(.is-horizontal)').nth(2);
   await book.scrollIntoViewIfNeeded();
   const point = await book.evaluate(el => {
@@ -110,24 +111,62 @@ try {
   const stacked = slots.filter(slot=>slot.stacked);
   for (const stack of stacked) {
     await dispatch('touchStart', upright[0]);
-    await page.waitForTimeout(280);
-    await dispatch('touchMove', upright.at(-1));
+    for (const spine of upright.slice(1)) await dispatch('touchMove',spine);
     await dispatch('touchMove', stack);
-    assert.equal(await row.locator('.sweep-current').getAttribute('data-book-id'), stack.id);
+    await page.waitForFunction(id=>document.querySelector('.sweep-current')?.dataset.bookId===id, stack.id);
     const travel = await row.locator('.sweep-current .book-carriage').evaluate(el => {
       const m = new DOMMatrix(getComputedStyle(el).transform);
       return [m.m41,m.m42,m.m43,m.m11,m.m22,m.m33];
     });
     assert.ok(travel[0]===0 && travel[1]===0 && travel[2]>70 && travel.slice(3).every(v=>v===1),
       'the horizontal book travels along the shelf normal without rotating');
-    await dispatch('touchMove', upright[0]);
-    assert.equal(await row.locator('.sweep-current').getAttribute('data-book-id'), upright[0].id);
-    await dispatch('touchCancel');
-    await page.waitForTimeout(400);
+    await dispatch('touchEnd');
+    await page.waitForFunction(()=>document.querySelector('#details').open);
+    const title = await page.locator('#detail-title').textContent();
+    const label = await row.locator(`[data-book-id="${stack.id}"]`).getAttribute('aria-label');
+    assert.ok(label.startsWith(title + ','), 'release opens the last stacked spine under the finger');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
   }
   const visits = await page.evaluate(()=>window.sweepVisits);
   assert.ok(slots.every(slot=>visits.includes(slot.id)), 'sweep visits every upright, leaning and stacked book');
   assert.equal(await row.locator('.book-extracted').count(),0);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.mouse.move(upright[0].x,upright[0].y);
+  await page.waitForFunction(id=>document.querySelector('.sweep-current')?.dataset.bookId===id &&
+    document.querySelector('.sweep-current').style.getPropertyValue('--extension')==='1',upright[0].id);
+  // Read the pose in the input event itself: waiting for an animation would
+  // hide a queue that falls behind on a fast pass or a direction change.
+  await page.evaluate(() => {
+    document.addEventListener('pointermove', event => {
+      const book = document.querySelector('.sweep-current');
+      const carriage = book?.querySelector('.book-carriage');
+      window.inputPose = {x:event.clientX,y:event.clientY,device:event.pointerType,id:book?.dataset.bookId, depth:carriage
+        ? new DOMMatrix(getComputedStyle(carriage).transform).m43 : 0,
+        tails:document.querySelectorAll('.sweep-book:not(.sweep-current)').length};
+    });
+  });
+  for (const device of ['mouse','touch']) {
+    if (device === 'touch') await dispatch('touchStart', upright[0]);
+    for (const slot of [upright[4],upright[1],upright[3],upright[0]]) {
+      if (device === 'touch') await dispatch('touchMove',slot);
+      else await page.mouse.move(slot.x,slot.y);
+      await page.waitForFunction(([x,y,device])=>inputPose.device===device && Math.abs(inputPose.x-x)<2 && Math.abs(inputPose.y-y)<2,[slot.x,slot.y,device]);
+      const pose = await page.evaluate(()=>window.inputPose);
+      assert.equal(pose.id,slot.id,device+' selects the latest spine within the move event');
+      assert.ok(pose.depth>100 && pose.tails>=1 && pose.tails<=2,JSON.stringify(pose));
+    }
+    await page.waitForTimeout(320);
+    assert.equal(await row.locator('.sweep-current').getAttribute('data-book-id'),upright[0].id);
+    if (device === 'touch') {
+      await dispatch('touchEnd');
+      await page.waitForFunction(()=>document.querySelector('#details').open);
+      await page.keyboard.press('Escape');
+    }
+  }
+  await page.mouse.move(4,4);
+  await page.waitForFunction(()=>!document.querySelector('.sweep-book'));
+  await page.emulateMedia({reducedMotion:'reduce'});
   const widths = await page.locator('#shelves .shelf .book').evaluateAll(books => books.map(el => {
     const pages = 80 + (Number(el.dataset.bookId.slice(-12)) - 1) * 5;
     const expected = Math.max(1.05, .48 + pages * .0042) * parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -141,13 +180,11 @@ try {
   assert.equal(new Set(parallel).size, 1);
   assert.equal(await page.evaluate(()=>new DOMMatrix(getComputedStyle(document.querySelector('#shelves .shelf')).transform).m34),0);
   await session.detach();
-  await page.locator('#shelf-view-open').click();
   await page.locator('#shelf-list-toggle').click();
   const list = page.locator('#shelf-world li button');
   await list.last().focus();
   await page.keyboard.press('Enter');
-  assert.equal(await page.locator('#details').evaluate(el=>el.open),true);
-  await page.keyboard.press('Escape');
+  await page.locator('#details-close').click();
   await page.setViewportSize({width:360,height:800});
   await page.evaluate(()=>document.documentElement.style.fontSize='150%');
   await list.first().waitFor({state:'visible'});
@@ -166,15 +203,35 @@ try {
   assert.ok(metrics.contrast>=4.5,JSON.stringify(metrics));
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.evaluate(()=>localStorage.removeItem('shelfList'));
+  await page.addInitScript(() => {
+    window.firstShelfVisibility = [];
+    new MutationObserver(records => {
+      for (const record of records) {
+        if (!record.target.matches?.('.shelf')) continue;
+        const carriage = record.target.querySelector('[data-placement-pending] .book-carriage');
+        if (carriage) window.firstShelfVisibility.push(getComputedStyle(carriage).visibility);
+      }
+    }).observe(document,{subtree:true,childList:true});
+  });
   await page.reload();
   const firstShelf = page.locator('#shelves .shelf').first();
   await firstShelf.locator('.book').first().waitFor({state:'attached'});
   await page.waitForFunction(()=>document.querySelector('#shelves .shelf')?.getAnimations({subtree:true}).some(a=>a.id==='shelf-placement'));
+  await page.waitForFunction(()=>!document.querySelector('#shelves .shelf').getAnimations({subtree:true}).some(a=>a.id==='shelf-placement'));
   await page.evaluate(()=>{const scroll=document.querySelector('#shelf-scroll');scroll.scrollTop=scroll.scrollHeight;});
   await page.waitForFunction(()=>document.querySelector('#shelves .shelf').getBoundingClientRect().bottom<0);
   await page.waitForFunction(()=>!document.querySelector('#shelves .shelf').getAnimations({subtree:true}).some(a=>a.id==='shelf-placement'));
   await page.evaluate(()=>document.querySelector('#shelf-scroll').scrollTop=0);
-  await page.waitForFunction(()=>document.querySelector('#shelves .shelf').getAnimations({subtree:true}).some(a=>a.id==='shelf-placement'));
+  await firstShelf.locator('.book').first().waitFor({state:'attached'});
+  await page.waitForTimeout(100);
+  assert.equal(await firstShelf.evaluate(row=>row.getAnimations({subtree:true}).filter(a=>a.id==='shelf-placement').length),0);
+  assert.ok(await page.evaluate(()=>firstShelfVisibility.length && firstShelfVisibility.every(v=>v==='hidden')));
+  await page.waitForFunction(()=>!document.querySelector('#shelves .shelf').getAnimations({subtree:true}).length);
+  await firstShelf.locator('.book').first().focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#details-close').click();
+  await page.waitForTimeout(160);
+  assert.equal(await firstShelf.evaluate(row=>row.getAnimations({subtree:true}).filter(a=>a.id==='shelf-placement').length),0);
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
   console.log('Five shelf widths, keyboard selection, 150% type, reduced motion and offline requests passed.',metrics);
 } finally { await browser.close(); }

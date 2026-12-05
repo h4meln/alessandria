@@ -227,7 +227,7 @@ export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, comm
     if (event.target.closest('a,button,input,select,textarea')) return;
     const bounds = body.getBoundingClientRect();
     const fraction = (event.clientX - bounds.left) / bounds.width;
-    const side = fraction < .22 ? -1 : fraction > .78 ? 1 : 0;
+    const side = fraction < .35 ? -1 : fraction > .65 ? 1 : 0;
     const frame = visibleSheet(body);
     const origin = foldOrigin(frame, event.clientY);
     const selected = Boolean(window.getSelection()?.toString());
@@ -281,8 +281,8 @@ export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, comm
       const now = performance.now();
       const recent = start.samples.find(sample => now - sample.time >= 16 && now - sample.time <= 115);
       const speed = recent ? (recent.x - event.clientX) * side / (now - recent.time) : 0;
-      const long = distance >= clamp(width * .24, 48, 156);
-      const flick = distance >= clamp(width * .12, 38, 78) && speed > .55;
+      const long = distance >= clamp(width * .12, 40, 76);
+      const flick = distance >= 30 && speed > .45;
       const completes = (long || flick) && Math.abs(dx) > Math.abs(dy) * horizontalBias;
       if (fold) settle(start.direction, start, fold.dragTo(start, event.clientX, event.clientY), completes);
       else {
@@ -291,6 +291,12 @@ export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, comm
       }
     } else if (Math.abs(dx) < 9 && Math.abs(dy) < 9 && performance.now() - start.started < 600
       && !window.getSelection()?.toString()) {
+      const box = body.getBoundingClientRect();
+      if (!start.side && Math.abs(event.clientX - box.left - box.width / 2) <= box.width * .08 &&
+          Math.abs(event.clientY - box.top - box.height / 2) <= box.height * .08) {
+        centerTap();
+        return;
+      }
       if (wordTap?.(event.clientX, event.clientY)) return;
       if (start.side) turn(directionFor(start.side), start);
       else centerTap();
@@ -307,7 +313,8 @@ export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, comm
 
   const events = {
     pointerdown: onDown, pointermove: onMove, pointerup: onUp,
-    pointercancel: cancelPointer, pointerleave: onLeave, lostpointercapture: cancelPointer,
+    pointercancel: cancelPointer, pointerleave: onLeave,
+    lostpointercapture: event => { if (event.target === body) cancelPointer(event); },
   };
   for (const [name, handler] of Object.entries(events)) body.addEventListener(name, handler);
   window.addEventListener('resize', cancel);

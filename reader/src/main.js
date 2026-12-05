@@ -1,7 +1,27 @@
+import { publicationMetadata, supportsPublicationMetadata } from './catalog-metadata.js';
+import '@m3e/web/loading-indicator';
+import '@m3e/web/shape';
+import '@m3e/web/badge';
+import '@m3e/web/button';
+import '@m3e/web/icon-button';
+import '@m3e/web/button-group';
+import '@m3e/web/progress-indicator';
+import '@material/web/button/filled-button.js';
+import '@material/web/button/filled-tonal-button.js';
+import '@material/web/button/text-button.js';
+import '@material/web/fab/fab.js';
+import '@material/web/list/list.js';
+import '@material/web/list/list-item.js';
+import '@material/web/chips/chip-set.js';
+import '@material/web/chips/filter-chip.js';
+import '@material/web/textfield/outlined-text-field.js';
+import '@material/web/select/filled-select.js';
+import '@material/web/select/select-option.js';
 import '@material/web/iconbutton/icon-button.js';
 import '@material/web/iconbutton/filled-icon-button.js';
 import '@material/web/slider/slider.js';
-import '@material/web/progress/circular-progress.js';
+import '@material/web/ripple/ripple.js';
+import '@material/web/switch/switch.js';
 import '@material/web/progress/linear-progress.js';
 import { openingAudioWindow, playbackAudioWindow } from './opening-audio.js';
 import { createActivityPanel } from './activity.js';
@@ -22,9 +42,9 @@ import { folderFile, folderDocumentUrl, openFolderBook } from './folder-books.js
 import { allBooks, openFiles, openComicPage, saveBook, addBook, addFolderBooks, addComic, copyFolderBook, removeBook } from './storage.js';
 import { importItems, epubPages, epubCover, plainPages, imageBlob, extension, isCoverFile, isDocumentFile, parentPath, kindOf } from './formats.js';
 import { attachInk } from './ink.js';
-import { interfaceHtml, formatOptions, sortOptions, icon, iconButton, pageTools, readingAppearance } from './interface.js';
+import { playbackButton, interfaceHtml, formatOptions, sortOptions, icon, iconButton, pageTools, readingAppearance } from './interface.js';
 import { transcribeOnDevice, transcribePriorityClip } from './device-transcription.js';
-import { shortWordAttack, acousticPassage, sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants, verifiedOmissions, verifyItalianReadings, corroborateAcousticWords, compatibleWordCorrection, exactNarrationRuns, choosePreparationProbe, preparationComplete, nextPreparationProbe, tokens as narrationTokens, matchAudiobook, timedPassageWords, alignTimedWords, orderedCues, mergeTimingEvidence, narrationClock, adaptiveSampling, assessAudioSample, createTimedWordAligner, estimateNarrationGap, calibrateWindow, guideNarration, narrationAhead, verifyNarrationWindow } from './audiobook-alignment.js';
+import { narrationProbeCenter, locateDecodedPassage, narrationPauses, shortWordAttack, acousticPassage, sequentialNarrationWords, consistentWithNarration, scoredNarrationVariants, verifiedOmissions, verifyItalianReadings, corroborateAcousticWords, compatibleWordCorrection, exactNarrationRuns, choosePreparationProbe, nextPreparationProbe, tokens as narrationTokens, matchAudiobook, timedPassageWords, alignTimedWords, orderedCues, mergeTimingEvidence, narrationClock, adaptiveSampling, assessAudioSample, createTimedWordAligner, estimateNarrationGap, calibrateWindow, guideNarration, narrationAhead, verifyNarrationWindow } from './audiobook-alignment.js';
 import { packShelves, shelfGestures } from './shelf.js';
 import { groupLibrary, attachFolderPaging } from './folder-shelves.js';
 import { createBookSearch, revealBookMatch } from './book-search.js';
@@ -41,7 +61,7 @@ let deviceHardware;
 try { deviceHardware = JSON.parse(window.AndroidWhisper.hardware()); } catch { /* Browser or older native host. */ }
 const audioLimitMiB = (deviceHardware?.ramMiB ?? 0) >= 6000 ? 4096 : 2048;
 const defaults = { depth: 3, maxAudioMiB: audioLimitMiB, resume: false, rtl: true, auto: false, endpoint: '', token: '', language: '',
-  theme: 'dark', stylus: false, sort: 'recent', scaleSpines: true, engine: deviceAvailable ? 'device' : 'server' };
+  theme: 'dark', whitePage:false, night:false, stylus: false, sort: 'recent', scaleSpines: true, engine: deviceAvailable ? 'device' : 'server' };
 const sortLabels = new Map(sortOptions);
 const allFormats = formatOptions.map(([key]) => key);
 let settings;
@@ -60,12 +80,21 @@ let importBusy = false;
 let scanningFolder = false;
 let browserRefreshSource;
 let shelfUpdate;
+let lastShelfScroll = -Infinity;
 function showImportedBooks() {
   if (shelfUpdate) return;
   shelfUpdate = setTimeout(() => {
     shelfUpdate = undefined;
-    if (!active && !document.querySelector('dialog[open]')) renderLibrary();
-  }, 120);
+    if (active || document.querySelector('dialog[open]')) return;
+    const scroller = $('shelf-scroll');
+    if (performance.now() - lastShelfScroll < 220 || scroller.matches(':active') || scroller.querySelector('.sweep-current')) {
+      showImportedBooks();
+      return;
+    }
+    const top = scroller.scrollTop;
+    renderLibrary();
+    scroller.scrollTop = top;
+  }, 320);
 }
 const jobs = new Set();
 const previews = new Map();
@@ -121,11 +150,24 @@ const notice = (value = '', error = false, duration = 0) => {
 const report = error => notice(error.message || String(error), true);
 const persist = book => saveBook(book).catch(report);
 const theme = () => {
+  document.documentElement.toggleAttribute('data-white-page',settings.whitePage);
+  document.documentElement.toggleAttribute('data-night',settings.night);
   document.documentElement.dataset.theme = settings.theme;
   window.AndroidLibraryWork?.setChromeTheme(settings.theme === 'dark');
 };
 
 app.innerHTML = interfaceHtml;
+// These toggles reflect saved reader or library state, including changes made elsewhere.
+app.addEventListener('click', event => {
+  if (event.target.closest('md-icon-button[toggle]')) event.preventDefault();
+}, true);
+document.addEventListener('pointerdown', () => { app.dataset.input = 'pointer'; }, {capture:true, passive:true});
+document.addEventListener('keydown', () => { delete app.dataset.input; }, true);
+
+for (const button of app.querySelectorAll('dialog.editorial-dialog [data-close]')) {
+  button.classList.add('menu-close');
+  button.closest('dialog').append(button);
+}
 for (const dialog of app.querySelectorAll('dialog')) {
   if ('closedBy' in dialog) {
     dialog.closedBy = 'any';
@@ -168,81 +210,77 @@ try {
   const savedSources = JSON.parse(localStorage.folderSources || '[]');
   if (Array.isArray(savedSources)) folderSources = savedSources;
 } catch { /* No saved folders. */ }
+let browseField = '';
 let selectedFolder = localStorage.shelfFolder ?? '';
 let shelfFolders = [];
 let shownFolder;
 let detailsBook;
 const preparedShelves = new Map();
 const shelfRows = new Map();
-const shelfAngle = $('shelf-view-angle');
-function setShelfAngle(angle) {
-  const value = Number.isFinite(angle) ? Math.max(-32, Math.min(32, Math.round(angle))) : 24;
-  shelfAngle.value = value;
-  $('shelves').style.setProperty('--shelf-yaw', `${-value}deg`);
-  for (const button of $('shelf-view').querySelectorAll('[data-angle]')) {
-    button.setAttribute('aria-pressed', String(Number(button.dataset.angle) === value));
-  }
-  localStorage.shelfAngle = String(value);
-}
-const previousAngle = localStorage.shelfAngle;
-setShelfAngle(previousAngle === undefined || (!localStorage.shelfDepthUpdated && previousAngle === '13') ? 24 : Number(previousAngle));
-localStorage.shelfDepthUpdated = '1';
-$('shelf-view-open').onclick = () => $('shelf-view').showModal();
 const listToggle = $('shelf-list-toggle');
-listToggle.setAttribute('aria-pressed', String(localStorage.shelfList === 'true'));
+listToggle.selected = localStorage.shelfList === 'true';
 listToggle.onclick = () => {
   localStorage.shelfList = String(localStorage.shelfList !== 'true');
-  listToggle.setAttribute('aria-pressed', localStorage.shelfList);
+  listToggle.selected = localStorage.shelfList === 'true';
   renderLibrary();
-  $('shelf-view').close();
 };
-shelfAngle.oninput = () => setShelfAngle(shelfAngle.value);
-for (const button of $('shelf-view').querySelectorAll('[data-angle]')) {
-  button.onclick = () => { setShelfAngle(Number(button.dataset.angle)); $('shelf-view').close(); };
-}
+$('shelf-scroll').addEventListener('scroll', () => { lastShelfScroll = performance.now(); }, {passive:true});
+const shelfPlacements = new WeakMap();
+const placementStarts = new Map();
 const shelfEntrance = new IntersectionObserver(records => {
-  let order = 0;
   for (const {target,isIntersecting} of records) {
-    for (const motion of target.getAnimations({subtree:true})) if (motion.id === 'shelf-placement') motion.cancel();
-    if (!isIntersecting || document.hidden || document.querySelector('dialog[open]')) continue;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) continue;
-    for (const book of target.querySelectorAll('.book')) {
+
+    const rowBooks = target.querySelectorAll('.book');
+
+    if (!isIntersecting || document.hidden) continue;
+    let order = 0;
+    for (const book of rowBooks) {
+      const id = book.dataset.bookId;
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { placementStarts.set(id,-Infinity); continue; }
+      if (shelfPlacements.has(book)) continue;
+      const now = performance.now();
+      if (!placementStarts.has(id)) {
+        placementStarts.set(id,now + Math.min(order++ * 24, 180));
+      }
+      const delay = placementStarts.get(id) - now;
+      if (delay <= -320) continue;
       const motion = book.querySelector('.book-carriage').animate([
-        {transform:'translateZ(calc(var(--cover-width) + 24px))', visibility:'hidden', offset:0},
-        {transform:'translateZ(calc(var(--cover-width) + 24px))', visibility:'visible', offset:.01, easing:'cubic-bezier(.22,.52,.3,1)'},
+        {transform:'translateZ(calc(var(--cover-width) + 24px))', easing:'cubic-bezier(.22,.52,.3,1)'},
         {transform:'translateZ(0px)', visibility:'visible'},
-      ], {duration:320,delay:order++*65,fill:'backwards'});
+      ], {duration:320,delay,fill:'backwards'});
       motion.id = 'shelf-placement';
+      shelfPlacements.set(book, motion);
+      motion.onfinish = () => {
+        if (shelfPlacements.get(book) === motion) shelfPlacements.delete(book);
+      };
     }
   }
 }, {root:$('shelf-scroll')});
 function replayVisibleShelves() {
   if (document.hidden || $('library').hidden || document.querySelector('dialog[open]')) return;
-  for (const row of shelfRows.keys()) if (row.childElementCount) {
+  for (const row of shelfRows.keys()) if (row.childElementCount > 1) {
+
     shelfEntrance.unobserve(row);
     shelfEntrance.observe(row);
   }
 }
 document.addEventListener('visibilitychange', replayVisibleShelves);
-document.addEventListener('close', event => {
-  if (event.target instanceof HTMLDialogElement) requestAnimationFrame(replayVisibleShelves);
-}, true);
 const shelfViewport = new IntersectionObserver(records => {
   for (const { target, isIntersecting } of records) {
     const row = shelfRows.get(target);
     if (!row) continue;
-    if (isIntersecting && !target.childElementCount) {
+    if (isIntersecting && target.childElementCount === 1) {
       const contents = createShelfRow(row.layout, row.urls);
-      target.replaceChildren(...contents.children);
+      target.append(...contents.children);
       shelfEntrance.observe(target);
-    } else if (!isIntersecting && !target.contains(document.activeElement) && !target.querySelector('.book-extracted')) {
+    } else if (!isIntersecting && !row.pinned && !target.contains(document.activeElement) && !target.querySelector('.book-extracted')) {
       unloadShelfRow(target, row);
     }
   }
 }, { root: $('shelf-scroll'), rootMargin: '270px 0px' });
 const tagShelf = Symbol('tagShelf');
 const cancelFolderSwipe = attachFolderPaging($('shelf-scroll'), moveShelfFolder, () => Boolean(tag));
-const clearShelfPreview = shelfGestures($('shelves'), cancelFolderSwipe);
+const clearShelfPreview = shelfGestures($('shelves'), cancelFolderSwipe, shelfPlacements);
 $('shelf-previous-folder').onclick = () => moveShelfFolder(-1);
 $('shelf-next-folder').onclick = () => moveShelfFolder(1);
 let shelfWidth;
@@ -255,13 +293,17 @@ new ResizeObserver(() => {
 }).observe($('shelves'));
 let measuring = Promise.resolve();
 const measured = new Set();
+let measuredShelfChanged = false;
 function measureBook(book) {
   if ((book.pageCount && (book.kind !== 'epub' || book.cover || book.coverChecked)) || measured.has(book.id) || book.kind === 'audio') return;
   measured.add(book.id);
   measuring = measuring.then(async () => {
     const storage = await openFiles(book.id);
     if (storage?.pageOrder) {
-      book.pageCount ||= storage.pageOrder.length;
+      if (!book.pageCount && storage.pageOrder.length) {
+        book.pageCount = storage.pageOrder.length;
+        measuredShelfChanged = true;
+      }
       return;
     }
     if (!storage?.files?.length) return;
@@ -269,6 +311,7 @@ function measureBook(book) {
     let count = book.pageCount;
     if (book.kind === 'epub' && !book.cover && !book.coverChecked) {
       book.cover = await epubCover(blob).catch(() => undefined);
+      if (book.cover) measuredShelfChanged = true;
       book.coverChecked = true;
     }
     if (count) { if (books.includes(book)) await persist(book); return; }
@@ -283,12 +326,15 @@ function measureBook(book) {
     }
     if (!count || !books.includes(book) || book.pageCount) return;
     book.pageCount = count;
+    measuredShelfChanged = true;
     await persist(book);
   }).catch(() => { /* An unreadable or locked book can still be identified when opened. */ });
 }
 function refreshMeasuredShelf() {
   measuring.then(() => {
-    if (!active && !document.querySelector('dialog[open]')) renderLibrary();
+    if (!measuredShelfChanged) return;
+    measuredShelfChanged = false;
+    showImportedBooks();
   });
 }
 function prunePreparedShelves(keep = []) {
@@ -299,15 +345,36 @@ function prunePreparedShelves(keep = []) {
 }
 function unloadShelfRow(element, row) {
   shelfEntrance.unobserve(element);
-  element.replaceChildren();
+  element.replaceChildren(element.firstElementChild);
   for (const url of row.urls) URL.revokeObjectURL(url);
   row.urls.length = 0;
 }
+const coverCards = new Map();
+const coverViewport = new IntersectionObserver(records => {
+  for (const {target,isIntersecting} of records) {
+    const card = coverCards.get(target);
+    if (!card) continue;
+    if (isIntersecting && !target.firstChild) {
+      target.append(cover(card.book,card.urls));
+    }
+    if (!isIntersecting && target.firstChild) clearCoverCard(target,card);
+  }
+}, {root:$('shelf-scroll'),rootMargin:'240px'});
+function clearCoverCard(target,card) {
+  target.replaceChildren();
+  for (const url of card.urls) URL.revokeObjectURL(url);
+  card.urls.length = 0;
+}
 function showShelfRows(layout) {
-  shelfViewport.disconnect();
-  for (const [element, row] of shelfRows) unloadShelfRow(element, row);
-  shelfRows.clear();
   const flat = localStorage.shelfList === 'true';
+  const existing=new Map();
+  if(!flat) for(const [el,row] of shelfRows) existing.set(row.key,el);
+  if(flat || coverCards.size){
+    coverViewport.disconnect();
+    for(const [el,card] of coverCards) clearCoverCard(el,card);
+    coverCards.clear();
+  }
+  if(flat) for(const [el,row] of shelfRows){shelfViewport.unobserve(el);unloadShelfRow(el,row);shelfRows.delete(el);}
   $('shelves').classList.toggle('book-list-mode', flat);
   if (flat) {
     const list = document.createElement('ul');
@@ -317,12 +384,22 @@ function showShelfRows(layout) {
         if (index === 0 && name) {
           const label = document.createElement('strong');
           label.textContent = name;
-          item.append(label);
+          const section = document.createElement('li');
+          section.className = 'cover-section';
+          section.append(label);
+          list.append(section);
         }
         const button = document.createElement('button');
         button.type = 'button';
-        button.textContent = book.author ? book.title + ' · ' + book.author : book.title;
+        button.setAttribute('aria-label',book.title);
+        const artwork = document.createElement('span');
+        artwork.className = 'cover-card-art';
+        artwork.ariaHidden = 'true';
+        button.append(artwork);
+        coverCards.set(artwork,{book,urls:[]});
+        coverViewport.observe(artwork);
         button.onclick = () => showDetails(book);
+    button.oncontextmenu = event => { event.preventDefault(); if (event.pointerType === 'mouse' && !$('details').open) showDetails(book); };
         item.append(button);
         list.append(item);
       }
@@ -331,18 +408,36 @@ function showShelfRows(layout) {
     return;
   }
   const rows = layout.map(item => {
+    const key=JSON.stringify([item.name,...item.entries.map(({book,width,horizontal,lean})=>[book.id,book.title,book.series,book.color,book.cover?.size,width,horizontal,lean])]);
+    const previous=existing.get(key);
+    if(previous){existing.delete(key);return previous;}
     const element = document.createElement('div');
     element.className = 'shelf';
+    const ends = document.createElement('span');
+    ends.className = 'shelf-ends';
+    ends.ariaHidden = 'true';
+    element.append(ends);
     const upright = item.entries.filter(entry => !entry.horizontal);
     const stack = item.entries.filter(entry => entry.horizontal);
     const stackedHeight = stack.reduce((height, entry) => height + entry.width, 0) + Math.max(0, stack.length - 1) * .12;
     const height = Math.max(8, Math.max(stackedHeight, ...upright.map(entry => entry.height)) + .99);
     element.style.setProperty('--shelf-row-height', `${height}rem`);
-    shelfRows.set(element, { layout: item, urls: [] });
+    shelfRows.set(element, { key, layout: item, urls: [] });
     return element;
   });
-  $('shelf-world').replaceChildren(...rows);
-  for (const row of rows) shelfViewport.observe(row);
+  const world=$('shelf-world');
+  for(const el of existing.values()){shelfViewport.unobserve(el);unloadShelfRow(el,shelfRows.get(el));shelfRows.delete(el);el.remove();}
+  if(world.firstElementChild?.tagName==='UL') world.replaceChildren();
+  rows.forEach((row,i)=>{
+    const data = shelfRows.get(row);
+    data.pinned = i < 4;
+    if (data.pinned && row.childElementCount === 1) {
+      for (const {book} of data.layout.entries) placementStarts.set(book.id,-Infinity);
+      row.append(...createShelfRow(data.layout,data.urls).children);
+    }
+    if(world.children[i]!==row) world.insertBefore(row,world.children[i]||null);
+    shelfViewport.observe(row);
+  });
 }
 function cover(book, coverUrls) {
   const art = document.createElement('span');
@@ -380,7 +475,7 @@ function cover(book, coverUrls) {
 const alphabet = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const byTitle = (a, b) => alphabet.compare(a.title, b.title);
 const newest = (a, b) => b.created - a.created;
-const pageTotal = book => book.kind === 'audio' ? 0 : (book.spinePages || book.pageCount || 0);
+const pageTotal = book => book.kind === 'audio' ? 0 : (book.catalogPageCount || book.spinePages || book.pageCount || 0);
 const bookOrders = {
   recent: (a, b) => (b.opened || b.created) - (a.opened || a.created),
   'title-asc': byTitle,
@@ -412,7 +507,7 @@ function shelfSections(root, folders) {
 }
 
 function moveShelfFolder(direction) {
-  if (tag) return false;
+  if (tag || browseField) return false;
   const next = shelfFolders[shelfFolders.indexOf(shownFolder) + direction];
   if (!next) return false;
   chooseShelfFolder(next.id);
@@ -434,19 +529,33 @@ function renderLibrary({ reuseShelves = false } = {}) {
   $('sort-open').title = sortLabel;
   $('sort-open').setAttribute('aria-label', sortLabel);
   const collection = libraryBooks().filter(book => !choosingLinkFor || ['pdf', 'epub', 'text'].includes(book.kind));
-  const allTags = [...new Set(collection.flatMap(book => book.tags))].sort();
+  const allTags = [...new Set(collection.flatMap(book=>book.tags))].sort();
   if (!allTags.includes(tag)) tag = '';
   if (!$('manage').open) {
-    $('tag-filter').replaceChildren(new Option('All tags', ''), ...allTags.map(value => new Option(value, value)));
-    $('tag-filter').value = tag;
+    $('tag-filter').replaceChildren(selectOption('All tags', '', !tag), ...allTags.map(value => selectOption(value, value, value === tag)));
     renderTagFilters(allTags);
   }
   const matches = collection.filter(book => {
-    const includesQuery = [book.title, book.author, ...book.tags].some(value => value.toLowerCase().includes(query));
+    const includesQuery = [book.title, book.author, book.filename || '', book.series || '', book.publisher || '', ...book.tags].some(value => value.toLowerCase().includes(query));
     const includesFilter = filter === 'all' || (book.kind === filter && !isImageBook(book)) || (filter === 'favorite' && book.favorite)
       || (filter === 'book' && ['pdf', 'text', 'epub'].includes(book.kind)) || (filter === 'recent' && book.opened);
     return includesQuery && includesFilter && (!tag || book.tags.includes(tag));
   }).sort((a, b) => bookOrders[settings.sort](a, b) || byTitle(a, b) || newest(a, b));
+  const volumes = new Map();
+  for (const [index,book] of matches.entries()) {
+    const part = book.series?.trim().match(/^(.+?)\s+(\d+|[IVXLCDM]+)$/i);
+    if (!part) continue;
+    const roman = {I:1,V:5,X:10,L:50,C:100,D:500,M:1000};
+    const letters = [...part[2].toUpperCase()].map(c=>roman[c]);
+    const number = Number(part[2]) || letters.reduce((n,v,i)=>n+(v<letters[i+1] ? -v : v),0);
+    const key = part[1].toLowerCase();
+    if (!volumes.has(key)) volumes.set(key,[]);
+    volumes.get(key).push({index,number,book});
+  }
+  for (const group of volumes.values()) {
+    const ordered = [...group].sort((a,b)=>a.number-b.number);
+    group.forEach(({index},i)=>{matches[index]=ordered[i].book;});
+  }
   const groups = groupLibrary(collection, folderSources);
   const matched = new Set(matches);
   const roots = groups.filter(folder => folder.parentId === null);
@@ -457,14 +566,14 @@ function renderLibrary({ reuseShelves = false } = {}) {
   const previous = groups.find(folder => folder.id === selectedFolder);
   shownFolder = shelfFolders.find(folder => folder.id === (previous?.sourceId ?? selectedFolder)) || shelfFolders[0];
   const sections = sectionsByRoot.get(shownFolder.id);
-  const pageBooks = tag ? matches : matches.filter(book => sections.some(section => section.books.has(book)));
-  const total = tag ? collection.filter(book => book.tags.includes(tag)).length
+  const pageBooks = browseField || tag ? matches : matches.filter(book => sections.some(section => section.books.has(book)));
+  const total = browseField ? pageBooks.length : tag ? collection.filter(book => book.tags.includes(tag)).length
     : sections.reduce((sum, section) => sum + section.books.size, 0);
   const count = pageBooks.length === total ? String(total) : `${pageBooks.length} of ${total}`;
   const countLabel = `${count} ${total === 1 ? 'title' : 'titles'}`;
   if ($('library-count').textContent !== countLabel) $('library-count').textContent = countLabel;
   const location = $('library-location');
-  const locationLabel = tag || shownFolder.path;
+  const locationLabel = (browseField && (browseField==='year'?'Years':'Authors')) || tag || shownFolder.path;
   if (location.textContent !== locationLabel) location.textContent = location.title = locationLabel;
   const locationIcon = $('library-location-icon');
   if (locationIcon.dataset.tag !== String(Boolean(tag))) {
@@ -472,7 +581,8 @@ function renderLibrary({ reuseShelves = false } = {}) {
     locationIcon.dataset.tag = String(Boolean(tag));
   }
   updateFolderControls();
-  $('folder-shelf-nav').hidden = Boolean(tag) || shelfFolders.length < 2;
+  if(browseField){ locationIcon.innerHTML=icon(browseField==='year'?'calendar':'person'); locationIcon.dataset.tag='browse'; $('open-shelf-folder').disabled=false; }
+  $('folder-shelf-nav').hidden = Boolean(tag || browseField) || shelfFolders.length < 2;
   const folderIndex = shelfFolders.indexOf(shownFolder);
   $('shelf-previous-folder').disabled = folderIndex <= 0;
   $('shelf-next-folder').disabled = folderIndex >= shelfFolders.length - 1;
@@ -485,18 +595,29 @@ function renderLibrary({ reuseShelves = false } = {}) {
     .map((entries, index) => ({ entries, name: index === 0 ? name : '' }));
   const packFolders = root => sectionsByRoot.get(root.id).flatMap(section =>
     packing(matches.filter(book => section.books.has(book)), section.name));
-  const currentId = tag ? tagShelf : shownFolder.id;
-  const current = prepareShelf(currentId, () => tag ? packing(pageBooks) : packFolders(shownFolder));
+  const currentId = browseField ? 'group:' + browseField : tag ? tagShelf : shownFolder.id;
+  const current = prepareShelf(currentId, () => {
+    if (!browseField) return tag ? packing(pageBooks) : packFolders(shownFolder);
+    const sections = new Map();
+    const unknown = browseField === 'author' ? 'Unknown author' : 'Unknown year';
+    for (const book of pageBooks) {
+      const name = String(book[browseField] ?? '').trim() || unknown;
+      if (!sections.has(name)) sections.set(name, []);
+      sections.get(name).push(book);
+    }
+    return [...sections].sort(([a], [b]) => Number(a === unknown) - Number(b === unknown) || alphabet.compare(a,b))
+      .flatMap(([name, titles]) => packing(titles, name));
+  });
   showShelfRows(current.layout);
   const keep = [currentId];
   for (const [id, neighbor] of [
-    ['shelf-peek-before', !tag && shelfFolders[folderIndex - 1]],
-    ['shelf-peek-after', !tag && shelfFolders[folderIndex + 1]],
+    ['shelf-peek-before', !tag && !browseField && shelfFolders[folderIndex - 1]],
+    ['shelf-peek-after', !tag && !browseField && shelfFolders[folderIndex + 1]],
   ]) {
     const peek = $(id);
     peek.hidden = !neighbor;
     peek.replaceChildren();
-    if (!neighbor) continue;
+    if (!neighbor || localStorage.shelfList === 'true') { peek.hidden = true; continue; }
     keep.push(neighbor.id);
     const page = prepareShelf(neighbor.id, () => packFolders(neighbor));
     const rows = page.layout.slice(0, 4).map(({ entries }) => {
@@ -534,10 +655,10 @@ function renderLibrary({ reuseShelves = false } = {}) {
     ? 'Try another search or clear your filters.'
     : 'Import a book, comic, or audiobook to start your collection.';
   if (!$('manage').open) $('manage-filter').value = filter;
-  for (const button of $('filters').querySelectorAll('[data-filter]')) {
-    button.setAttribute('aria-pressed', button.dataset.filter === filter);
+  for (const button of $('filters').querySelectorAll('[data-filter],[data-browse]')) {
+    button.selected = browseField ? button.dataset.browse === browseField : button.dataset.filter === filter;
   }
-  $('filter-tag').setAttribute('aria-pressed', String(Boolean(tag)));
+  $('filter-tag').selected = Boolean(tag);
 }
 
 function prepareShelf(id, layout) {
@@ -578,27 +699,10 @@ function createShelfRow({ entries, name }, coverUrls) {
     carriage.className = 'book-carriage';
     carriage.append(pose);
     button.append(carriage);
-    function extract(event) {
-      if (event.detail === 'sweep') { button.classList.add('book-extracted'); return; }
-      $('shelves').querySelectorAll('.book-extracted:not(.sweep-book)').forEach(item => item.classList.remove('book-extracted'));
-      const box = button.getBoundingClientRect();
-      button.style.removeProperty('--peek-shift');
-      if (box.left < model.offsetWidth * 2 || innerWidth - box.right < model.offsetWidth * 2) {
-        // Measure the projected front board at full extension. Its screen
-        // position changes with shelf yaw, perspective and the book's depth.
-        button.classList.add('book-extracted', 'book-measuring');
-        const front = model.querySelector('.inspection-front').getBoundingClientRect();
-        const shift = Math.max(10 - front.left, Math.min(0, innerWidth - 10 - front.right));
-        if (front.width > 0 && shift) button.style.setProperty('--peek-shift', shift * model.offsetWidth / front.width + 'px');
-        button.classList.remove('book-extracted');
-        model.getBoundingClientRect();
-        button.classList.remove('book-measuring');
-      }
-      button.classList.add('book-extracted');
-    }
-    button.addEventListener('shelfextract', extract);
+    button.addEventListener('shelfextract', () => button.classList.add('book-extracted'));
     button.onclick = () => showDetails(book);
-    button.addEventListener('shelfopen', () => showDetails(book));
+    button.oncontextmenu = event => { event.preventDefault(); if (event.pointerType === 'mouse' && !$('details').open) showDetails(book); };
+    button.addEventListener('shelfopen', event => { if (!$('details').open) { showDetails(book); } });
     if (horizontal) {
       if (!stack) {
         stack = document.createElement('div');
@@ -618,7 +722,7 @@ function createShelfRow({ entries, name }, coverUrls) {
   return row;
 }
 
-const tagSymbols = ['tag', 'star', 'book', 'manga', 'audio', 'bookmark', 'folder', 'recent'];
+const tagSymbols = ['person','tag', 'star', 'book', 'manga', 'audio', 'bookmark', 'folder', 'recent'];
 let tagIcons;
 try { tagIcons = new Map(JSON.parse(localStorage.tagIcons || '[]')); }
 catch { tagIcons = new Map(); }
@@ -673,6 +777,7 @@ function drawDetailTags() {
         option.innerHTML = icon(symbol);
         option.onclick = () => {
           chosenTagIcons.set(key, symbol);
+          queueMicrotask(()=>saveDetails(new Event('change')));
           title.firstElementChild.innerHTML = icon(symbol);
           for (const candidate of choices.children) candidate.setAttribute('aria-pressed', String(candidate === option));
         };
@@ -695,10 +800,11 @@ function renderTagFilters(tags) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'tag-card';
-    paintTag(button, name, tagIcons.get(tagKey(name))?.symbol);
+    paintTag(button, name, name.startsWith('Author · ') ? 'person' : name.startsWith('Year · ') ? 'recent' : tagIcons.get(tagKey(name))?.symbol);
     button.setAttribute('aria-pressed', String($('tag-filter').value === name));
     button.onclick = () => {
       $('tag-filter').value = $('tag-filter').value === name ? '' : name;
+      $('tag-filter').dispatchEvent(new Event('change',{bubbles:true}));
       for (const item of root.children) item.setAttribute('aria-pressed', String(item === button && Boolean($('tag-filter').value)));
     };
     root.append(button);
@@ -707,20 +813,21 @@ function renderTagFilters(tags) {
 
 function showDetails(book) {
   detailsBook = book;
-  $('edit-details').open = false;
+  $('edit-details').open = true;
   $('detail-error').hidden = true;
   const form = $('details-form');
   Object.assign(form.elements.title, { value: book.title });
-  form.elements.author.value = book.author;
+  form.elements.author.value = book.author || '';
   form.elements.tags.value = book.tags.join(', ');
   form.elements.tags.setCustomValidity('');
   chosenTagIcons.clear();
   drawDetailTags();
-  form.elements.spinePages.value = book.spinePages || '';
-  form.elements.spinePages.placeholder = book.pageCount ? String(book.pageCount) : 'Automatic';
-  form.elements.favorite.checked = book.favorite;
+  for (const key of ['year','publisher','editor','edition','series','isbn']) form.elements[key].value = book[key] || '';
+  form.elements.catalogPageCount.value = book.catalogPageCount || book.spinePages || '';
+  form.elements.catalogPageCount.placeholder = book.pageCount ? String(book.pageCount) : 'Automatic';
+  form.elements.favorite.selected = book.favorite;
   $('detail-filename').textContent = $('detail-filename').title = book.filename;
-  $('detail-kind').textContent = bookKind(book);
+  $('detail-kind').textContent = [bookKind(book),book.series].filter(Boolean).join(' · ');
   $('detail-kind-icon').innerHTML = icon(bookIcons[book.kind]);
   $('detail-title').textContent = book.title;
   $('detail-author').textContent = book.author;
@@ -730,6 +837,8 @@ function showDetails(book) {
   const page = (displayed?.index ?? book.page ?? 0) + 1;
   const pages = displayed?.count ?? (hasTextSections(book) ? undefined : book.pageCount);
   const audiobook = book.kind === 'audio';
+  const actionLabel = audiobook ? 'Open audiobook' : book.opened ? 'Continue reading' : 'Open book';
+  $('read-details').innerHTML = icon(audiobook ? 'audio' : 'book', 'icon') + actionLabel;
   let position = 'Unopened';
   if (audiobook) {
     position = book.time > 0 ? 'Listening position · ' + clock(book.time) : 'Ready to listen';
@@ -796,10 +905,10 @@ function detailError(message) {
   $('detail-error').hidden = false;
 }
 
-$('details-form').onsubmit = async event => {
+async function saveDetails(event) {
   event.preventDefault();
   const book = detailsBook;
-  const form = event.currentTarget.elements;
+  const form = $('details-form').elements;
   const title = form.title.value.trim();
   if (!title) {
     $('edit-details').open = true;
@@ -819,27 +928,38 @@ $('details-form').onsubmit = async event => {
     return;
   }
   try {
-    Object.assign(book, { title, author: form.author.value.trim(), favorite: form.favorite.checked,
+    delete book.pendingPublicationMetadata;
+    for (const key of ['year','publisher','editor','edition','series','isbn']) book[key] = form[key].value.trim();
+    Object.assign(book, { title, author: form.author.value.trim(), favorite: form.favorite.selected,
       tags,
-      spinePages: Number(form.spinePages.value) || undefined });
+      catalogPageCount: Number(form.catalogPageCount.value) || undefined, spinePages: undefined });
     await saveBook(book);
     for (const name of tags) {
       const key = tagKey(name);
       if (chosenTagIcons.has(key)) tagIcons.set(key, { name, symbol: chosenTagIcons.get(key) });
     }
     localStorage.tagIcons = JSON.stringify([...tagIcons]);
-    $('details').close();
+    $('detail-title').textContent = book.title;
+    $('detail-author').textContent = book.author;
+    $('detail-author').hidden = !book.author;
+    if (event.type === 'submit') $('details').close();
     renderLibrary();
     if (event.submitter === $('read-details')) await openBook(book);
   } catch (error) { detailError(error.message || String(error)); }
 };
 
+$('details-form').onsubmit = saveDetails;
+$('details-form').addEventListener('change', event => { if (event.target.closest('#edit-details')) saveDetails(event); });
 function confirmChange(title, message, action) {
   const dialog = $('confirmation');
   if (dialog.open) return Promise.resolve(false);
   $('confirmation-title').textContent = title;
   $('confirmation-message').textContent = message;
   $('confirmation-accept').textContent = action;
+  dialog.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    dialog.close(event.submitter?.value === 'accept' ? 'accept' : 'cancel');
+  };
   dialog.returnValue = 'cancel';
   return new Promise(resolve => {
     dialog.addEventListener('close', () => resolve(dialog.returnValue === 'accept'), { once: true });
@@ -881,6 +1001,7 @@ async function clearActivityReadingPosition(book) {
 
 async function hideFromReadingActivity(book) {
   if (!books.includes(book)) return false;
+  if (!await clearActivityReadingPosition(book)) return false;
   const opened = book.opened;
   book.readingHidden = true;
   delete book.opened;
@@ -915,9 +1036,11 @@ $('search').oninput = () => {
   renderLibrary();
 };
 $('filters').onclick = event => {
-  const button = event.target.closest('[data-filter]');
+  const button = event.target.closest('[data-filter],[data-browse]');
   if (!button) return;
-  filter = button.dataset.filter;
+  browseField = button.dataset.browse || '';
+  filter = button.dataset.filter || 'all';
+  if (browseField) $('search').value = '';
   tag = '';
   $('shelf-scroll').scrollTop = 0;
   renderLibrary();
@@ -937,13 +1060,14 @@ document.querySelectorAll('[data-step]').forEach(button => button.onclick = () =
   const input = $(button.dataset.step);
   if (Number(button.dataset.amount) < 0) input.stepDown();
   else input.stepUp();
+  input.dispatchEvent(new Event('change',{bubbles:true}));
 });
 const settingsForm = $('settings-form');
 function fillForm(form) {
   for (const [name, value] of Object.entries(settings)) {
     const field = form.elements[name];
     if (!field) continue;
-    if (typeof value === 'boolean') field.checked = value;
+    if (typeof value === 'boolean') field.selected = value;
     else field.value = value;
   }
 }
@@ -951,7 +1075,7 @@ function remember(form) {
   for (const [name, value] of Object.entries(defaults)) {
     const field = form.elements[name];
     if (!field || field.disabled) continue;
-    settings[name] = typeof value === 'boolean' ? field.checked
+    settings[name] = typeof value === 'boolean' ? field.selected
       : typeof value === 'number' ? Number(field.value) : field.value.trim();
   }
   localStorage.settings = JSON.stringify(settings);
@@ -959,40 +1083,38 @@ function remember(form) {
 $('settings-btn').onclick = () => {
   fillForm(settingsForm);
   for (const tile of settingsForm.querySelectorAll('[data-format]')) {
-    tile.setAttribute('aria-pressed', settings.formats.includes(tile.dataset.format));
+    tile.selected = settings.formats.includes(tile.dataset.format);
   }
   $('settings').showModal();
 };
-settingsForm.querySelectorAll('[data-format]').forEach(tile => tile.onclick = () => {
-  tile.setAttribute('aria-pressed', tile.getAttribute('aria-pressed') !== 'true');
-});
-settingsForm.onsubmit = event => {
-  event.preventDefault();
-  settings.formats = [...settingsForm.querySelectorAll('[data-format][aria-pressed="true"]')]
+settingsForm.querySelectorAll('[data-format]').forEach(chip => chip.onclick = saveSettings);
+function saveSettings() {
+  if (!settingsForm.checkValidity()) return;
+  settings.formats = [...settingsForm.querySelectorAll('[data-format]')].filter(chip => chip.selected)
     .map(tile => tile.dataset.format);
   remember(settingsForm);
   theme();
-  renderLibrary();
-  $('settings').close();
-  notice();
-};
+}
+settingsForm.onchange = saveSettings;
+settingsForm.onsubmit = event => { event.preventDefault(); saveSettings(); };
 $('manage-btn').onclick = () => {
-  $('copy-folder-books').checked = Boolean(settings.copyFolderBooks);
+  $('copy-folder-books').selected = Boolean(settings.copyFolderBooks);
   $('copy-folder-books').closest('label').hidden = !native;
   renderLibrary();
   fillForm($('manage-form'));
   renderFolderSources();
   $('manage').showModal();
 };
-$('manage-form').onsubmit = event => {
-  event.preventDefault();
+$('manage-form').onchange = event => {
+  settings.copyFolderBooks = $('copy-folder-books').selected;
   remember(event.currentTarget);
   filter = $('manage-filter').value;
   tag = $('tag-filter').value;
+  if (filter !== 'all' || tag) browseField = '';
   $('shelf-scroll').scrollTop = 0;
   renderLibrary();
-  $('manage').close();
 };
+$('manage-form').onsubmit = event => event.preventDefault();
 function chooseFiles() {
   if (importBusy || scanningFolder) return;
   $('manage').close();
@@ -1009,10 +1131,12 @@ $('clear-library-filters').onclick = () => {
 const sortDialog = $('library-sort');
 $('sort-open').onclick = () => {
   for (const button of sortDialog.querySelectorAll('[data-sort]')) {
-    button.setAttribute('aria-pressed', String(button.dataset.sort === settings.sort));
+    const selected = button.dataset.sort === settings.sort;
+    button.toggleAttribute('data-selected', selected);
+    button.ariaSelected = String(selected);
   }
   sortDialog.showModal();
-  sortDialog.querySelector('[aria-pressed="true"]').focus();
+  sortDialog.querySelector('[data-selected]')?.focus();
 };
 sortDialog.querySelectorAll('[data-sort]').forEach(button => button.onclick = () => {
   settings.sort = button.dataset.sort;
@@ -1054,6 +1178,7 @@ function refreshFolder(source) {
 
 $('refresh-folder').onclick = () => refreshFolder(folderOnShelf());
 $('open-shelf-folder').onclick = () => {
+  if(browseField){browseField='';renderLibrary();return;}
   const source = folderOnShelf();
   if (source) pickFolder(source);
 };
@@ -1077,7 +1202,7 @@ function renderFolderSources() {
     button.insertAdjacentHTML('beforeend', icon('refresh'));
     button.disabled = importBusy || scanningFolder;
     button.onclick = () => {
-      settings.copyFolderBooks = $('copy-folder-books').checked;
+      settings.copyFolderBooks = $('copy-folder-books').selected;
       localStorage.settings = JSON.stringify(settings);
       $('manage').close();
       chooseShelfFolder(source.id);
@@ -1095,7 +1220,7 @@ function rememberFolder(source) {
 }
 $('import-folder').onclick = () => {
   if (importBusy || scanningFolder) return;
-  settings.copyFolderBooks = $('copy-folder-books').checked;
+  settings.copyFolderBooks = $('copy-folder-books').selected;
   localStorage.settings = JSON.stringify(settings);
   $('manage').close();
   pickFolder();
@@ -1127,10 +1252,20 @@ async function smallCover(blob) {
     return await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', .82));
   } finally { image.close(); }
 }
+async function applyPublicationMetadata(book, source, signal) {
+  const fields = await publicationMetadata(book.filename, source, signal);
+  if (!book.pendingPublicationMetadata) return;
+  for (const [key, value] of Object.entries(fields)) {
+    const filenameTitle = key === 'title' && book.title === book.filename.replace(/\.[^.]+$/, '');
+    if (value && (!book[key] || filenameTitle)) book[key] = value;
+  }
+  delete book.pendingPublicationMetadata;
+}
+
 function queueFolderCover(book) {
   const needsCover = ['manga', 'epub'].includes(book.kind) &&
     ((!book.cover && !book.coverChecked) || book.cover?.size > 256 * 1024);
-  if (book.folderFile && (needsCover || (!book.pageCount && book.kind !== 'audio'))) coverQueue.add(book);
+  if (book.folderFile && (book.pendingPublicationMetadata || needsCover || (!book.pageCount && book.kind !== 'audio'))) coverQueue.add(book);
   if (generatingCovers || !coverQueue.size) return;
   generatingCovers = true;
   const next = async () => {
@@ -1144,8 +1279,14 @@ function queueFolderCover(book) {
     try {
       if (books.includes(candidate)) {
         const needsCount = !candidate.pageCount;
+        if (candidate.pendingPublicationMetadata) {
+          const ref = candidate.folderFile;
+          const source = await folderFile({ ...ref, name: candidate.filename, url: folderDocumentUrl(ref) }, undefined, true);
+          await applyPublicationMetadata(candidate, source).catch(() => { delete candidate.pendingPublicationMetadata; });
+          shelfSizesChanged = true;
+        }
         const folderPdf = candidate.kind === 'pdf';
-        const entry = !folderPdf && (!candidate.cover || needsCount) ? await readBookFiles(candidate) : undefined;
+        const entry = !folderPdf && candidate.kind !== 'audio' && (!candidate.cover || needsCount) ? await readBookFiles(candidate) : undefined;
         const first = entry?.sources?.[0];
         let image = candidate.cover || (!candidate.coverChecked && first ? await first.loadImage() : undefined);
         if (!image && !candidate.coverChecked && candidate.kind === 'epub' && entry?.files?.[0]) {
@@ -1190,7 +1331,7 @@ function queueFolderCover(book) {
         !active && !document.querySelector('dialog[open], .book-extracted, #shelf-scroll:active')) {
       shelfSizesChanged = false;
       lastSizeRefresh = performance.now();
-      renderLibrary();
+      showImportedBooks();
     }
     if (coverQueue.size) setTimeout(next, 120);
     else generatingCovers = false;
@@ -1296,6 +1437,13 @@ async function importFiles(files, folder, signal = activity.start('files', 'File
     const book = { id: crypto.randomUUID(), author: '', tags: [], favorite: false, created: Date.now(),
       page: 0, time: 0, marks: {}, edits: {}, ink: {}, color: colors[(books.length + pendingIndex.length) % colors.length],
       kind: item.kind, filename: item.filename, title: item.title, sourceKey, sourceId: folder?.id, imageOnly: item.imageOnly, folderFile: item.folderFile };
+    if (supportsPublicationMetadata(book.filename)) {
+      book.pendingPublicationMetadata = true;
+      if (!item.folderFile) {
+        await applyPublicationMetadata(book, item.metadataSource || item.files[0], signal).catch(() => { delete book.pendingPublicationMetadata; });
+        signal.throwIfAborted();
+      }
+    }
     if (item.folderFile) {
       pendingIndex.push(book);
       if (pendingIndex.length >= 24) await flushIndex();
@@ -1476,7 +1624,6 @@ function closeReader(restoreSystemBars = true) {
   notice();
   pageCleanup();
   pageCleanup = () => {};
-  clearTimeout(active?.chromeTimer);
   active?.cancelPendingPage?.();
   active?.dispose?.();
   active = undefined;
@@ -1498,10 +1645,6 @@ function toggleReadingChrome(state, show = !state.chromeOpen) {
   if (!show && state.tool !== 'read') $('stop-drawing')?.click();
   if (!show && $('appearance-toggle')?.getAttribute('aria-expanded') === 'true') $('appearance-toggle').click();
   state.chromeOpen = show;
-  clearTimeout(state.chromeTimer);
-  if (show) state.chromeTimer = setTimeout(() => {
-    if (state.tool === 'read' && !document.querySelector('dialog[open], #reading-appearance:not([hidden]), #reader-highlights-menu[open]')) toggleReadingChrome(state, false);
-  }, 7500);
   if (!show && (top.contains(document.activeElement) || footer?.contains(document.activeElement))) {
     body.focus({ preventScroll: true });
   }
@@ -1552,40 +1695,37 @@ function normalizeTranscript(data) {
 
 const alignmentJobs = new Map();
 let linkingBook;
-let linkChoice;
+const linkedCoverUrls = [];
 let choosingLinkFor;
 const linkedEbook = book => books.find(ebook => ebook.id === book.ebookLink?.bookId);
 const hasSampling = () => Boolean(window.AndroidWhisper?.startSampled);
 
 function renderLinkedEbookDetails(book) {
+  $('detail-link-label').textContent = linkedEbook(book) ? 'Linked ebook' : 'Link an ebook';
   $('detail-linked-ebook').textContent = linkedEbook(book)?.title || 'Choose a book from your library';
 }
 
+function releaseLinkedCovers() {
+  for (const url of linkedCoverUrls.splice(0)) URL.revokeObjectURL(url);
+}
+$('link-ebook').addEventListener('close', releaseLinkedCovers);
 function updateLinkEditor() {
-  const book = linkingBook;
-  const matching = alignmentJobs.has(book.id);
-  $('link-selected-book').textContent = linkChoice ? linkChoice.title : 'Choose an ebook from the library';
-  $('link-remove-book').hidden = !linkChoice;
-  $('link-ebook-match').disabled = !linkChoice || matching || !(book.transcript?.length || hasSampling());
-  $('linked-transcribe').disabled = matching || jobs.has(book.id);
-  $('link-ebook-quick').hidden = !window.AndroidWhisper?.startWindow || Boolean(book.transcript?.length);
-  $('link-ebook-quick').disabled = !linkChoice || matching || jobs.has(book.id);
-  $('linked-transcribe').hidden = true;
-  $('link-ebook-match').textContent = linkChoice && book.ebookLink?.bookId === linkChoice.id && book.ebookLink.sampleWindows?.length && !book.transcript?.length
-    ? 'Retry sampled matching' : 'Match timing';
-  let hint = '';
-  if (matching) hint = 'Matching timing. You can follow progress or stop it in Jobs.';
-  else if (book.ebookLink?.bookId === linkChoice?.id && book.ebookLink?.passages?.length) {
-    hint = `${book.ebookLink.matches} matched passages · ${book.ebookLink.score}% phrase match score.`;
-  } else if (linkChoice && book.transcript?.length) hint = 'Match timing against the saved transcript.';
-  else if (linkChoice && hasSampling()) hint = 'Whisper will sample the audiobook and refine the match where needed.';
-  else if (linkChoice) hint = 'Import timing JSON or transcribe first to match timing here.';
-  $('link-ebook-info').textContent = hint;
+  const ebook = linkedEbook(linkingBook);
+  const pair = $('linked-cover-pair');
+  $('link-browse-library').hidden = Boolean(ebook);
+  $('link-remove-book').hidden = !ebook;
+  pair.hidden = !ebook;
+  releaseLinkedCovers();
+  pair.replaceChildren();
+  if (ebook) {
+    pair.setAttribute('aria-label', linkingBook.title + ' audiobook linked to ' + ebook.title);
+    pair.append(cover(linkingBook, linkedCoverUrls), cover(ebook, linkedCoverUrls));
+    pair.insertAdjacentHTML('beforeend', icon('link'));
+  }
 }
 
 function openLinkEditor(book) {
   linkingBook = book;
-  linkChoice = linkedEbook(book);
   $('link-ebook-feedback').textContent = '';
   updateLinkEditor();
   $('link-ebook').showModal();
@@ -1597,7 +1737,7 @@ $('link-browse-library').onclick = () => {
   if ($('details').open) $('details').close();
   if (active) closeReader();
   $('library-link-mode').hidden = false;
-  $('library-link-label').textContent = 'Choose an ebook for ' + choosingLinkFor.title;
+  $('library-link-label').textContent = 'Select an ebook to link';
   $('search').value = '';
   filter = 'all';
   tag = '';
@@ -1612,12 +1752,20 @@ function endLinkBrowsing() {
 }
 
 $('library-link-cancel').onclick = endLinkBrowsing;
-$('link-remove-book').onclick = () => { linkChoice = undefined; updateLinkEditor(); };
+$('link-remove-book').onclick = async () => {
+  const book = linkingBook;
+  try {
+    await saveEbookLink(book);
+    updateLinkEditor();
+    if (active?.linkedAudio === book) await openBook(book);
+  } catch (error) { $('link-ebook-feedback').textContent = error.message; }
+};
 
 async function saveEbookLink(book, ebook) {
   const previous = book.ebookLink;
   if (previous?.bookId === ebook?.id) return false;
   activity.stop(alignmentJobs.get(book.id));
+  alignmentJobs.delete(book.id);
   book.ebookLink = ebook ? { bookId: ebook.id } : undefined;
   try { await saveBook(book); }
   catch (error) { book.ebookLink = previous; throw error; }
@@ -1634,30 +1782,11 @@ $('detail-use-linked-ebook').onclick = async () => {
   const ebook = detailsBook;
   if (!audio || !books.includes(audio) || !books.includes(ebook)) return;
   try {
-    await saveEbookLink(audio, ebook);
+    const changed = await saveEbookLink(audio, ebook);
+    if (changed && (audio.transcript?.length || audio.continuousTranscript?.length || hasSampling())) queueEbookAlignment(audio, ebook);
     $('details').close();
     endLinkBrowsing();
   } catch (error) { detailError(error.message); }
-};
-
-$('link-ebook-form').onsubmit = async event => {
-  event.preventDefault();
-  const book = linkingBook;
-  const ebook = linkChoice;
-  if (ebook && !books.includes(ebook)) {
-    $('link-ebook-feedback').textContent = 'This ebook is no longer in the library.';
-    return;
-  }
-  try {
-    const changed = await saveEbookLink(book, ebook);
-    if (ebook && [ $('link-ebook-match'), $('link-ebook-quick') ].includes(event.submitter)) {
-      queueEbookAlignment(book, ebook, event.submitter === $('link-ebook-quick'));
-      updateLinkEditor();
-    } else if (linkingBook === book) {
-      $('link-ebook').close();
-      if (changed && (active?.book === book || active?.linkedAudio === book)) await openBook(book);
-    }
-  } catch (error) { $('link-ebook-feedback').textContent = error.message; }
 };
 
 async function readPdfSections(pdf, signal) {
@@ -1857,7 +1986,7 @@ function queueEbookAlignment(book, ebook, quick = false) {
     message = error.message;
   }).finally(() => {
     if (sampled) window.AndroidWhisper?.acknowledge(id);
-    alignmentJobs.delete(book.id);
+    if (alignmentJobs.get(book.id) === id) alignmentJobs.delete(book.id);
     activity.finish(id, status);
     if ($('link-ebook').open && linkingBook === book) {
       updateLinkEditor();
@@ -2029,12 +2158,13 @@ async function openBook(book, match) {
   const reflowable = hasTextSections(book);
   reader.innerHTML = `<div id="reader-top-overlay"><header class="reader-head">${iconButton('reader-back', 'back', 'Library')}
     <div class="reader-heading"><small id="reader-kind"></small><h1 id="reader-title"></h1></div>
-    <output id="pages-left" hidden></output>
-    ${!immersive ? iconButton('bookmark', 'star', 'Bookmark', 'aria-pressed="false"') : ''}</header>
+
+    ${!immersive ? iconButton('bookmark', 'bookmark', 'Bookmark') : ''}</header>
     ${immersive ? '' : '<md-linear-progress id="reader-progress" aria-label="Audiobook progress"></md-linear-progress>'}
     ${reflowable ? readingAppearance : ''}</div>
     ${immersive ? '<md-linear-progress id="reader-progress" class="reading-meter" aria-label="Reading progress"></md-linear-progress>' : ''}
-    <section id="reader-body" aria-label="Book content"${immersive ? ' tabindex="0"' : ''}><p class="muted">Opening book…</p></section>`;
+    <output id="pages-left" hidden></output>
+    <section id="reader-body" aria-label="Book content"${immersive ? ' tabindex="0"' : ''}><span class="book-loading" role="status" aria-label="Opening book"><m3e-loading-indicator aria-hidden="true"></m3e-loading-indicator></span></section>`;
   if (immersive) {
     toggleReadingChrome(state, true);
     const body = $('reader-body');
@@ -2139,6 +2269,18 @@ function setupReadingAppearance(state) {
     persist(book);
   };
   $('close-appearance').onclick = () => { toggle.click(); toggle.focus(); };
+  for (const [axis, key, initial] of [['x','readingMarginX',20],['y','readingMarginY',24]]) {
+    const slider = $('reading-margin-' + axis);
+    slider.value = book[key] ?? initial;
+    const apply = () => body.style.setProperty('--page-margin-' + axis, slider.value + 'px');
+    apply();
+    slider.onchange = () => {
+      book[key] = Number(slider.value);
+      apply();
+      state.repaginate?.();
+      persist(book);
+    };
+  }
   const minimum = 80;
   const maximum = 150;
   const clampSize = value => Math.max(minimum, Math.min(maximum, Math.round(value)));
@@ -2147,11 +2289,16 @@ function setupReadingAppearance(state) {
   function updateAppearance() {
     body.style.setProperty('--text-scale', size / 100);
     body.dataset.typeface = font;
-    body.style.setProperty('--reading-leading',spacing.value);
+    // The stored values identify the three existing reader presets.
+    body.style.setProperty('--reading-leading',({'1.4':1.15,'1.65':1.35,'1.9':1.6})[spacing.value] ?? 1.35);
     $('reading-scale').value = size + '%';
     smaller.disabled = size <= minimum;
     larger.disabled = size >= maximum;
-    for (const button of fonts) button.setAttribute('aria-pressed', String(button.dataset.readingFont === font));
+    for (const button of fonts) {
+      const selected = button.dataset.readingFont === font;
+      button.variant = selected ? 'filled' : 'tonal';
+      button.setAttribute('aria-pressed', String(selected));
+    }
     state.repaginate?.();
   }
   function setSize(value) {
@@ -2409,7 +2556,7 @@ function setupPages(state) {
   }
   if (searchable) {
     const sourcePage = match => displayFor(state, match.page, match.start);
-    const menu = $('reader-highlights-menu');
+    const highlightButton = $('highlight-in-book');
     let highlightedIndex = -1;
     function moveHighlight(direction) {
       const ranges = savedRanges(book.ink);
@@ -2425,20 +2572,24 @@ function setupPages(state) {
       else gotoDisplayPage(state, sourcePage(match), match, match.start);
       toggleReadingChrome(state, true);
     }
-    $('highlight-in-book').onclick = () => { menu.open = false; highlightedIndex = -1; moveHighlight(1); };
+    highlightButton.onclick = () => {
+      const nav = $('highlight-navigation');
+      if (nav.hidden) { highlightedIndex = -1; moveHighlight(1); }
+      else nav.hidden = true;
+      highlightButton.selected = !nav.hidden;
+    };
     $('previous-highlight').onclick = () => moveHighlight(-1);
     $('next-highlight').onclick = () => moveHighlight(1);
-    menu.ontoggle = () => { if (!menu.open) toggleReadingChrome(state, true); };
     $('highlight-phrases').onclick = () => {
-      menu.open = false;
-      const article = document.createElement('article');
-      article.className = 'reader-highlight-extract';
-      article.innerHTML = `<header><h2>Highlighted phrases</h2><button type="button">${icon('back')} Back to book</button></header>`;
-      const close = article.querySelector('button');
-      close.onclick = () => { article.remove(); toggleReadingChrome(state, true); menu.querySelector('summary').focus(); };
-      article.onkeydown = event => {
-        if (event.key === 'Escape') { event.stopPropagation(); close.click(); }
-      };
+      const article = document.createElement('dialog');
+      article.className = 'reader-highlight-extract editorial-dialog';
+      article.setAttribute('aria-label','Highlighted phrases');
+      article.innerHTML = `<header><h2>Highlighted phrases</h2></header>`;
+      article.insertAdjacentHTML('beforeend',iconButton('close-highlight-extract','close','Close highlighted phrases','data-close="highlight-extract"'));
+      const close = article.querySelector('#close-highlight-extract');
+      close.classList.add('menu-close');
+      close.onclick = () => article.close();
+      article.onclose = () => { article.remove(); toggleReadingChrome(state, true); highlightButton.focus(); };
       for (const range of savedRanges(book.ink)) {
         const quote = sectionText(state, range.page)?.slice(range.start, range.end).trim();
         if (!quote) continue;
@@ -2446,8 +2597,9 @@ function setupPages(state) {
         paragraph.textContent = quote;
         article.append(paragraph);
       }
-      if (article.childElementCount === 1) article.append('No saved highlights');
-      $('reader').append(article);
+      if (!article.querySelector('p')) article.append('No saved highlights');
+      app.append(article);
+      article.showModal();
       close.focus();
     };
   }
@@ -2481,7 +2633,7 @@ function setupPages(state) {
     centerTap: () => toggleReadingChrome(state),
     setTurning: turning => { state.turning = turning; },
   });
-  const { turn } = pageTurns;
+  const turn = direction => gotoDisplayPage(state, displayIndex(state) + direction * (body.dataset.layout === 'spread' ? 2 : 1));
   $('previous-page').onclick = () => turn(rtl ? 1 : -1);
   $('next-page').onclick = () => turn(rtl ? -1 : 1);
   const navigation = $('reader-navigation');
@@ -2498,9 +2650,10 @@ function setupPages(state) {
     navigation.close();
     gotoDisplayPage(state, page - 1);
   };
-  $('page-marks').onchange = event => {
-    if (!event.target.value) return;
-    const [section, offset] = bookmarkPosition(event.target.value);
+  $('page-marks').onclick = event => {
+    const mark = event.target.closest('[data-mark]');
+    if (!mark) return;
+    const [section, offset] = bookmarkPosition(mark.dataset.mark);
     navigation.close();
     gotoDisplayPage(state, displayFor(state, section, offset), undefined, offset);
   };
@@ -2519,7 +2672,43 @@ function setupPages(state) {
   };
   const panel = $('tray-panel');
   const normalTools = toolbar.querySelector('.reader-toolbar');
+  const adjustments = $('ink-adjustments');
+  const instruments = panel.querySelector('.ink-instruments');
+  let heldTool;
+  let holdTimer;
+  let origin;
+  const cancelHold = () => { clearTimeout(holdTimer); origin = null; };
+  function showAdjustments(button) {
+    selectTool(button.dataset.tool);
+    adjustments.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+  }
+  instruments.onpointerdown = event => {
+    const button = event.target.closest('[data-tool]');
+    cancelHold();
+    heldTool = null;
+    if (!button || !event.isPrimary || event.button !== 0) return;
+    button.setPointerCapture(event.pointerId);
+    origin = [event.clientX, event.clientY];
+    holdTimer = setTimeout(() => {
+      heldTool = button;
+      showAdjustments(button);
+    }, 450);
+  };
+  instruments.onpointermove = event => {
+    if (origin && Math.hypot(event.clientX-origin[0], event.clientY-origin[1]) > 8) cancelHold();
+  };
+  instruments.onpointerup = instruments.onpointercancel = instruments.onlostpointercapture = cancelHold;
+  instruments.oncontextmenu = event => event.preventDefault();
+  instruments.onkeydown = event => {
+    if ((event.key === 'ArrowUp' || event.key === 'ContextMenu') && event.target.dataset.tool) {
+      event.preventDefault();
+      showAdjustments(event.target);
+      $('ink-color').focus();
+    }
+  };
   function selectTool(tool) {
+    adjustments.hidden = true;
     state.pageTurns?.cancel();
     state.tool = tool;
     const drawing = tool !== 'read';
@@ -2528,6 +2717,7 @@ function setupPages(state) {
     panel.hidden = !drawing;
     for (const button of $('ink-tools').querySelectorAll('[data-tool]')) {
       button.setAttribute('aria-pressed', button.dataset.tool === tool);
+      button.setAttribute('aria-expanded', 'false');
     }
   }
   $('toggle-tools').onclick = () => {
@@ -2541,10 +2731,15 @@ function setupPages(state) {
   };
   $('ink-tools').onclick = event => {
     const button = event.target.closest('[data-tool]');
-    if (button) selectTool(button.dataset.tool);
+    if (button && !(event.detail && heldTool === button)) selectTool(button.dataset.tool);
+    heldTool = null;
   };
   $('ink-color').oninput = event => { state.color = event.target.value; };
-  $('ink-size').oninput = event => { state.size = Number(event.target.value); };
+  const widthSlider = $('ink-size');
+  widthSlider.oninput = widthSlider.onchange = () => {
+    state.size = Number(widthSlider.value);
+    $('ink-width-value').textContent = state.size + ' px';
+  };
   $('edit-page').onclick = () => {
     navigation.close();
     editDisplayPage(state);
@@ -2563,6 +2758,7 @@ function setupPages(state) {
   document.addEventListener('keydown', state.keydown);
   const release = state.dispose;
   state.dispose = () => {
+    cancelHold();
     disconnectLayout();
     pageTurns.disconnect();
     document.removeEventListener('keydown', state.keydown);
@@ -2615,8 +2811,10 @@ async function setupReaderFollow(state, audiobook) {
   let checkingNarration = false;
   const timingWork = new AbortController();
   const canPrepare = Boolean(window.AndroidWhisper?.startWindow);
+  const batteryPaused = () => Boolean(window.AndroidWhisper?.batteryPaused?.());
+  let waitingForPower = batteryPaused();
   function beginContinuousTranscription() {
-    if (!canPrepare || audiobook.transcriptComplete || !audiobook.ebookLink || audiobook.continuousTranscription ||
+    if (!canPrepare || waitingForPower || audiobook.transcriptComplete || !audiobook.ebookLink || audiobook.continuousTranscription ||
         jobs.has(audiobook.id) || alignmentJobs.has(audiobook.id)) return;
     audiobook.continuousTranscription = 'running';
     enqueue(audiobook, 'device', true);
@@ -2635,6 +2833,8 @@ async function setupReaderFollow(state, audiobook) {
   let lastAhead;
   let checkSeekWindow = true;
   const checkedSeekWindows = new Set();
+  let locatedCues = [];
+  const nextAcousticAttempt = new Map();
   let tryLive = false;
   const weakChecks = new Map();
   const checkBucket = time => Math.floor(time / 12);
@@ -2643,6 +2843,79 @@ async function setupReaderFollow(state, audiobook) {
     const cue = cues[index];
     if (cue && time <= cue.end) return cue.offset;
     return estimateNarrationGap(speech, cue, cues[index + 1], time, 'offset', silence);
+  }
+
+  function keepLocated(matches) {
+    if (!matches.length || active !== state || linkedEbook(audiobook) !== state.book) return;
+    const previous = audiobook.ebookLink;
+    const windows = previous.repairWindows ?? [];
+    const known = new Set(windows.filter(window => window.located).flatMap(window => window.cues.map(cue => cue.offset)));
+    const added = matches.filter(cue => !known.has(cue.offset));
+    if (!added.length) return;
+    audiobook.ebookLink = {...previous, repairWindows: [...windows, {located:true, ctc:true, refined:true, cues:added}]};
+    persist(audiobook);
+    refreshTimings();
+  }
+
+  let tapProbe;
+  async function decodeProbe(center, excerpt, signal) {
+    const bridge = window.AndroidFolders;
+    const reference = audiobook.folderFile;
+    const id = crypto.randomUUID();
+    const deadline = performance.now() + 45000;
+    const waitForWorker = () => new Promise(resolve => setTimeout(resolve, 200));
+    while (!bridge.alignItalianClip(reference.tree, reference.documentId, id, center, excerpt, '', 0)) {
+      if (performance.now() >= deadline || waitingForPower) return;
+      await waitForWorker();
+      signal.throwIfAborted();
+    }
+    try {
+      while (performance.now() < deadline && !waitingForPower) {
+        signal.throwIfAborted();
+        const raw = bridge.takeCtc(id);
+        if (raw) return JSON.parse(raw).heard;
+        await waitForWorker();
+      }
+    } finally { bridge.discardCtc(id); }
+  }
+
+  async function locatePrintedWord(word, initial, signal) {
+    const pivot = lastStartedIndex(scriptWords, word.offset, item => item.offset);
+    const left = scriptWords[Math.max(0, pivot - 12)];
+    const right = scriptWords[Math.min(scriptWords.length - 1, pivot + 12)];
+    const excerpt = text.slice(left.offset, right.endOffset).slice(0, 450);
+    let center = initial;
+    let lower, upper;
+    const tried = new Set();
+    for (let attempt = 0; attempt < 6; attempt++) {
+      signal.throwIfAborted();
+      if (waitingForPower || active !== state || playback?.book !== audiobook) return;
+      const bucket = Math.round(center / 6);
+      if (tried.has(bucket)) return;
+      tried.add(bucket);
+      const heard = await decodeProbe(bucket * 6, excerpt, signal);
+      signal.throwIfAborted();
+      const matches = locateDecodedPassage(heard, alignScript);
+      if (!matches.length) return;
+      keepLocated(matches);
+      const hit = matches.find(cue => word.offset >= cue.offset && word.offset < cue.endOffset);
+      if (hit) return hit;
+      const before = matches.filter(cue => cue.offset < word.offset).at(-1);
+      const after = matches.find(cue => cue.offset > word.offset);
+      if (before && (!lower || before.offset > lower.offset)) lower = before;
+      if (after && (!upper || after.offset < upper.offset)) upper = after;
+      if (lower && upper) {
+        center = narrationProbeCenter(speech, lower, upper, word.offset);
+        if (!Number.isFinite(center)) return;
+        if (before && after && after.start - before.end < 3) return {start:center, estimated:true};
+      } else {
+        const edge = before ?? after;
+        const units = speech.unitsAt(word.offset) - speech.unitsAt(edge.offset);
+        center = edge.start + units / (speech.rateAt?.(edge.start) || speech.unitsPerSecond || 3);
+      }
+      center = Math.max(0, Math.min(audioElement.duration, center));
+      if (!Number.isFinite(center) || Math.abs(center - initial) > 600) return;
+    }
   }
 
   async function tryAheadCtc(center, reference, signal, target, seekBucket) {
@@ -2695,6 +2968,7 @@ async function setupReaderFollow(state, audiobook) {
         const result = JSON.parse(response);
         if (result.format !== 'alessandria-ctc-v1' || result.reference !== excerpt) return false;
         signal.throwIfAborted();
+        if (localItalian) keepLocated(locateDecodedPassage(result.heard,alignScript));
         if (seekBucket!==undefined) {
           checkedSeekWindows.add(seekBucket);
           if (checkedSeekWindows.size>32) checkedSeekWindows.delete(checkedSeekWindows.values().next().value);
@@ -2807,7 +3081,7 @@ async function setupReaderFollow(state, audiobook) {
   }
 
   async function checkNarration(live) {
-    if (checkingNarration) return;
+    if (checkingNarration || tapProbe || waitingForPower) return;
     const requested = typeof live === 'object' && live?.preparation === true ? live : undefined;
     const ahead = requested || (typeof live === "number" && Number.isFinite(live));
     const background = ahead || live === "automatic";
@@ -2841,6 +3115,22 @@ async function setupReaderFollow(state, audiobook) {
       run.signal.throwIfAborted();
       const blob = reference ? undefined : (await openFiles(audiobook.id))?.files?.[0];
       if (!reference && !blob) throw new Error('Audiobook file is unavailable.');
+      if (requested?.auditClock) {
+        const cue = cues[Math.max(0, lastStartedIndex(cues, center))];
+        const excerpt = text.slice(cue?.offset ?? 0, (cue?.offset ?? 0) + 180);
+        const heard = await decodeProbe(center, excerpt, run.signal);
+        run.signal.throwIfAborted();
+        keepLocated(locateDecodedPassage(heard, alignScript));
+        return;
+      }
+      if (localItalian && reference && Number.isFinite(requested?.word)) {
+        const index = lastStartedIndex(cues,requested.word,c=>c.offset);
+        const first = cues[index], last = cues[index+1];
+        if (first && last && last.start-first.end>18 && requested.word>=first.endOffset) {
+          const found = await locatePrintedWord(speech.wordAt(requested.word),center,run.signal);
+          if (found && !found.estimated) { showStage(100,false); return; }
+        }
+      }
       if (ahead && localItalian && reference && (requested?.excerpt || requested?.seekWindow) &&
           await tryAheadCtc(center, reference, run.signal, requested.excerpt, requested.seekBucket)) {
         showStage(100, false);
@@ -3041,7 +3331,9 @@ async function setupReaderFollow(state, audiobook) {
     const acousticOffsets = new Set(acoustic.filter(c=>confirmedCue(c) && onClock(c)).map(c=>c.offset));
     const baseline = [...transcriptCues, ...stored.filter(cue => !cue.estimated)];
     // Replace old matches inside freshly verified audio or ebook spans.
-    let measured = mergeTimingEvidence(orderedCues(manual),
+    const located = orderedCues(windows.filter(w=>w.located).flatMap(w=>w.cues));
+    locatedCues = located;
+    let measured = mergeTimingEvidence(mergeTimingEvidence(orderedCues(manual),located),
       mergeTimingEvidence(repaired, mergeTimingEvidence(previewCues, baseline.filter(c => confirmedCue(c) && onClock(c)))));
     for (const window of windows) {
       if (window.fillOnly) measured = mergeTimingEvidence(measured, window.cues.filter(c => confirmedCue(c) && onClock(c)));
@@ -3088,9 +3380,7 @@ async function setupReaderFollow(state, audiobook) {
       const cue = cues[lastStartedIndex(cues,item.offset,c => c.offset)];
       return !(confirmedCue(cue) && cue.endOffset >= item.endOffset);
     }).sort((a,b) => a.offset-b.offset);
-    silence = windows.flatMap(window =>
-      (window.pauses ?? []).filter(([start, end]) => start >= window.cues[0]?.start && end <= window.cues.at(-1)?.end))
-      .sort((a, b) => a[0] - b[0]);
+    silence = narrationPauses(windows);
     clearHighlight();
     clearConfidence();
   }
@@ -3135,26 +3425,31 @@ async function setupReaderFollow(state, audiobook) {
     const nearby = status && performance.now() >= showProgressAfter &&
       Math.abs(status.center - audioElement.currentTime) <= 30;
     const whole = audiobook.continuousTranscription === 'running' ? audioProgress.get(audiobook.id) : undefined;
-    badge.hidden = !canPrepare || (!whole && !status?.busy && !paused && !nearby);
+    badge.hidden = !canPrepare || (!waitingForPower && !tapProbe && !whole && !status?.busy && !paused && !nearby);
     if (badge.hidden) return;
-    const stage = 'Transcribe';
+    const stage = waitingForPower ? 'Low battery' : tapProbe ? 'Checking word timing' : status?.busy ? 'Aligning words' : whole ? 'Transcribing' : 'Transcription';
+    badge.dataset.power = String(waitingForPower);
     const place = status?.place ?? `Page ${displayIndex(state) + 1}`;
     const localDetail = Number.isFinite(status?.percent) ? `${place} · ${status.percent}%` : place;
     const through = whole?.through ?? continuousPreviews.get(audiobook.id)?.at(-1)?.end;
     const wholeRow = badge.querySelector('.transcription-book');
     const timeline = badge.querySelector('.transcription-meter');
-    wholeRow.hidden = timeline.hidden = !whole;
+    wholeRow.hidden = !whole;
+    const percent = whole?.percent ?? status?.percent;
+    if (!timeline.hasAttribute('data-coverage')) {
+      timeline.value = Math.max(0, Math.min(100, Number(percent) || 0));
+      timeline.indeterminate = !waitingForPower && Boolean(status?.busy) && !Number.isFinite(percent);
+    }
     if (whole) {
       const value = whole.percent + '%';
       if (wholeRow.lastElementChild.textContent !== value) wholeRow.lastElementChild.textContent = value;
-      timeline.value = Math.min(1, Math.max(0, whole.percent / 100));
       const elapsed = through ? clock(through) : '';
       if (wholeRow.querySelector('time').textContent !== elapsed) wholeRow.querySelector('time').textContent = elapsed;
     }
-    const detail = localDetail;
+    const detail = waitingForPower ? 'Paused · plug in to resume' : localDetail;
     if (badge.querySelector('strong').textContent !== stage) badge.querySelector('strong').textContent = stage;
     if (badge.querySelector('small').textContent !== detail) badge.querySelector('small').textContent = detail;
-    badge.dataset.busy = String(Boolean(status?.busy || whole));
+    badge.dataset.busy = String(!waitingForPower && Boolean(tapProbe || status?.busy || whole));
 
     const duration = audioElement.duration;
     if (!Number.isFinite(duration) || duration <= 0 || (coverageCues === cues && coverageDuration === duration)) return;
@@ -3170,14 +3465,20 @@ async function setupReaderFollow(state, audiobook) {
         coverage[index] += Math.min(end, (index + 1) * span) - Math.max(cue.start, index * span);
       }
     }
-    const paths = ['', '', '', ''];
-    for (const [index, seconds] of coverage.entries()) {
-      if (seconds <= 0) continue;
-      const fraction = seconds / span;
-      const level = fraction < .01 ? 0 : fraction < .1 ? 1 : fraction < .4 ? 2 : 3;
-      paths[level] += `M${index} 0h1v4h-1z`;
+    const hasCoverage = coverage.some(seconds => seconds > 0);
+    timeline.toggleAttribute('data-coverage', hasCoverage);
+    if (hasCoverage) {
+      // Keep the wave moving underneath a stationary, clockwise audiobook timeline.
+      const stops = Array.from(coverage, (seconds, index) => {
+        const opacity = seconds === 0 ? 0 : .4 + .6 * Math.min(1, seconds / span);
+        return `rgb(0 0 0 / ${opacity.toFixed(2)}) ${index / bins}turn ${(index + 1) / bins}turn`;
+      });
+      timeline.style.maskImage = `conic-gradient(${stops.join(',')})`;
+      timeline.value = 100;
+      timeline.indeterminate = false;
+    } else {
+      timeline.style.removeProperty('mask-image');
     }
-    badge.querySelectorAll('path').forEach((path, index) => path.setAttribute('d', paths[index]));
   }
 
   function addsConfirmedWord(cue) {
@@ -3236,7 +3537,8 @@ async function setupReaderFollow(state, audiobook) {
           if (!Number.isFinite(center)) {
             const at = lastStartedIndex(cues, word, cue => cue.offset);
             const before = cues[at], after = cues[at + 1];
-            if (confirmedCue(before) && confirmedCue(after) && Math.abs(after.start - before.end) < 20) {
+            if (localItalian) center = narrationProbeCenter(speech, before, after, word);
+          if (!Number.isFinite(center) && confirmedCue(before) && confirmedCue(after) && Math.abs(after.start - before.end) < 20) {
               center = (before.end + after.start) / 2;
             }
           }
@@ -3273,7 +3575,52 @@ async function setupReaderFollow(state, audiobook) {
   }
 
   let preparing = false;
-  let startWhenReady = false;
+  let waitingToPlay = false;
+  let playRequest = 0;
+  state.isWaitingForNarration = () => waitingToPlay || Boolean(tapProbe);
+  state.cancelBufferedPlay = () => {
+    playRequest++;
+    waitingToPlay = false;
+    playbackBuffering(false);
+  };
+  state.requestBufferedPlay = async (position = audioElement.currentTime) => {
+    const request = ++playRequest;
+    waitingToPlay = following;
+    playbackBuffering(true);
+    const started = performance.now();
+    let checked = false;
+    try {
+      while (following) {
+        if (request !== playRequest || active !== state || playback?.book !== audiobook) return;
+        refreshTimings();
+        const from = Math.max(0,lastStartedIndex(cues,position));
+        const ready = [];
+        for (let i = from; i < cues.length && cues[i].start <= position + (position < 1 ? 45 : 12); i++) {
+          const cue = cues[i];
+          if (cue.end < position || !confirmedCue(cue)) continue;
+          if (!ready.length && cue.start > position + (position < 1 ? 35 : 3)) break;
+          if (ready.length && cue.start - ready.at(-1).end > 3) break;
+          ready.push(cue);
+          if (ready.length >= 3 && cue.end >= Math.min(audioElement.duration || Infinity, Math.max(position,ready[0].start) + 3)) break;
+        }
+        if (ready.length >= 3 && ready.at(-1).end >= Math.min(audioElement.duration || Infinity,Math.max(position,ready[0].start) + 3)) break;
+        if (waitingForPower || !canPrepare || performance.now() - started > 35000) {
+          notice('No confirmed timing here yet. Turn off Follow audiobook to listen immediately.', false, 5200);
+          return;
+        }
+        if (!checked && localItalian && audiobook.folderFile && !checkingNarration) {
+          checked = true;
+          checkNarration({center:position+7,preparation:true,auditClock:true}).catch(report);
+        }
+        schedulePreparation();
+        await new Promise(resolve => setTimeout(resolve,200));
+      }
+      if (request === playRequest && active === state) {
+        waitingToPlay = false;
+        await startAudioPlayback();
+      }
+    } finally { if (request === playRequest) { waitingToPlay = false; playbackBuffering(false); } }
+  };
   let preparationTimer;
   let preparationPosition;
   const preparationAttempts = [];
@@ -3287,7 +3634,7 @@ async function setupReaderFollow(state, audiobook) {
       playing:!audioElement.paused,page:displayIndex(state),coverage};
   }
   function schedulePreparation(delay = 350) {
-    if (preparationTimer !== undefined || preparing || !canPrepare || !following ||
+    if (tapProbe || waitingForPower || preparationTimer !== undefined || preparing || !canPrepare || !following ||
       !audioElement.paused || audioElement.seeking || state.paginating ||
       active !== state || playback?.book !== audiobook) return;
     preparationTimer = setTimeout(() => {
@@ -3297,7 +3644,7 @@ async function setupReaderFollow(state, audiobook) {
   }
 
   async function prepareNextPage() {
-    if (preparing || active !== state || playback?.book !== audiobook || !audioElement.paused
+    if (tapProbe || waitingForPower || preparing || active !== state || playback?.book !== audiobook || !audioElement.paused
       || audioElement.seeking || state.paginating || !following || !canPrepare) return;
     refreshTimings();
     if (!checkingNarration) beginContinuousTranscription();
@@ -3309,7 +3656,7 @@ async function setupReaderFollow(state, audiobook) {
     }
     const plan = preparationPlan(preparationAttempts);
     const { missing, pendingPage } = plan;
-    let target = (!checkingNarration && !startWhenReady && seekWindowTarget(position,plan.percent)) || plan.target;
+    let target = (!checkingNarration && seekWindowTarget(position,plan.percent)) || plan.target;
     if (!target && missing !== 0 && plan.needsClockProbe !== false) {
       // Missing timings can leave no text-to-audio estimate. Read the next
       // short windows from the playback clock and let Whisper locate the text.
@@ -3321,15 +3668,6 @@ async function setupReaderFollow(state, audiobook) {
         narrationStatus = { percent: plan.percent, place: `Page ${displayIndex(state) + 1}`,
           center: position, busy: false };
         renderNarrationStatus();
-      }
-      if (startWhenReady) {
-        if (preparationComplete(plan.total, missing)) {
-          startWhenReady = false;
-          await audioElement.play();
-        } else if (audiobook.continuousTranscription !== 'running') {
-          startWhenReady = false;
-          notice('Some words could not be confirmed. Tap a confirmed word to listen.', false, 4500);
-        }
       }
       return;
     }
@@ -3347,16 +3685,6 @@ async function setupReaderFollow(state, audiobook) {
     schedulePreparation(localItalian ? 150 : 1800);
     sync();
   }
-
-  state.prepareLinkedPlayback = async () => {
-    if (!canPrepare || !following) {
-      await audioElement.play();
-      return;
-    }
-    if (!startWhenReady && !preparing) preparationAttempts.length = 0;
-    startWhenReady = true;
-    await prepareNextPage();
-  };
 
   function paintConfidence() {
     if (!sentenceSegmenter || !globalThis.Highlight || !CSS.highlights || pdfSections) return;
@@ -3448,29 +3776,16 @@ async function setupReaderFollow(state, audiobook) {
     }
   }
 
-  let wordPreparationTime;
   function playAt(time, confirmed) {
     if (playback?.book !== audiobook) return;
     following = true;
     button.setAttribute('aria-pressed', 'true');
     setBrowsing(false);
     state.wordSeekAt = performance.now();
-    const prepare = canPrepare && audioElement.paused && !confirmed;
-    if (prepare) {
-      wordPreparationTime = time;
-      preparationAttempts.length = 0;
-      startWhenReady = true;
-    } else {
-      if (confirmed) showProgressAfter = performance.now() + 5000;
-      wordPreparationTime = undefined;
-      startWhenReady = false;
-      const progress = $('linked-preparation');
-      if (progress) progress.hidden = true;
-    }
+    if (confirmed) showProgressAfter = performance.now() + 5000;
     pendingSeek = { book: audiobook, time };
     if (audioElement.readyState) seekPendingAudio();
-    if (prepare) schedulePreparation();
-    else audioElement.play().catch(report);
+    state.requestBufferedPlay(time).catch(report);
   }
 
   function sync() {
@@ -3500,7 +3815,7 @@ async function setupReaderFollow(state, audiobook) {
     // backward from chapter one would highlight unrelated front matter.
     if (!word) {
       clearHighlight();
-      if (time === 0 && following && displayIndex(state) > 0 && !browsing && !preparing && !startWhenReady) {
+      if (time === 0 && following && displayIndex(state) > 0 && !browsing && !preparing) {
         gotoDisplayPage(state, 0, undefined, 0, false, true);
       }
       return;
@@ -3531,6 +3846,8 @@ async function setupReaderFollow(state, audiobook) {
   }
 
   state.seekWord = (section, offset) => {
+    tapProbe?.abort();
+    tapProbe = undefined;
     refreshTimings();
     const target = starts[section] + offset;
     if (omissionAt(target)) { notice('This word was omitted in the narration.', false, 2400); return true; }
@@ -3544,20 +3861,34 @@ async function setupReaderFollow(state, audiobook) {
     // Seek inside the estimated word so decoder rounding at its leading
     // boundary doesn't select the previous word.
     const inside = tapped ? tapped.offset + (tapped.endOffset - tapped.offset) * .35 : target;
-    const approximate = estimateNarrationGap(speech, before, after, speech.unitsAt(inside), 'time', silence);
-    const position = direct ? before.start : approximate;
+    const approximate = estimateNarrationGap(speech, before, after, speech.unitsAt(inside), 'time', silence, true);
+    const seed = localItalian && audiobook.folderFile && !waitingForPower ? narrationProbeCenter(speech, before, after, target) : undefined;
+    const position = direct ? before.start : approximate ?? seed;
     if (Number.isFinite(position)
       && (direct || (before && after))) {
       const confirmed = direct && confirmedCue(before);
       const acousticStart = direct ? measuredOnsets.get(before.offset) : undefined;
       const precise = Number.isFinite(acousticStart) && Math.abs(acousticStart-position)<.9;
-      // Coarse STT boundaries can land inside the first syllable. Retain a
-      // short lead-in for explicit taps without altering the karaoke clock.
-      const leadIn = Math.min(.24, .045*(tapped?.word?.length ?? 4));
-      const previousStart = direct ? cues[index-1]?.start : before?.start;
       const landing = precise ? Math.min(acousticStart, shortWordAttack(cues[index-1], before))
-        : Math.max(previousStart ?? 0, position-leadIn);
+        : position;
       const bounded = confirmedCue(before) && confirmedCue(after) && after.start-before.end<4;
+      if (tapped && localItalian && audiobook.folderFile && !waitingForPower &&
+          (!confirmed || (!precise && !before.scoredNarration))) {
+        const request=tapProbe=new AbortController();
+        const signal=AbortSignal.any([request.signal,timingWork.signal]);
+        liveCheck?.abort();
+        renderNarrationStatus();
+        locatePrintedWord(tapped,landing,signal).then(hit=>{
+          if(signal.aborted || active!==state || playback?.book!==audiobook) return;
+          tapProbe=undefined;
+          if(hit) playAt(hit.start,true);
+          else notice('Could not verify this word against the audio.',false,2800);
+        }).catch(error=>{if(!signal.aborted)report(error);}).finally(()=>{
+          if(tapProbe===request) tapProbe=undefined;
+          if(active===state) renderNarrationStatus();
+        });
+        return true;
+      }
       playAt(landing, confirmed || bounded);
       if (!confirmed) notice('Estimated audiobook position', false, 1800);
       return true;
@@ -3569,8 +3900,7 @@ async function setupReaderFollow(state, audiobook) {
     if (following) setBrowsing(true);
   };
   const onSeeking = () => {
-    startWhenReady = wordPreparationTime !== undefined && Math.abs(audioElement.currentTime - wordPreparationTime) < .25;
-    wordPreparationTime = undefined;
+    tapProbe?.abort();
     preparationAttempts.length = 0;
     narrationStatus = undefined;
     clearTimeout(clearNarrationStatus);
@@ -3601,7 +3931,7 @@ async function setupReaderFollow(state, audiobook) {
     if (audioElement.paused || active !== state) return;
     if (now - lastSync >= 16) { lastSync = now; sync(); }
     const position = audioElement.currentTime;
-    if (canPrepare && following && !browsing && !checkingNarration && !audioElement.seeking
+    if (!waitingForPower && canPrepare && following && !browsing && !checkingNarration && !audioElement.seeking
       && position >= nextLiveCheck && audioElement.readyState >= 3
       && !alignmentJobs.has(audiobook.id) && (!jobs.has(audiobook.id) || audiobook.continuousTranscription === 'running')) {
       beginContinuousTranscription();
@@ -3628,7 +3958,28 @@ async function setupReaderFollow(state, audiobook) {
       const current = cues[lastStartedIndex(cues, position)];
       const currentUncertain = !current || current.estimated || position - current.end > 2;
       const seekTarget=seekWindowTarget(position,plan.percent);
-      if (seekTarget) {
+      // Walk the audio clock even when the ebook map claims this page is
+      // complete. A wrong but plausible cue cannot validate its own timing.
+      let auditCenter;
+      if (localItalian && audiobook.folderFile) {
+        const first = Math.floor(position / 12) * 12 + 6;
+        for (let center = first; center <= position + 30 && center < audioElement.duration; center += 12) {
+          if (now < (nextAcousticAttempt.get(center) ?? 0)) continue;
+          const firstCue = lastStartedIndex(locatedCues, center - 5);
+          const lastCue = lastStartedIndex(locatedCues, center + 5);
+          if (firstCue >= 0 && lastCue > firstCue &&
+              locatedCues[firstCue].end >= center - 7 && locatedCues[lastCue].end >= center + 3 &&
+              locatedCues.slice(firstCue + 1, lastCue + 1).every((cue, i) => cue.start - locatedCues[firstCue + i].end < 2)) continue;
+          auditCenter = center;
+          break;
+        }
+      }
+      if (auditCenter !== undefined) {
+        nextAcousticAttempt.set(auditCenter, now + 90000);
+        if (nextAcousticAttempt.size > 64) nextAcousticAttempt.delete(nextAcousticAttempt.keys().next().value);
+        nextLiveCheck = position + 3;
+        checkNarration({center:auditCenter, auditClock:true, preparation:true, coverage:plan.percent});
+      } else if (seekTarget) {
         nextLiveCheck = position + 5;
         checkNarration(seekTarget);
       } else if (tryLive && currentUncertain && !next) {
@@ -3647,7 +3998,6 @@ async function setupReaderFollow(state, audiobook) {
   }
   const onPlay = () => {
     if (!checkingNarration) beginContinuousTranscription();
-    startWhenReady = false;
     clearTimeout(preparationTimer);
     preparationTimer = undefined;
     if (narrationStatus && !narrationStatus.busy) narrationStatus = undefined;
@@ -3660,8 +4010,18 @@ async function setupReaderFollow(state, audiobook) {
   audioElement.addEventListener('seeking', onSeeking);
   audioElement.addEventListener('seeked', sync);
   state.syncLinkedPage = sync;
+  const powerTimer = canPrepare && setInterval(() => {
+    const low = batteryPaused();
+    if (low === waitingForPower) return;
+    waitingForPower = low;
+    if (low) { liveCheck?.abort(); tapProbe?.abort(); }
+    else beginContinuousTranscription();
+    sync();
+  }, 2000);
   const release = state.dispose;
   state.dispose = () => {
+    state.cancelBufferedPlay();
+    clearInterval(powerTimer);
     timingWork.abort();
     window.AndroidWhisper?.releaseWindowInput?.(windowInputKey);
     clearTimeout(clearNarrationStatus);
@@ -3695,7 +4055,9 @@ function updatePageNav(state) {
   const atEnd = page + ($('reader-body').dataset.layout === 'spread' ? 2 : 1) >= count;
   $('previous-page').disabled = rtl ? atEnd : page === 0;
   $('next-page').disabled = rtl ? page === 0 : atEnd;
-  $('bookmark').setAttribute('aria-pressed', String(bookmarksOn(state, page).length > 0));
+  const marked = bookmarksOn(state, page).length > 0;
+  $('bookmark').setAttribute('aria-pressed', String(marked));
+  $('bookmark').setAttribute('aria-label', marked ? 'Remove page bookmark' : 'Bookmark page');
   const progress = $('reader-progress');
   const remaining = count - page - 1;
   progress.value = (page + 1) / count;
@@ -3703,9 +4065,16 @@ function updatePageNav(state) {
   const options = Object.keys(book.marks)
     .map(key => [key, displayFor(state, ...bookmarkPosition(key))])
     .sort((first, second) => first[1] - second[1])
-    .map(([key, index]) => new Option('Page ' + (index + 1), key));
-  $('page-marks').replaceChildren(new Option('Choose page', ''), ...options);
-  $('page-marks').disabled = !options.length;
+    .map(([key, index]) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.dataset.mark = key;
+      row.innerHTML = icon('bookmark');
+      row.append('Bookmarked page ' + (index + 1));
+      return row;
+    });
+  $('page-marks').replaceChildren(...options);
+  $('page-marks').hidden = !options.length;
 }
 
 async function renderPage(state, match) {
@@ -3729,6 +4098,7 @@ async function renderPage(state, match) {
   const controller = new AbortController();
   const dispose = () => { controller.abort(); clean.splice(0).forEach(release => release()); };
   state.cancelPendingPage = dispose;
+  updatePageNav(state);
   try {
     if (state.pdf) {
       const pdfPage = await state.pdf.getPage(page + 1);
@@ -3792,7 +4162,7 @@ async function renderPage(state, match) {
     canvas.setAttribute('aria-label', 'Page annotation canvas');
     surface.append(canvas);
     const text = surface.querySelector('.page-text');
-    const ink = attachInk(canvas, book, page, () => ({ ...state, stylus: settings.stylus }), () => persist(book), text, text && fragment);
+    const ink = attachInk(canvas, book, page, () => ({ ...state, stylus: settings.stylus }), () => { if (state.findMatch && !savedRanges(book.ink).some(r => r.page === state.findMatch.page && r.start === state.findMatch.start && r.end === state.findMatch.end)) { state.findMatch = undefined; globalThis.getSelection()?.removeAllRanges(); if ($('highlight-navigation')) $('highlight-navigation').hidden = true; if ($('highlight-in-book')) $('highlight-in-book').selected = false; renderPage(state); } persist(book); }, text, text && fragment);
     clean.push(ink.disconnect);
     $('undo-ink').onclick = ink.undo;
     queueMicrotask(() => { if (active === state) state.syncLinkedPage?.(); });
@@ -3839,23 +4209,41 @@ function refreshDock() {
     const listening = selected.kind === 'audio';
     $('reading-shortcut-title').textContent = selected.title;
     $('resume-caption').textContent = listening ? 'Continue listening' : 'Continue reading';
-    $('resume-symbol').innerHTML = icon(listening ? 'audio' : 'book');
-    $('reading-shortcut').onclick = () => openBook(selected).catch(report);
-  }
-  $('session-play').hidden = $('session-stop').hidden = playback?.book !== selected || !selected || Boolean(active);
-  const playLabel = audioElement.paused ? 'Play' : 'Pause';
-  if ($('session-play').getAttribute('aria-label') !== playLabel) {
-    $('session-play').innerHTML = icon(playLabel.toLowerCase());
-    $('session-play').setAttribute('aria-label', playLabel);
+    $('reading-shortcut').setAttribute('aria-label', (listening ? 'Open audiobook: ' : 'Resume reading: ') + selected.title);
+    const openSelected = () => openBook(selected).catch(report);
+    $('reading-shortcut').onclick = openSelected;
+    const audioSession = listening && playback?.book === selected;
+    const action = $('session-play');
+    const playing = audioSession && !audioElement.paused;
+    const label = audioSession ? (playing ? 'Pause audiobook' : 'Play audiobook') : (listening ? 'Open audiobook' : 'Resume reading');
+    const symbol = audioSession ? (playing ? 'pause' : 'play') : 'resume';
+    $('reading-shortcut').toggleAttribute('data-audio-session', audioSession);
+    if (action.getAttribute('aria-label') !== label || action.dataset.symbol !== symbol) {
+      action.dataset.symbol = symbol;
+      action.innerHTML = icon(action.dataset.symbol);
+      action.setAttribute('aria-label', label);
+    }
+    action.onclick = audioSession ? () => window.playbackCommand('toggle') : openSelected;
   }
 }
+function selectOption(label, value, selected = false) {
+  const option = document.createElement('md-select-option');
+  option.value = String(value);
+  option.selected = selected;
+  const headline = document.createElement('span');
+  headline.slot = 'headline';
+  headline.textContent = label;
+  option.append(headline);
+  return option;
+}
+
 const narrationSpeeds = [.75, 1, 1.15, 1.25, 1.5, 1.75, 2];
 function installSpeed(container, book) {
-  const select=document.createElement('select');
+  const select=document.createElement('md-filled-select');
   select.className='narration-speed';
   select.setAttribute('aria-label','Narration speed');
-  for (const speed of narrationSpeeds) select.add(new Option(speed+'×',String(speed)));
-  select.value=String(narrationSpeeds.includes(book.narrationSpeed) ? book.narrationSpeed : 1);
+  const current = narrationSpeeds.includes(book.narrationSpeed) ? book.narrationSpeed : 1;
+  select.append(...narrationSpeeds.map(speed => selectOption(speed + '×', speed, speed === current)));
   select.onchange=()=>{
     if (playback?.book!==book) return;
     book.narrationSpeed=Number(select.value);
@@ -3865,33 +4253,42 @@ function installSpeed(container, book) {
   container.append(select);
 }
 
+function audioSeekBar(id, label) {
+  return `<div class="audio-seek-bar">
+    <m3e-linear-progress-indicator variant="wavy" max="1" value="0" aria-hidden="true"></m3e-linear-progress-indicator>
+    <md-slider id="${id}" min="0" max="0" step=".1" value="0" aria-label="${label}"></md-slider>
+  </div>`;
+}
+function updateSeekWave(slider, paused) {
+  const wave = slider.previousElementSibling;
+  wave.variant = paused ? 'flat' : 'wavy';
+  wave.value = slider.max > 0 ? slider.value / slider.max : 0;
+}
+
 function installLinkedTransport(state, book) {
   const panel = document.createElement('section');
   panel.className = 'linked-reader-transport';
   panel.setAttribute('aria-label', 'Audiobook playback');
-  panel.innerHTML = `<svg class="play-shape-definition" width="0" height="0" aria-hidden="true"><defs>
-    <clipPath id="material-play-flower" clipPathUnits="objectBoundingBox"><path d="M.5 0C.59 0 .63 .09 .69 .11C.76 .13 .85 .1 .91 .16C.97 .22 .92 .31 .95 .37C.97 .43 1 .46 1 .5C1 .59 .91 .63 .89 .69C.87 .76 .9 .85 .84 .91C.78 .97 .69 .92 .63 .95C.57 .97 .54 1 .5 1C.41 1 .37 .91 .31 .89C.24 .87 .15 .9 .09 .84C.03 .78 .08 .69 .05 .63C.03 .57 0 .54 0 .5C0 .41 .09 .37 .11 .31C.13 .24 .1 .15 .16 .09C.22 .03 .31 .08 .37 .05C.43 .03 .46 0 .5 0Z"/></clipPath>
-  </defs></svg><div class="linked-reader-actions" role="group" aria-label="Playback controls">
+  panel.innerHTML = `<div class="linked-reader-actions" role="group" aria-label="Playback controls">
     <md-icon-button id="linked-skip-back" aria-label="Back 15 seconds">${icon('rewind15')}</md-icon-button>
-    <md-filled-icon-button id="linked-play-toggle" aria-label="Play audiobook">${icon('play')}</md-filled-icon-button>
+    ${playbackButton('linked-play-toggle','Play audiobook')}
     <md-icon-button id="linked-skip-next" aria-label="Forward 15 seconds">${icon('forward15')}</md-icon-button>
   </div><div class="linked-seek-track">
-    <span class="linked-played-wave" aria-hidden="true"></span>
-    <md-slider id="linked-reader-seek" min="0" max="0" step="0.1" value="0" aria-label="Audiobook position"></md-slider>
+    ${audioSeekBar('linked-reader-seek','Audiobook position')}
   </div><div class="listening-position"><output id="linked-reader-time"></output></div>`;
   $('reader').append(panel);
   $('reader').insertAdjacentHTML('beforeend', `<aside id="linked-preparation" role="status" hidden>
-    <md-circular-progress class="narration-spinner" indeterminate aria-hidden="true"></md-circular-progress><div class="transcription-copy"><strong>Transcribe</strong><small></small>
-      <div class="transcription-book" hidden><span>Audiobook</span><time></time><b></b></div>
-      <md-linear-progress class="transcription-meter" aria-label="Whole audiobook transcribed" hidden></md-linear-progress></div>
-    <svg class="narration-coverage" viewBox="0 0 160 4" preserveAspectRatio="none" role="img" aria-label="Audiobook timing coverage. Brighter sections contain more confirmed speech."><path opacity=".15"></path><path opacity=".35"></path><path opacity=".65"></path><path></path></svg>
+    <m3e-loading-indicator class="transcription-activity" aria-hidden="true"></m3e-loading-indicator>
+    <div class="transcription-copy"><strong>Transcription</strong><small></small>
+      <div class="transcription-book" hidden><span>Audiobook</span><time></time><b></b></div></div>
+    <span class="transcription-donut" role="img" aria-label="Audiobook timing coverage, clockwise from the start"><m3e-circular-progress-indicator class="transcription-meter" variant="wavy" max="100" value="0" aria-hidden="true"></m3e-circular-progress-indicator>
+      ${icon('batteryLow')}</span>
   </aside>`);
   installSpeed(panel.querySelector('.listening-position'), book);
   const play = $('linked-play-toggle');
   const seek = $('linked-reader-seek');
   play.onclick = () => {
-    if (audioElement.paused && state.prepareLinkedPlayback) state.prepareLinkedPlayback().catch(report);
-    else window.playbackCommand('toggle');
+    window.playbackCommand('toggle');
   };
   $('linked-skip-back').onclick = () => window.playbackCommand('back');
   $('linked-skip-next').onclick = () => window.playbackCommand('forward');
@@ -3899,7 +4296,6 @@ function installLinkedTransport(state, book) {
   let previewingPosition = false;
   seek.addEventListener('pointerdown', () => {
     seekGestureAt = performance.now();
-    clearTimeout(state.chromeTimer);
   });
   seek.addEventListener('keydown', () => { seekGestureAt = performance.now(); toggleReadingChrome(state, true); });
   seek.oninput = event => {
@@ -3929,13 +4325,13 @@ function installLinkedTransport(state, book) {
     }
     seek.max = available && Number.isFinite(audioElement.duration) ? audioElement.duration : 0;
     if (!previewingPosition) seek.value = available ? audioElement.currentTime : 0;
-    panel.style.setProperty('--played', (seek.max ? 100 * seek.value / seek.max : 0) + '%');
+    updateSeekWave(seek, audioElement.paused);
     panel.toggleAttribute('data-playing', available && !audioElement.paused);
     $('linked-reader-time').textContent = clock(Number(seek.value)) + (Number(seek.max) ? " / " + clock(Number(seek.max)) : "");
   };
   syncReaderPlayback = sync;
   const release = state.dispose;
-  state.dispose = () => { clearTimeout(state.chromeTimer); if (syncReaderPlayback === sync) syncReaderPlayback = undefined; release?.(); };
+  state.dispose = () => { if (syncReaderPlayback === sync) syncReaderPlayback = undefined; release?.(); };
   sync();
 }
 
@@ -3973,9 +4369,9 @@ function stopPlayback({ savePosition = true } = {}) {
 }
 window.playbackCommand = (command, millis) => {
   if (!playback) return;
-  if (command === 'toggle') command = audioElement.paused ? 'play' : 'pause';
-  if (command === 'play') audioElement.play().catch(report);
-  if (command === 'pause') audioElement.pause();
+  if (command === 'toggle') command = audioElement.paused && !active?.isWaitingForNarration?.() ? 'play' : 'pause';
+  if (command === 'play') (active?.requestBufferedPlay ? active.requestBufferedPlay() : startAudioPlayback()).catch(report);
+  if (command === 'pause') { active?.cancelBufferedPlay?.(); audioElement.pause(); }
   if (command === 'stop') {
     if (active?.book === playback.book) {
       audioElement.pause();
@@ -3989,8 +4385,36 @@ window.playbackCommand = (command, millis) => {
       audioElement.currentTime + (command === 'back' ? -15 : 15)));
   }
 };
-$('session-play').onclick = () => window.playbackCommand('toggle');
-$('session-stop').onclick = () => window.playbackCommand('stop');
+async function startAudioPlayback() {
+  playbackBuffering(true);
+  try { await audioElement.play(); }
+  finally { playbackBuffering(!audioElement.paused && audioElement.readyState < 3); }
+}
+app.addEventListener('click', event => {
+  const button = event.target.closest('#linked-play-toggle,#audio-toggle,#session-play');
+  if (!button || button.disabled || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  // Animate the host so replacing its play/pause glyph cannot cancel feedback.
+  button.animate([
+    {transform:'scale(1)'},
+    {transform:'scale(.76) rotate(-14deg)',offset:.22},
+    {transform:'scale(1.08) rotate(5deg)',offset:.65},
+    {transform:'scale(1)'}
+  ], {duration:400,easing:'ease-out'});
+}, true);
+function playbackBuffering(busy) {
+  for (const indicator of app.querySelectorAll('.play-morph m3e-loading-indicator')) {
+    const pending = busy || (audioElement.paused && active?.isWaitingForNarration?.());
+    indicator.pullProgress = pending ? null : 0;
+    indicator.parentElement.toggleAttribute('data-buffering', Boolean(pending));
+  }
+}
+for (const type of ['loadstart','seeking','seeked','play','stalled']) {
+  audioElement.addEventListener(type, () => playbackBuffering(!audioElement.paused && audioElement.readyState < 3));
+}
+audioElement.addEventListener('waiting', () => playbackBuffering(!audioElement.paused));
+for (const type of ['playing','canplay','pause','ended','error','emptied','abort']) {
+  audioElement.addEventListener(type, () => playbackBuffering(false));
+}
 audioElement.addEventListener('loadedmetadata', () => {
   if (!pendingSeek && playback?.book.time && playback.book.time < audioElement.duration) audioElement.currentTime = playback.book.time;
   seekPendingAudio();
@@ -4027,7 +4451,7 @@ function updateAudioProgress(book, percent, backend, through) {
   active?.refreshTranscriptionProgress?.(book);
   if (active?.book !== book || !$('audio-status')) return;
   $('audio-status').hidden = false;
-  $('transcription-meter').value = Math.max(0, Math.min(1, (Number(percent) || 0) / 100));
+  $('transcription-meter').value = Math.max(0, Math.min(100, Number(percent) || 0));
   $('transcription-percent').textContent = percent + '%';
   $('transcription-backend').textContent = backend || 'Processing';
 }
@@ -4038,7 +4462,7 @@ function setupAudio(state, blob) {
   $('reader-body').innerHTML = `<div id="audio-art" class="album-art"></div>
     <aside id="audio-status" class="transcription-card" hidden>
       <div><strong>Transcribing</strong><output id="transcription-percent">0%</output></div>
-      <md-linear-progress id="transcription-meter" aria-label="Transcription progress"></md-linear-progress>
+      <m3e-circular-progress-indicator id="transcription-meter" class="transcription-meter" variant="wavy" max="100" aria-label="Transcription progress"></m3e-circular-progress-indicator>
       <span id="transcription-backend">Preparing</span>
     </aside>
     <div id="transcript" class="transcript" hidden></div>
@@ -4060,20 +4484,24 @@ function setupAudio(state, blob) {
   const footer = document.createElement('footer');
   footer.className = 'reader-tools audio-tools music-controls';
   footer.innerHTML = `<div class="audio-actions">
-    <select id="audio-marks" aria-label="Jump to audio bookmark"><option value="">Bookmarks</option></select>
-    <button id="import-alignment" type="button">Import timing JSON</button>
-    <button id="audio-link-settings" type="button" aria-haspopup="dialog" aria-controls="link-ebook">Link ebook</button>
-    <button id="audio-follow-link" type="button" hidden>Follow ebook</button>
-    <button id="transcribe" type="button" hidden>Transcribe</button></div>
+    <md-filled-select id="audio-marks" aria-label="Jump to audio bookmark"></md-filled-select>
+    <md-filled-tonal-button id="import-alignment" type="button">Import timing JSON</md-filled-tonal-button>
+    <md-filled-tonal-button id="audio-link-settings" type="button" aria-haspopup="dialog" aria-controls="link-ebook">Link ebook</md-filled-tonal-button>
+    <md-filled-tonal-button id="audio-follow-link" type="button" hidden>Follow ebook</md-filled-tonal-button>
+    <md-filled-tonal-button id="transcribe" type="button" hidden>Transcribe</md-filled-tonal-button></div>
     <div class="audio-transport">
     <div class="seek-control"><output id="audio-current">00:00</output>
-      <md-slider id="audio-seek" min="0" max="0" step=".1" value="0" aria-label="Playback position"></md-slider>
+      ${audioSeekBar('audio-seek','Playback position')}
       <output id="audio-end">00:00</output></div>
-    <div class="playback-row">
+    <div class="audio-transport-controls"><div class="playback-row">
       <md-icon-button id="audio-back" aria-label="Back 15 seconds">${icon('rewind15')}</md-icon-button>
-      <md-filled-icon-button id="audio-toggle" aria-label="Play">${icon('play')}</md-filled-icon-button>
+      ${playbackButton('audio-toggle','Play')}
       <md-icon-button id="audio-next" aria-label="Forward 15 seconds">${icon('forward15')}</md-icon-button>
-    </div></div>`;
+    </div></div></div>`;
+  const heading = $('reader-title').parentElement;
+  heading.classList.add('now-playing-heading');
+  $('reader-kind').textContent = book.author || bookKind(book);
+  footer.querySelector('.audio-transport').prepend(heading);
   $('reader').append(footer);
   const audio = state.audio = audioElement;
   const readingArea = $('reader-body');
@@ -4089,11 +4517,11 @@ function setupAudio(state, blob) {
     syncReaderPlayback = undefined;
     if (coverImage) URL.revokeObjectURL(coverImage.src);
   };
-  installSpeed(footer.querySelector('.playback-row'), book);
+  installSpeed(footer.querySelector('.audio-transport-controls'), book);
   let previewingPosition = false;
   const scrubber = $('audio-seek');
   const play = $('audio-toggle');
-  play.onclick = () => audio.paused ? audio.play().catch(report) : audio.pause();
+  play.onclick = () => audio.paused ? startAudioPlayback().catch(report) : audio.pause();
   function syncPlayback() {
     if (active !== state) return;
     const label = audio.paused ? 'Play' : 'Pause';
@@ -4103,6 +4531,7 @@ function setupAudio(state, blob) {
     }
     scrubber.max = Number.isFinite(audio.duration) ? audio.duration : 0;
     if (!previewingPosition) scrubber.value = audio.currentTime || 0;
+    updateSeekWave(scrubber, audio.paused);
     $('audio-current').textContent = clock(Number(scrubber.value));
     $('audio-end').textContent = clock(audio.duration);
     if (state.followLinked && !$('linked-audio-reader').hidden) updateLinkedPassage(state);
@@ -4120,8 +4549,8 @@ function setupAudio(state, blob) {
     event.target.value = '';
   };
   function audioMarks() {
-    $('audio-marks').replaceChildren(new Option('Bookmarks', ''), ...Object.keys(book.marks)
-      .map(time => new Option(clock(Number(time)), time)));
+    $('audio-marks').replaceChildren(selectOption('Bookmarks', '', true), ...Object.keys(book.marks)
+      .map(time => selectOption(clock(Number(time)), time)));
   }
   audioMarks();
   $('bookmark').onclick = () => {
@@ -4384,19 +4813,6 @@ function markTranscript(state) {
   }
 }
 
-let timingImportBook;
-$('linked-import-timing').onclick = () => {
-  timingImportBook = linkingBook;
-  $('alignment').click();
-};
-$('alignment').addEventListener('cancel', () => { timingImportBook = undefined; });
-$('linked-transcribe').onclick = async () => {
-  const book = linkingBook;
-  if (!book || jobs.has(book.id)) return;
-  if (book.transcript?.length && !await confirmTranscriptReplacement()) return;
-  enqueue(book);
-  if ($('link-ebook').open) updateLinkEditor();
-};
 function retainCorroboration(windows, clips) {
   const proof = new Map(corroborateAcousticWords(windows, clips).map(cue => [cue.offset, cue]));
   for (const window of windows) for (const cue of window.cues) {
@@ -4446,8 +4862,7 @@ async function importCtcTiming(book, timing, ebookSource, quiet = false) {
 
 $('alignment').onchange = async event => {
   const file = event.target.files[0];
-  const book = timingImportBook || (active?.book.kind === 'audio' ? active.book : null);
-  timingImportBook = undefined;
+  const book = active?.book.kind === 'audio' ? active.book : null;
   event.target.value = '';
   if (!file || !book || jobs.has(book.id)) return;
   try {

@@ -350,7 +350,7 @@ dialog .dialog-actions button { width: 100%; min-height: 2.6rem; border-radius: 
 .session-copy { min-width: 0; display: grid; line-height: 1.2; }
 .session-copy strong, .session-copy small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .session-copy small { color: var(--muted); font-size: .71rem; margin-top: .12rem; }
-#session-play, #session-stop { flex: none; width: 2.68rem; padding: 0; }
+#session-play { flex: none; width: 2.68rem; padding: 0; }
 #session-dock #session-play { color: var(--accent-text); background: var(--accent); }
 #activity-open { display: flex; align-items: center; gap: .32rem; margin-left: auto; padding-inline: .65rem; font-size: .78rem; }
 #activity-open svg { width: 1rem; height: 1rem; }

@@ -73,7 +73,7 @@ async function isRar(blob) {
     && (header[6] === 0 || header[6] === 1);
 }
 
-async function* rarPages(blob, signal, mode, selection) {
+async function* rarPages(blob, signal, mode, selection, extensions = images, limit = comicLimit) {
   const worker = new Worker(new URL('./rar-worker.js', import.meta.url), { type: 'module' });
   function receive(message) {
     return new Promise((resolve, reject) => {
@@ -94,7 +94,7 @@ async function* rarPages(blob, signal, mode, selection) {
   }
   try {
     const source = blob.url ? { url: blob.url, size: blob.size } : blob;
-    let result = await receive({ source, limit: comicLimit, extensions: images, mode, selection });
+    let result = await receive({ source, limit, extensions, mode, selection });
     if (result.names) {
       yield result.names;
       return;
@@ -143,7 +143,7 @@ export async function* importItems(name, blob, { maxDepth, mime, signal, skipped
   }
   if (await isRar(blob)) {
     yield { kind: 'manga', title: titleOf(name), filename: name,
-      images: rarPages(blob, signal), archivePath, imageOnly: false };
+      metadataSource: blob, images: rarPages(blob, signal), archivePath, imageOnly: false };
     return;
   }
   const comic = ['cbz', 'cbr'].includes(extension(name));
@@ -203,11 +203,11 @@ export async function* importItems(name, blob, { maxDepth, mime, signal, skipped
       yield { name: key, blob: imageBlob(key, data) };
     }
   }
-  yield { kind: 'manga', title: titleOf(name), filename: name, images: unzipImages(), archivePath, imageOnly };
+  yield { kind: 'manga', title: titleOf(name), filename: name, metadataSource: blob, images: unzipImages(), archivePath, imageOnly };
 }
 
-const parser = new DOMParser();
-const parse = (value, type = 'application/xml') => parser.parseFromString(value, type);
+let parser;
+const parse = (value, type = 'application/xml') => (parser ??= new DOMParser()).parseFromString(value, type);
 const resolveEntry = (base, part) => {
   try {
     const url = new URL(part, 'https://epub.invalid/' + base.split('/').map(encodeURIComponent).join('/'));
@@ -217,10 +217,15 @@ const resolveEntry = (base, part) => {
 
 function epubStyles(block, offset) {
   const styles = [];
-  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.localName === 'br') styles.push({start: offset, end: offset, lineBreak: true});
+      continue;
+    }
     const parent = node.parentElement;
     const classes = [];
+    if (!parent.closest('pre,[xml\\:space="preserve"]')) classes.push('epub-prose');
     if (parent.closest('h1,h2,h3,h4,h5,h6')) classes.push('epub-heading');
     else if (parent.closest('b,strong')) classes.push('epub-bold');
     if (parent.closest('i,em,cite,blockquote')) classes.push('epub-emphasis');
@@ -243,6 +248,24 @@ const textBlocks = document => {
   return blocks.length ? blocks.map(node => node.textContent.trim()).filter(Boolean) : [root.textContent.trim()];
 };
 
+export async function publicationXml(ext, source, signal) {
+  if (ext !== 'epub' && await isRar(source)) {
+    const entries = rarPages(source, signal, 'extract', 'ComicInfo.xml', new Set(['xml']), 1024 * 1024);
+    try {
+      const { value } = await entries.next();
+      return value && parse(await value.blob.text());
+    } finally { await entries.return(); }
+  }
+  const entries = await readZip(source);
+  let path;
+  if (ext === 'epub') {
+    const container = entries.get('META-INF/container.xml');
+    if (container) path = parse(await (await container(256 * 1024)).text()).querySelector('rootfile')?.getAttribute('full-path');
+  } else path = [...entries.keys()].find(key => key.toLowerCase() === 'comicinfo.xml');
+  const entry = entries.get(path);
+  if (entry) return parse(await (await entry(8 * 1024 * 1024)).text());
+}
+
 export async function epubCover(blob) {
   const entries = await readZip(blob);
   const container = entries.get('META-INF/container.xml');
@@ -264,6 +287,35 @@ export async function epubCover(blob) {
   return blobCover.slice(0, blobCover.size, mime);
 }
 
+// Some conversions encode each printed line as a paragraph. Detect a repeated
+// line measure within sibling prose of the same style before joining any lines.
+function wrappedParagraphs(blocks) {
+  const groups = new Map();
+  const joins = new WeakSet();
+  for (const p of blocks) {
+    if (p.localName !== 'p' || p.querySelector('br,img') || p.closest('pre,blockquote,[epub\\:type~="verse"]')) continue;
+    let styles = groups.get(p.parentElement);
+    if (!styles) groups.set(p.parentElement, styles = new Map());
+    if (!styles.has(p.className)) styles.set(p.className, []);
+    styles.get(p.className).push(p);
+  }
+  for (const styles of groups.values()) for (const group of styles.values()) {
+    if (group.length < 12) continue;
+    const sizes = group.map(p => p.textContent.trim().length).sort((a,b) => a-b);
+    const typical = sizes[Math.floor(sizes.length * .7)];
+    if (typical < 38 || typical > 130) continue;
+    const candidates = group.filter((p,i) => {
+      const prev = group[i-1];
+      if (!prev || p.previousElementSibling !== prev) return false;
+      const tail = prev.textContent.trim(), head = p.textContent.trim();
+      return tail.length >= typical * .72 && tail.length <= typical * 1.26 &&
+        /[\p{L}\p{N},]$/u.test(tail) && /^\p{L}/u.test(head);
+    });
+    if (candidates.length >= Math.max(6, group.length * .22)) candidates.forEach(p => joins.add(p));
+  }
+  return joins;
+}
+
 export async function epubPages(blob, countOnly = false) {
   const entries = await readZip(blob);
   const read = async name => {
@@ -283,11 +335,51 @@ export async function epubPages(blob, countOnly = false) {
   }));
   const pages = [];
   let count = 0;
+  const sheetCache = new Map();
   for (const chapter of book.querySelectorAll('spine > itemref')) {
     const href = manifest.get(chapter.getAttribute('idref'));
     if (!href) continue;
     const path = resolveEntry(packagePath, href);
     const document = parse(await read(path), 'text/html');
+    const breaks = new Set();
+    if (!countOnly) {
+      const marked = new Set(document.querySelectorAll('h1,h2,hr,[role="doc-chapter"],[epub\\:type~="chapter"],.mbp_pagebreak'));
+      const after = new Set();
+      const forced = value => /^(always|page|left|right|recto|verso)$/.test(value);
+      const collect = (nodes, style) => {
+        if (forced(style.breakBefore || style.pageBreakBefore)) for (const node of nodes) marked.add(node);
+        if (forced(style.breakAfter || style.pageBreakAfter)) for (const node of nodes) after.add(node);
+      };
+      for (const node of document.querySelectorAll('[style]')) collect([node], node.style);
+      for (const node of document.querySelectorAll('style,link[rel~="stylesheet"][href]')) {
+        const key = node.localName === 'link' ? resolveEntry(path,node.getAttribute('href')) : undefined;
+        if (key && !entries.has(key)) continue;
+        let rules = key && sheetCache.get(key);
+        if (!rules) {
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(key ? await read(key) : node.textContent);
+          rules = [...sheet.cssRules].filter(r => r.selectorText && (forced(r.style.breakBefore) || forced(r.style.breakAfter)));
+          if (key) sheetCache.set(key,rules);
+        }
+        for (const rule of rules) {
+          try { collect(document.querySelectorAll(rule.selectorText), rule.style); } catch { /* CSS pseudo-elements have no DOM target. */ }
+        }
+      }
+      let pendingBreak = false;
+      const walker = document.createTreeWalker(document.body,NodeFilter.SHOW_ELEMENT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (marked.has(node)) pendingBreak = true;
+        if (pendingBreak && node.matches('p,h1,h2,h3,h4,li,pre') && node.textContent.trim()) {
+          breaks.add(node);
+          pendingBreak = false;
+        }
+        if (after.has(node)) {
+          let next = node;
+          while (next && !next.nextElementSibling) next = next.parentElement;
+          if (next?.nextElementSibling) marked.add(next.nextElementSibling);
+        }
+      }
+    }
     const chapterPages = [];
     let paragraphs = [];
     let styles = [];
@@ -320,6 +412,7 @@ export async function epubPages(blob, countOnly = false) {
       count += Math.max(1, sectionCount + Number(rawLength > 0));
       continue;
     }
+    const wraps = wrappedParagraphs(blocks);
     for (const node of blocks) {
       const source = node.getAttribute('src') || node.getAttribute('href') || node.getAttribute('xlink:href');
       if (source && ['IMG', 'image'].includes(node.tagName)) {
@@ -337,10 +430,14 @@ export async function epubPages(blob, countOnly = false) {
         const raw = node.textContent;
         const value = raw.trim();
         const start = paragraphs.length ? length + 2 : 0;
+        if (start && breaks.has(node)) styles.push({start,end:start,pageBreak:true});
+        // Collapse the first separator in layout and keep the second as a
+        // paragraph break. Saved text offsets still count both characters.
+        if (paragraphs.length) styles.push({start: length, end: length + (wraps.has(node) ? 2 : 1), className:'epub-prose'});
         for (const run of epubStyles(node, start - (raw.length - raw.trimStart().length))) {
           run.start = Math.max(start, run.start);
           run.end = Math.min(start + value.length, run.end);
-          if (run.start < run.end) styles.push(run);
+          if (run.start < run.end || (run.lineBreak && run.start === run.end)) styles.push(run);
         }
         paragraphs.push(value);
         // Keep section boundaries stable for stored positions, edits and highlights.

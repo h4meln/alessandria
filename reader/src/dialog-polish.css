@@ -173,7 +173,7 @@ dialog.editorial-dialog::backdrop { background: #21182aba; }
 }
 .activity-views button[aria-pressed="true"] { background: var(--highlight); border-color: transparent; box-shadow: none; }
 .activity-views svg { width: 1.05rem; height: 1.05rem; }
-#reading-activity-list { display: grid; gap: .24rem; margin: .22rem 0 .35rem; }
+#reading-activity-list { display: grid; gap: 1rem; margin: .22rem 0 .35rem; }
 #reading-activity-feedback {
   margin: .2rem 0; padding: .42rem .65rem; border-radius: .6rem; background: var(--chrome);
   color: var(--accent); font-size: .79rem; overflow-wrap: anywhere;

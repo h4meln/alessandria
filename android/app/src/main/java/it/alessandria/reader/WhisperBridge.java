@@ -3,6 +3,9 @@ package it.alessandria.reader;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
+import android.os.BatteryManager;
 import android.os.StatFs;
 import org.json.JSONArray;
 import java.util.ArrayList;
@@ -25,6 +28,7 @@ final class WhisperBridge {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Job job;
     private String gpu;
+    private volatile boolean lowBattery;
     private static WhisperBridge instance;
 
     static synchronized WhisperBridge instance(Context context) {
@@ -34,8 +38,33 @@ final class WhisperBridge {
 
     private WhisperBridge(Context context) {
         this.context = context.getApplicationContext();
+        BroadcastReceiver battery = new BroadcastReceiver() {
+            @Override public void onReceive(Context ignored, Intent state) { updateBattery(state); }
+        };
+        updateBattery(this.context.registerReceiver(battery, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
         File[] abandoned = this.context.getCacheDir().listFiles((directory, name) -> name.startsWith("whisper-audio-"));
         if (abandoned != null) for (File file : abandoned) file.delete();
+    }
+
+    private void updateBattery(Intent state) {
+        if (state == null) return;
+        int level = state.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = state.getIntExtra(BatteryManager.EXTRA_SCALE, 0);
+        lowBattery = state.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) == 0
+            && level >= 0 && scale > 0 && level * 100 <= scale * 15;
+    }
+
+    @JavascriptInterface public boolean batteryPaused() { return lowBattery; }
+
+    private void awaitPower(Job current) throws IOException {
+        while (lowBattery && !current.cancelled) {
+            try { Thread.sleep(750); }
+            catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Transcription interrupted", interrupted);
+            }
+        }
+        if (current.cancelled) throw new IOException("Transcription canceled.");
     }
 
     @JavascriptInterface public synchronized String begin(String id, String language, long size, String backend) {
@@ -211,10 +240,11 @@ final class WhisperBridge {
     }
 
     private JSONObject run(Job current, boolean gpu) throws Exception {
+        awaitPower(current);
         current.backend = gpu ? "Vulkan GPU" : "Multicore CPU";
         WhisperEngine.Progress update = new WhisperEngine.Progress() {
             public void update(int percent) throws IOException {
-                if (current.cancelled) throw new IOException("Transcription canceled.");
+                awaitPower(current);
                 current.progress = percent;
             }
             public void decoded(long samples) { current.decodedSamples = samples; }
@@ -278,7 +308,7 @@ final class WhisperBridge {
         try {
             result = WhisperEngine.priorityClip(handle, context, current.input, current.document, current.language,
                 Math.min(4, current.threads), ignored -> {
-                    if (current.cancelled) throw new IOException("Transcription stopped");
+                    awaitPower(current);
                 }, clip.center, clip.pcm).toString();
         } catch (Exception failure) { result = "{}"; }
         synchronized (this) { clip.result = result; }

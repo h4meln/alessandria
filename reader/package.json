@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@m3e/web": "2.13.9",
     "@material/web": "^2.5.0",
     "@zip.js/zip.js": "2.25.0",
     "node-unrar-js": "2.0.2",

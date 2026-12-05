@@ -4,6 +4,15 @@ export function renderText(element, value, styles, start = 0, end = value.length
   element.textContent = '';
   let cursor = start;
   for (const run of styles ?? []) {
+    if (run.pageBreak) continue;
+    if (run.lineBreak) {
+      if (run.start > start && run.start < end) {
+        if (cursor < run.start) element.append(value.slice(cursor, run.start));
+        element.append(document.createElement('br'));
+        cursor = run.start;
+      }
+      continue;
+    }
     const from = Math.max(start, run.start);
     const to = Math.min(end, run.end);
     if (to <= from) continue;
@@ -35,6 +44,8 @@ function splitSection(element, value, styles, section, height) {
   const firstTop = offsets.length ? topAt(0) : 0;
   const lineAt = offset => Math.round((topAt(offset) - firstTop) / lineHeight);
   const pages = [];
+  const boundaries = (styles ?? []).filter(run => run.pageBreak).map(run => run.start);
+  let boundary = 0;
   let start = 0;
   do {
     const firstLine = offsets.length ? lineAt(start) : 0;
@@ -47,6 +58,8 @@ function splitSection(element, value, styles, section, height) {
       else high = mid;
     }
     let end = Math.min(value.length, low);
+    while (boundary < boundaries.length && boundaries[boundary] <= start) boundary++;
+    if (boundary < boundaries.length) end = Math.min(end, boundaries[boundary]);
     if (end < value.length && end > start + 1 && /[\udc00-\udfff]/u.test(value[end])) end--;
     if (!/\S/u.test(value.slice(end))) end = value.length;
     pages.push({ section, start, end, legacyHeight, legacyOffset: firstLine * lineHeight });

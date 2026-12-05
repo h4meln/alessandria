@@ -1,13 +1,13 @@
 import { kindOf, comicPageSources } from './formats.js';
 
-export function folderFile(entry, signal) {
+export function folderFile(entry, signal, rangeOnly = false) {
   const copy = async () => {
     const response = await fetch(entry.url, { signal });
     if (!response.ok) throw new Error('The folder file is unavailable. Reopen or rescan its folder.');
     const blob = await response.blob();
     return blob.slice(0, blob.size, entry.type || 'application/octet-stream');
   };
-  if (entry.size <= 0 || !['archive', 'epub'].includes(kindOf(entry.name, entry.type))) return copy();
+  if (entry.size <= 0 || (!rangeOnly && !['archive', 'epub'].includes(kindOf(entry.name, entry.type)))) return copy();
   const readRange = async (start, end) => {
     const url = new URL(entry.url, location.href);
     url.searchParams.set('start', start);

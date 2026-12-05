@@ -274,7 +274,7 @@
   display: none;
 }
 #session-dock #session-open { padding-left: .24rem; }
-#session-open svg, #session-play svg, #session-stop svg { width: 1.18rem; height: 1.18rem; }
+#session-open svg, #session-play svg { width: 1.18rem; height: 1.18rem; }
 #session-dock #activity-open { gap: .38rem; background: var(--surface); border: 1px solid var(--line); }
 #session-dock #activity-open span { display: inline; }
 #app:has(#library:not([hidden])) #notice { bottom: 8.15rem; }

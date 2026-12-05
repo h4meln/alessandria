@@ -1,3 +1,4 @@
+import {layoutChoices, readerSelect} from './interface.js';
 import { attachTextPinch } from './text-pinch.js';
 import { textOffsets } from './text-range.js';
 import { dimensions } from './shelf.js';
@@ -22,7 +23,7 @@ export function createBookModel(book, front) {
       side.classList.add('spine');
       const title = document.createElement('span');
       title.className = 'spine-title';
-      title.textContent = book.title;
+      title.textContent = [book.series,book.title].filter(Boolean).join(' · ');
       const stamp = document.createElement('span');
       stamp.className = 'spine-stamp';
       const mark = (model.querySelector('.inspection-back .cover') || front).querySelector('.cover-imprint svg');
@@ -44,16 +45,20 @@ export function showBookModel(container, book, front) {
   let x = -8;
   let y = -20;
   let pointer;
+  let distance = 0;
+  stage.onclick = event => { if(distance>5) event.stopPropagation(); };
   function paint() {
     model.style.transform = `rotateX(${x}deg) rotateY(${y}deg)`;
   }
   stage.onpointerdown = event => {
     if (!event.isPrimary) return;
+    distance = 0;
     pointer = [event.pointerId, event.clientX, event.clientY];
     stage.setPointerCapture(event.pointerId);
   };
   stage.onpointermove = event => {
     if (pointer?.[0] !== event.pointerId) return;
+    distance += Math.hypot(event.clientX-pointer[1],event.clientY-pointer[2]);
     y += (event.clientX - pointer[1]) * .8;
     x = Math.max(-65, Math.min(65, x - (event.clientY - pointer[2]) * .6));
     pointer = [event.pointerId, event.clientX, event.clientY];
@@ -64,15 +69,12 @@ export function showBookModel(container, book, front) {
 }
 
 export function installLayout(body, toolbar, state, refresh) {
-  const layout = document.createElement('select');
-  layout.setAttribute('aria-label', 'Page layout');
-  for (const [value, label] of [['page', 'Fit page'], ['width', 'Fit width'], ['spread', 'Two pages']]) {
-    layout.add(new Option(label, value));
-  }
-  layout.value = state.book.readerLayout || 'width';
-  body.dataset.layout = layout.value;
+  const actions = toolbar.querySelector('.reader-tool-actions');
+  const initialLayout = layoutChoices.some(([id]) => id === state.book.readerLayout) ? state.book.readerLayout : 'width';
+  body.dataset.layout = initialLayout;
+  actions.insertAdjacentHTML('beforebegin',readerSelect('reader-layout','Page layout',layoutChoices,initialLayout));
+  const layout = toolbar.querySelector('#reader-layout');
   body.dir = state.rtl ? 'rtl' : 'ltr';
-  toolbar.querySelector('.reader-tool-actions').append(layout);
   const setZoom = value => {
     const zoom = Math.max(1, Math.min(4, value));
     body.style.setProperty('--page-zoom', zoom);

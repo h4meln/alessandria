@@ -16,14 +16,23 @@ export function createActivityPanel(reading) {
     for (const image of readingList.querySelectorAll('img')) URL.revokeObjectURL(image.src);
     readingList.replaceChildren();
   }
+  function emptyState(symbol, shape, message) {
+    const empty = document.createElement('div');
+    empty.className = 'activity-empty';
+    const mark = document.createElement('m3e-shape');
+    mark.name = shape;
+    mark.setAttribute('aria-hidden', 'true');
+    mark.innerHTML = icon(symbol);
+    const description = document.createElement('p');
+    description.textContent = message;
+    empty.append(mark, description);
+    return empty;
+  }
   function renderReading() {
     releaseCovers();
     const books = reading.books();
     if (!books.length) {
-      const empty = document.createElement('p');
-      empty.className = 'activity-empty';
-      empty.textContent = 'Open a book or audiobook to add it to your reading history.';
-      readingList.append(empty);
+      readingList.append(emptyState('book', 'arch', 'Open a book or audiobook to add it to your reading history.'));
       return;
     }
     for (const book of books) {
@@ -42,6 +51,7 @@ export function createActivityPanel(reading) {
       thumbnail.setAttribute('aria-hidden', 'true');
       thumbnail.append(reading.cover(book));
       const info = document.createElement('span');
+      info.className = 'reading-activity-copy';
       const title = document.createElement('strong');
       title.textContent = book.title;
       const position = document.createElement('small');
@@ -49,8 +59,7 @@ export function createActivityPanel(reading) {
       position.textContent = reading.position(book);
       resume.setAttribute('aria-describedby', position.id);
       info.append(title, position);
-      resume.append(thumbnail, info);
-      resume.insertAdjacentHTML('beforeend', icon('next'));
+      resume.append(info);
       resume.onclick = () => {
         panel.close();
         reading.resume(book);
@@ -60,22 +69,22 @@ export function createActivityPanel(reading) {
       actions.className = 'reading-activity-actions';
 
       function addAction(symbol, caption, accessibleName, callback, message) {
-        const button = document.createElement('button');
+        const button = document.createElement('md-filled-tonal-button');
         button.type = 'button';
-        button.innerHTML = icon(symbol);
+        button.innerHTML = icon(symbol, 'icon');
         button.append(document.createTextNode(caption));
         button.setAttribute('aria-label', accessibleName);
         button.onclick = async () => {
           readingFeedback.textContent = '';
           readingFeedback.classList.remove('error');
-          const controls = [...row.querySelectorAll('button')];
+          const controls = [...row.querySelectorAll('button,md-filled-tonal-button')];
           for (const control of controls) control.disabled = true;
           try {
             if (!await callback(book) || !panel.open) return;
             renderReading();
             readingFeedback.textContent = message;
             const updated = [...readingList.children].find(item => item.dataset.book === book.id);
-            (updated?.querySelector('.reading-activity-actions button') || panel.querySelector('header button')).focus();
+            (updated?.querySelector('.reading-activity-actions md-filled-tonal-button') || panel.querySelector('[data-close]')).focus();
           } catch (error) {
             readingFeedback.classList.add('error');
             readingFeedback.textContent = error.message || String(error);
@@ -88,12 +97,15 @@ export function createActivityPanel(reading) {
       }
       addAction('reset', 'Clear', 'Clear position for ' + book.title, reading.clear, 'Saved position cleared.');
       addAction('trash', 'Delete', 'Remove ' + book.title + ' from reading activity', reading.remove, 'Removed from reading activity.');
-      top.append(resume);
-      row.append(top, actions);
+      top.append(resume, actions);
+      row.append(thumbnail, top);
+      row.insertAdjacentHTML('beforeend', `<span class="resume-history-symbol" aria-hidden="true">${icon(book.kind === 'audio' ? 'audio' : 'book')}</span>`);
       readingList.append(row);
     }
   }
+  document.getElementById('clear-jobs').onclick = () => { history = []; persist(); renderJobs(); };
   function renderJobs() {
+    document.getElementById('clear-jobs').disabled = !history.length;
     label.textContent = live.size ? String(live.size) : '';
     button.setAttribute('aria-label', live.size ? `Jobs, ${live.size} active` : 'Jobs');
     if (!jobsPanel.open) return;
@@ -101,10 +113,7 @@ export function createActivityPanel(reading) {
     let replacement;
     list.replaceChildren();
     if (!live.size && !history.length) {
-      const empty = document.createElement('p');
-      empty.className = 'activity-empty';
-      empty.textContent = 'Folder imports and transcriptions appear here.';
-      list.append(empty);
+      list.append(emptyState('jobs', '6-sided-cookie', 'Folder imports and transcriptions appear here.'));
       return;
     }
     const group = (title, hasEntries) => {
@@ -124,7 +133,9 @@ export function createActivityPanel(reading) {
       const row = document.createElement('article');
       row.className = 'work-row';
       row.dataset.state = running ? 'active' : 'recent';
-      const symbol = document.createElement('span');
+      const symbol = document.createElement('m3e-shape');
+      symbol.name = running ? '6-sided-cookie' : 'circle';
+      symbol.setAttribute('aria-hidden', 'true');
       symbol.className = 'job-symbol';
       symbol.innerHTML = icon(running ? 'jobs' : 'recent');
       const info = document.createElement('div');
@@ -133,13 +144,21 @@ export function createActivityPanel(reading) {
       const status = document.createElement('small');
       status.textContent = operation.status;
       info.append(name, status);
-      if (Number.isFinite(operation.percent) && running) {
+      if (running) {
         const progress = document.createElement('md-linear-progress');
-        progress.value = Math.max(0, Math.min(1, operation.percent / 100));
+        if (!Number.isFinite(operation.percent)) progress.indeterminate = true;
+        else {
+          progress.value = Math.max(0, Math.min(1, operation.percent / 100));
+          const percent = document.createElement('span');
+          percent.className = 'job-percent';
+          percent.textContent = Math.round(progress.value * 100) + '%';
+          percent.setAttribute('aria-hidden', 'true');
+          info.append(percent);
+        }
         progress.setAttribute('aria-label', operation.title + ' progress');
         info.append(progress);
       }
-      const action = document.createElement('button');
+      const action = document.createElement(running ? 'md-text-button' : 'md-icon-button');
       action.type = 'button';
       action.dataset.operation = operation.id;
       if (focused === operation.id) replacement = action;

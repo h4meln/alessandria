@@ -118,6 +118,7 @@ final class FolderImport {
 
     @JavascriptInterface public boolean alignItalianClip(String treeValue, String documentId, String id,
             double center, String reference, String encodedPcm, double origin) {
+        if (WhisperBridge.instance(context).batteryPaused()) return false;
         Uri tree = Uri.parse(treeValue);
         if (!hasItalianAcoustics() || !granted(tree) || documentId == null || !Double.isFinite(center)
                 || center < 0 || !Double.isFinite(origin) || origin < 0 || reference == null
@@ -147,6 +148,7 @@ final class FolderImport {
 
     @JavascriptInterface public boolean alignCtc(String treeValue, String documentId, String id,
             double center, String excerpt) {
+        if (WhisperBridge.instance(context).batteryPaused()) return false;
         Uri tree = Uri.parse(treeValue);
         if (!granted(tree) || documentId == null || !Double.isFinite(center) || center < 0
                 || excerpt == null || excerpt.length() > 2000 || excerpt.isBlank()

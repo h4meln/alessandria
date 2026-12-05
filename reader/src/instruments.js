@@ -22,5 +22,5 @@ const instruments = {
 };
 
 export const instrument = (name, label) => `<button id="${name}-tool" class="instrument" type="button"
-  title="${label}" aria-label="${label}" data-tool="${name}">
+  aria-controls="ink-adjustments" aria-expanded="false" aria-keyshortcuts="ArrowUp" title="${label} · Hold for options" aria-label="${label}" data-tool="${name}">
   <svg width="48" height="120" viewBox="0 0 48 120" aria-hidden="true">${instruments[name]}</svg></button>`;

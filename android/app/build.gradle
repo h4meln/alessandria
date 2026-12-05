@@ -11,8 +11,8 @@ android {
         applicationId 'it.alessandria.reader'
         minSdk 29
         targetSdk 35
-        versionCode 126
-        versionName '0.4.108'
+        versionCode 171
+        versionName '0.4.153'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         if (!prebuiltWhisper) {
             externalNativeBuild.cmake.arguments '-DANDROID_STL=c++_static'
@@ -57,3 +57,4 @@ if (providers.gradleProperty('italianAcousticRuntime').isPresent()) {
     android.sourceSets.main.java.srcDir 'src/acoustic/java'
     dependencies { implementation files(providers.gradleProperty('italianAcousticRuntime').get()) }
 }
+

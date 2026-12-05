@@ -49,13 +49,16 @@
   transition: transform .21s cubic-bezier(.2,.65,.25,1);
 }
 .book:is(.book-pulling,.book-measuring) .book-carriage { transition: none; }
-.book.sweep-book .book-carriage { transition-duration: .13s; }
+.book.sweep-book .book-carriage { transition: transform .16s cubic-bezier(.2,.7,.25,1); }
+.shelf.measure-spines .book-carriage { transform: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .book .book-carriage { transition: none; }
 }
 .book.peek .inspection-model { transform: translate3d(calc(-50% + 3px),-.18rem,22px) rotateY(68deg); }
-.book.is-leaning:not(.book-extracted):not(.peek) .inspection-model, .book.is-leaning.sweep-book .inspection-model,
-.book-preview.is-leaning .inspection-model { transform-origin: center bottom; rotate: -3deg; }
+.shelf :is(.book,.book-preview).is-leaning .book-pose {
+  transform-origin: left bottom;
+  transform: rotateZ(-3deg);
+}
 .shelf :is(.book,.book-preview).is-leaning { margin-inline-start: .65rem; margin-inline-end: .2rem; }
 .shelf-stack {
   display: flex; flex-direction: column-reverse; align-items: flex-end; gap: .12rem;
@@ -83,7 +86,7 @@
   --reveal: clamp(0, calc((var(--extension) - .8) / .2), 1);
   transform: translate3d(calc(-50% + var(--peek-shift, 0px) * var(--reveal)),
     calc(-.7rem * var(--reveal)), 0)
-    rotateY(calc(90deg - (90deg + var(--shelf-yaw, -24deg)) * var(--reveal)))
+    rotateY(calc(90deg - (90deg + 32deg) * var(--reveal)))
     rotateX(calc(7deg * var(--reveal)))
     rotateZ(calc(3deg * min(var(--extension), 1 - var(--extension))));
 }
