@@ -1,5 +1,15 @@
 # Linked reading validation on Android
 
+## Reader 0.4.168 playback and progress
+
+The Android 16 x86_64 emulator had two cores, 2,976 MiB RAM and a 192 MiB app heap growth limit. The bundled Whisper tiny Q5_1 CPU backend ran on one background thread. The test paired a 10,000-word synthetic filler text and two identical spoken passages with a 22-second, 16 kHz mono WAV. Windows speech synthesis generated the same 16 English words at 0 and 12 seconds.
+
+Play resumed during transcription, including at 8.5 seconds in an untimed gap. The first 12 seconds showed 54.55% and completion showed 100%. The saved transcript contained all 32 words. Automatic passage matching declined the repeated text, so this fixture only checks playback, transcription and saved progress. The packaged build restored the paused 9.067441-second position after installation.
+
+With the audio paused during inference, a sample of the emulator's WebView graphics and Android rendering threads showed 53% and 25% of a CPU core respectively. After stopping the transcription animation alone, three samples showed 0–9% and 0% respectively. The final build draws a progress ring without continuous animation. These short observations apply only to this emulator. Phone battery life and performance remain unmeasured.
+
+The separate browser test in `reader/tests/linked-playback.mjs` uses known timings to check touch and mouse input, highlighted words, resume near the end of audio, sub-percent progress and a fast transcription pause/resume. `reader/tests/long-book.mjs` verified 6,000 timed words in a 100,000-word synthetic book with a 64 MiB Node old-space limit.
+
 ## Reader 0.4.166 performance checks
 
 Compared with the 0.4.165 checkpoint `28fd530`. The Android tests used an isolated debug package on an Android 16 x86_64 emulator with two cores, 2,976 MiB RAM, a 192 MiB app heap growth limit and WebView 159. The physical Xiaomi did not accept the separate test install. The results below cover synthetic inputs.

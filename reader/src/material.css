@@ -680,8 +680,6 @@ dialog.editorial-dialog .link-timing-actions button {
   gap: .5rem;
 }
 .transcription-copy { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
-.transcription-activity { flex: none; --m3e-loading-indicator-container-size: 1.5rem; --m3e-loading-indicator-active-indicator-size: 1.25rem; }
-#linked-preparation:not([data-busy="true"]) .transcription-activity { display: none; }
 .transcription-donut { display: grid; place-items: center; flex: none; width: 1.875rem; height: 1.875rem; color: var(--accent); }
 .transcription-donut .transcription-meter { --m3e-circular-wavy-progress-indicator-diameter: 1.875rem; --m3e-circular-progress-indicator-thickness: 1.5px; --m3e-progress-indicator-track-color: transparent; }
 .transcription-meter {
@@ -1461,12 +1459,25 @@ html[data-white-page] #reader .page-text {--text:#191919;--muted:#555b59;}
 
 #reader #linked-preparation:not([hidden]) {display:flex;width:auto;min-width:0;gap:.45rem;align-items:center;padding:.35rem .7rem;}
 #linked-preparation output {font:600 1.1rem/1.2 system-ui;font-variant-numeric:tabular-nums;}
-#linked-preparation .transcription-activity {--m3e-loading-indicator-container-size:2.75rem;--m3e-loading-indicator-active-indicator-size:2.5rem;}
+#linked-preparation .work-control::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--transcribed, 0%), var(--line) 0);
+  mask: radial-gradient(closest-side, transparent calc(100% - 3px), black calc(100% - 2px));
+}
+#linked-preparation[data-busy="true"] #pause-transcription { color: var(--accent); }
 .audio-seek-bar {touch-action:none;position:relative;}
 .audio-seek-bar[data-preview]::after {content:attr(data-preview);position:absolute;bottom:100%;left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--panel);color:var(--text);padding:.25rem .55rem;border-radius:.5rem;pointer-events:none;}
 
 .transcribe-label {display:grid;gap:.05rem;}
 .transcribe-label span {font:500 .75rem/1.1 system-ui;color:var(--muted);}
+@media (max-width: 380px) {
+  #reader #linked-preparation:not([hidden]) {padding-inline:.25rem;gap:.2rem;}
+  #linked-preparation output {font-size:.92rem;}
+  .transcribe-label span {font-size:.68rem;}
+}
 .audio-seek-bar .zoom-ruler {display:none;}
 .audio-seek-bar[data-zoom] .zoom-ruler {display:block;position:absolute;inset:auto 0 0;height:.4rem;background:repeating-linear-gradient(90deg,currentColor 0 1px,transparent 1px 10%);pointer-events:none;}
 .audio-seek-bar[data-zoom]::before {content:attr(data-start) " – " attr(data-end);position:absolute;bottom:100%;left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--panel);color:var(--text);padding:.25rem .55rem;border-radius:.5rem;}

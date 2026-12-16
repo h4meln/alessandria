@@ -1,4 +1,5 @@
 import { icon } from './interface.js';
+import { progressLabel } from './transcription-progress.js';
 
 export function createActivityPanel(reading) {
   const live = new Map();
@@ -151,7 +152,7 @@ export function createActivityPanel(reading) {
           progress.value = Math.max(0, Math.min(1, operation.percent / 100));
           const percent = document.createElement('span');
           percent.className = 'job-percent';
-          percent.textContent = Math.round(progress.value * 100) + '%';
+          percent.textContent = progressLabel(progress.value * 100);
           percent.setAttribute('aria-hidden', 'true');
           info.append(percent);
         }

@@ -74,20 +74,29 @@ try {
     });
     audio.addEventListener('seeked', () => window.seeks.push(audio.currentTime));
   });
+  const wordPoint = n => page.evaluate(n => {
+    const node = document.querySelector('.reflow-page .page-text').firstChild;
+    const word = 'voce' + n;
+    const at = node.data.search(new RegExp(word + '\\b'));
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + word.length);
+    const rect = range.getBoundingClientRect();
+    return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  }, n);
+  const single = await wordPoint(10);
+  await page.touchscreen.tap(...single);
+  await page.locator('#reader[data-controls]').waitFor();
+  assert.equal(await page.locator('#audio').evaluate(audio => audio.paused && audio.currentTime === 0), true);
+  await page.touchscreen.tap(...single);
+  await page.locator('#reader:not([data-controls])').waitFor();
+  assert.equal(await page.evaluate(() => window.seeks.length), 0);
   const targets = [10, 4, 12, 16, 7, 5, 14, 9, 11, 6, 28];
   for (const [i, n] of targets.entries()) {
-    const point = await page.evaluate(n => {
-      const node = document.querySelector('.reflow-page .page-text').firstChild;
-      const word = 'voce' + n;
-      const at = node.data.search(new RegExp(word + '\\b'));
-      const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, at + word.length);
-      const rect = range.getBoundingClientRect();
-      return [rect.left + rect.width / 2, rect.top + rect.height / 2];
-    }, n);
+    const point = await wordPoint(n);
     await page.touchscreen.tap(...point);
-    const [time, verified, estimate] = await page.evaluate(i => window.taps[i], i);
+    await page.touchscreen.tap(...point);
+    const [time, verified, estimate] = await page.evaluate(() => window.taps.at(-1));
     assert.ok(Math.abs(time - n * .4) < (n === 28 ? .15 : .02), 'wrong seek target for ' + n);
     assert.equal(verified, n === 28 ? undefined : 'voce' + n);
     assert.equal(estimate, n === 28 ? 'voce28' : undefined);
@@ -95,8 +104,93 @@ try {
   }
   await page.waitForFunction(() => document.querySelector('#audio').currentTime >= 12.1);
   assert.equal(await page.evaluate(() => window.seeks.length), targets.length);
+  assert.equal(await page.locator('#reader').getAttribute('data-controls'), null);
+  await page.mouse.dblclick(...await wordPoint(9));
+  await page.waitForFunction(n => window.seeks.length === n, targets.length + 1);
+  assert.equal(await page.evaluate(() => window.taps.at(-1)[1]), 'voce9');
+  // Both contacts are short but the WebView can deliver pointerup very late.
+  await page.evaluate(async ([clientX, clientY]) => {
+    const target = document.elementFromPoint(clientX, clientY);
+    const event = type => new PointerEvent(type, {clientX, clientY, pointerType:'touch',
+      pointerId:23, button:0, bubbles:true, isPrimary:true});
+    target.dispatchEvent(event('pointerdown'));
+    target.dispatchEvent(event('pointerup'));
+    target.dispatchEvent(event('pointerdown'));
+    const delayed = event('pointerup');
+    await new Promise(resolve => setTimeout(resolve, 650));
+    target.dispatchEvent(delayed);
+  }, await wordPoint(11));
+  assert.equal(await page.evaluate(() => window.taps.at(-1)[1]), 'voce11');
+  await page.waitForFunction(n => window.seeks.length === n, targets.length + 2);
+  await page.locator('#reader-body').press('Enter');
+  const toggle = page.locator('#linked-play-toggle');
+  await toggle.click();
+  await page.waitForFunction(() => document.querySelector('#audio').paused);
+  // Only one word remains in the audio. The old three-cue gate prevented resume.
+  await page.evaluate(() => window.playbackCommand('seek', 89650));
+  await page.waitForFunction(() => window.seeks.at(-1) >= 89.64);
+  const count = await page.evaluate(() => window.seeks.length);
+  await page.evaluate(() => {
+    const audio = document.querySelector('#audio');
+    audio.addEventListener('play', () => { window.resumeTime = audio.currentTime; audio.pause(); }, {once: true});
+  });
+  await toggle.click();
+  await page.waitForFunction(() => window.resumeTime !== undefined, undefined, {timeout: 2000});
+  assert.ok(Math.abs(await page.evaluate(() => window.resumeTime) - 89.65) < .15);
+  assert.equal(await page.evaluate(() => window.seeks.length), count);
+  // Simulate the bridge reporting zero for completed chunks in a long book.
+  await page.evaluate(async () => {
+    const db = await new Promise(resolve => {
+      indexedDB.open('alessandria', 1).onsuccess = event => resolve(event.target.result);
+    });
+    const tx = db.transaction('books', 'readwrite');
+    const store = tx.objectStore('books');
+    store.getAll().onsuccess = event => {
+      const audio = event.target.result.find(item => item.kind === 'audio');
+      Object.assign(audio, {transcriptComplete: false, transcriptionPaused: false,
+        pendingTranscription: 'device', continuousTranscription: 'running'});
+      store.put(audio);
+    };
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
+    db.close();
+  });
+  await page.addInitScript(() => {
+    window.through = .045;
+    window.runs = 0;
+    let stopped = false;
+    window.AndroidWhisper = {
+      hasWork: () => false, begin: () => '', append: () => true, startWindow: () => false,
+      start: () => { stopped = false; window.runs++; return true; },
+      cancel: () => { stopped = true; }, discard: () => {},
+      status: () => JSON.stringify(stopped ? {state:'stopped'} : {state:'running', cursor:0,
+        progress:0, backend:'CPU', preview:[], through:window.through}),
+      requestPriorityClip: () => false,
+    };
+  });
+  await page.reload();
+  const progress = page.locator('#linked-preparation output');
+  await page.waitForFunction(() => document.querySelector('#linked-preparation output')?.textContent === '0.05%');
+  await page.evaluate(() => { window.through = 11.25; });
+  await page.waitForFunction(() => document.querySelector('#linked-preparation output').textContent === '12.5%');
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({width, height:800});
+    assert.ok(await page.evaluate(() => {
+      const badge = document.querySelector('#linked-preparation');
+      return !badge.hidden && badge.getBoundingClientRect().left >=
+        document.querySelector('.linked-reader-transport').getBoundingClientRect().right;
+    }), 'progress overlaps the player at ' + width);
+  }
+  await page.evaluate(() => {
+    const button = document.querySelector('#pause-transcription');
+    button.click();
+    button.click();
+  });
+  await page.waitForFunction(() => window.runs === 2, undefined, {timeout: 5000});
+  assert.equal(await progress.textContent(), '12.5%');
+  assert.equal(await page.locator('#linked-preparation .transcribe-label span').textContent(), 'Transcribing');
   assert.deepEqual(errors, []);
-  console.log('Ten measured seeks and one estimated seek selected the right words immediately.');
+  console.log('Single taps toggled controls. Double taps and mouse double-click sought once with immediate highlights. Play resumed without seeking.');
+  console.log('Fractional progress, decoded time and rapid transcription restart passed.');
 } finally {
   await browser.close();
 }

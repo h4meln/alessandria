@@ -263,8 +263,10 @@ final class WhisperBridge {
             return WhisperEngine.sampleForAlignment(context, current.input, current.language, gpu, current.threads, update);
         }
         int[] seen = {0};
+        // Full-book work can run for hours. Reserve capacity for the system,
+        // the reader and playback. Short priority clips reuse this same worker.
         return WhisperEngine.transcribe(context, current.input, current.document, checkpointFile(current.id), current.language, gpu,
-            gpu ? current.threads : Math.min(4, current.threads), update, segment -> {
+            Math.min(current.threads, threads(false)), update, segment -> {
                 synchronized (WhisperBridge.this) {
                     if (seen[0]++ >= current.preview.size()) current.preview.add(segment);
                 }
@@ -372,7 +374,7 @@ final class WhisperBridge {
 
     private static int threads(boolean fast) {
         int cores = Runtime.getRuntime().availableProcessors();
-        return Math.max(1, Math.min(fast ? 4 : 2, cores / 2));
+        return Math.max(1, Math.min(fast ? 4 : 2, cores / (fast ? 2 : 3)));
     }
 
     @JavascriptInterface public synchronized void cancel(String id) {

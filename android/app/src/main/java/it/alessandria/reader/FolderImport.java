@@ -127,6 +127,7 @@ final class FolderImport {
         ctcResults.put(id, "");
         new Thread(() -> {
             try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
                 byte[] pcm;
                 double start = origin;
                 if (encodedPcm.isEmpty()) {
@@ -157,6 +158,7 @@ final class FolderImport {
         new Thread(() -> {
             java.net.HttpURLConnection connection = null;
             try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
                 // Avoid decoding the source when no optional companion is listening.
                 try (java.net.Socket probe = new java.net.Socket()) {
                     probe.connect(new java.net.InetSocketAddress("127.0.0.1", 8765), 300);

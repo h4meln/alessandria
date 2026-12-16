@@ -154,12 +154,35 @@ function createFold(body, frame, side, origin, loadPreview) {
   };
 }
 
-export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, commit, wordTap, centerTap, setTurning }) {
+export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, commit, wordAt, doubleTapWord, centerTap, setTurning }) {
   let drag;
   let fold;
   let animation;
   let dragFrame;
+  let pendingWord;
+  const doubleTapMs = 320;
   const directionFor = side => side * (rtl ? -1 : 1);
+
+  function clearWordTap() {
+    clearTimeout(pendingWord?.timer);
+    pendingWord = undefined;
+  }
+
+  function tapWord(word, event) {
+    const first = pendingWord;
+    clearWordTap();
+    if (first && first.pointerType === event.pointerType &&
+        first.section === word.section && first.offset === word.offset) {
+      doubleTapWord(word);
+      return;
+    }
+    // Only the single tap waits. A second tap seeks on pointerup, before
+    // the reader controls can cover the word or shift the page.
+    pendingWord = { ...word, pointerType: event.pointerType, released: event.timeStamp, timer: setTimeout(() => {
+      pendingWord = undefined;
+      if (canInteract() && !window.getSelection()?.toString()) centerTap();
+    }, doubleTapMs) };
+  }
 
   function releaseDrag() {
     const previous = drag;
@@ -171,6 +194,7 @@ export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, comm
   }
 
   function cancel() {
+    clearWordTap();
     releaseDrag();
     if (animation !== undefined) cancelAnimationFrame(animation);
     animation = undefined;
@@ -225,13 +249,17 @@ export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, comm
     if (!event.isPrimary && event.pointerType === 'touch') { cancel(); return; }
     if (event.button !== 0 || !event.isPrimary || !canInteract() || animation !== undefined || drag) return;
     if (event.target.closest('a,button,input,select,textarea')) return;
+    if (pendingWord) {
+      if (event.timeStamp - pendingWord.released > doubleTapMs) clearWordTap();
+      else clearTimeout(pendingWord.timer);
+    }
     const bounds = body.getBoundingClientRect();
     const fraction = (event.clientX - bounds.left) / bounds.width;
     const side = fraction < .35 ? -1 : fraction > .65 ? 1 : 0;
     const frame = visibleSheet(body);
     const origin = foldOrigin(frame, event.clientY);
     const selected = Boolean(window.getSelection()?.toString());
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, started: performance.now(), side, frame, origin,
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, started: event.timeStamp, side, frame, origin,
       threshold: event.pointerType === 'mouse' ? 5 : 8, samples: [{ x: event.clientX, time: performance.now() }],
       canDrag: !selected && (side !== 0 || event.pointerType !== 'mouse') };
 
@@ -290,11 +318,14 @@ export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, comm
         if (completes) turn(start.direction, start);
       }
     } else if (Math.abs(dx) < 9 && Math.abs(dy) < 9) {
-      if (performance.now() - start.started >= 600 || window.getSelection()?.toString()) return;
-      if (wordTap?.(event.clientX, event.clientY)) return;
+      // Measure contact time, independent of how late a busy WebView handles pointerup.
+      if (event.timeStamp - start.started >= 600 || window.getSelection()?.toString()) return clearWordTap();
+      const word = wordAt?.(event.clientX, event.clientY);
+      if (word) return tapWord(word, event);
+      clearWordTap();
       if (start.side) turn(directionFor(start.side), start);
       else centerTap();
-    }
+    } else clearWordTap();
   }
 
   function cancelPointer(event) {
@@ -307,10 +338,15 @@ export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, comm
 
   const events = {
     pointerdown: onDown, pointermove: onMove, pointerup: onUp,
+    // Mouse double-click normally selects text before the second pointerup.
+    mousedown: event => { if (pendingWord && event.detail > 1) event.preventDefault(); },
+    keydown: clearWordTap,
     pointercancel: cancelPointer, pointerleave: onLeave,
     lostpointercapture: event => { if (event.target === body) cancelPointer(event); },
   };
   for (const [name, handler] of Object.entries(events)) body.addEventListener(name, handler);
+  const outside = event => { if (pendingWord && !body.contains(event.target)) clearWordTap(); };
+  document.addEventListener('pointerdown', outside, true);
   window.addEventListener('resize', cancel);
   return {
     turn,
@@ -318,6 +354,7 @@ export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, comm
     disconnect() {
       cancel();
       for (const [name, handler] of Object.entries(events)) body.removeEventListener(name, handler);
+      document.removeEventListener('pointerdown', outside, true);
       window.removeEventListener('resize', cancel);
     },
   };

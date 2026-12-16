@@ -42,7 +42,11 @@ Open the URL printed by Vite. Manage library offers folder import on Android and
 
 The bottom dock shows the current audiobook and its play, pause and stop controls while you browse or read another title. When playback is idle, the dock can reopen your last book at its saved page. Android playback also exposes a media session with system play, pause, seek and skip controls. Tap **Activity** to monitor, stop, or remove entries. A stopped folder import keeps books already added, and stopping local Whisper keeps completed checkpoints. Enable Android job notifications from Activity to access the background services' Stop actions. The bundled transcription server checks for client disconnects and releases its model between decoded segments.
 
+In a linked ebook, tap a word once to show or hide the reading controls. Double-tap the same word to play from there. Play resumes from the paused position even while word timings are still being prepared. Words with estimated timings keep a separate highlight.
+
 ## Whisper transcription
+
+The linked reader shows elapsed time while waiting for the first chunk, then the percentage of the audiobook processed. Copying audio is a separate preparation step. The small pause button beside the percentage controls transcription independently of audiobook playback. Continuous linked transcription uses up to two CPU threads to leave room for Android and the reader.
 
 Choose **Settings → Transcription → Engine**.
 

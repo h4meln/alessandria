@@ -151,7 +151,7 @@ public final class AcousticAlignment {
         OrtEnvironment env = OrtEnvironment.getEnvironment();
         float[][] scores;
         try (OrtSession.SessionOptions opts = new OrtSession.SessionOptions()) {
-            opts.setIntraOpNumThreads(3);
+            opts.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors() >= 6 ? 2 : 1);
             opts.setInterOpNumThreads(1);
             try (OrtSession session = env.createSession(model.getAbsolutePath(), opts);
                  OnnxTensor tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(values), new long[]{1,values.length});

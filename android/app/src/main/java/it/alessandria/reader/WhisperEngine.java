@@ -406,7 +406,7 @@ final class WhisperEngine {
                 int effectiveThreads = threads;
                 if (power != null && (power.isPowerSaveMode() ||
                     power.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE)) {
-                    effectiveThreads = Math.min(2, threads);
+                    effectiveThreads = 1;
                 }
                 String result = new String(Native.infer(handle, samples, length, language, effectiveThreads), StandardCharsets.UTF_8);
                 batch = new JSONArray(result);
