@@ -144,16 +144,17 @@ export function tappedWord(x, y) {
   const offset = prefix.toString().length;
   const text = element.textContent;
   const offsets = textOffsets(element);
-  const word = [...text.matchAll(/[\p{L}\p{N}\p{M}]+(?:['\u2019-][\p{L}\p{N}\p{M}]+)*/gu)]
-    .find(match => {
-      const end = match.index + match[0].length;
-      if (offset < match.index - 1 || offset > end + 1) return false;
-      const range = offsets.range(match.index, end);
-      return range && [...range.getClientRects()].some(rect =>
-        x >= rect.left && x <= rect.right && y >= rect.top - 3 && y <= rect.bottom + 3);
-    });
-  if (!word) return;
-  const pdfPage = element.closest('[data-pdf-page]')?.dataset.pdfPage;
-  return { offset: word.index + Number(element.dataset.textOffset || 0),
-    spread: Boolean(element.closest('.spread-preview')), pdfPage: pdfPage === undefined ? undefined : Number(pdfPage) };
+  for (const word of text.matchAll(/[\p{L}\p{N}\p{M}]+(?:['\u2019-][\p{L}\p{N}\p{M}]+)*/gu)) {
+    if (word.index > offset + 1) break;
+    const end = word.index + word[0].length;
+    if (offset > end + 1) continue;
+    const range = offsets.range(word.index, end);
+    if (!range) continue;
+    for (const rect of range.getClientRects()) {
+      if (x < rect.left || x > rect.right || y < rect.top - 3 || y > rect.bottom + 3) continue;
+      const pdfPage = element.closest('[data-pdf-page]')?.dataset.pdfPage;
+      return { offset: word.index + Number(element.dataset.textOffset || 0),
+        spread: Boolean(element.closest('.spread-preview')), pdfPage: pdfPage === undefined ? undefined : Number(pdfPage) };
+    }
+  }
 }

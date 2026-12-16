@@ -1,5 +1,29 @@
 # Linked reading validation on Android
 
+## Reader 0.4.166 performance checks
+
+Compared with the 0.4.165 checkpoint `28fd530`. The Android tests used an isolated debug package on an Android 16 x86_64 emulator with two cores, 2,976 MiB RAM, a 192 MiB app heap growth limit and WebView 159. The physical Xiaomi did not accept the separate test install. The results below cover synthetic inputs.
+
+| Test | 0.4.165 | 0.4.166 |
+| --- | ---: | ---: |
+| Median time from pointer release to the media `seeked` event, 10,000 words | 334 ms | 104 ms |
+| Correct highlights at the end of the tap handler | 0/10 | 10/10 |
+| Correct sampled highlights around word midpoints during playback | 23/23 | 20/20 |
+| Retained phrase index for 100,000 distinct tokens, Node 24 | 9.31 MB | 1.10 MB |
+| Largest retained decoded buffer across 11 stereo test clips, desktop Chromium | 30.98 MB | 6.14 MB |
+
+The tap comparison used a 90-second silent WAV, 400 ms word intervals and ten simulated touches with the title bar hidden. Both builds sought once per visible word. The title bar intercepted one coordinate when the controls were open. The updated build's slowest seek was 499 ms. These are single runs with variable emulator load. The media event does not measure audible speech onset. Words without usable nearby timings can still need recognition before playback.
+
+The updated 40,000-word run took 28.2 seconds to open and paginate 428 pages. All ten measured taps selected the correct word immediately. All 25 sampled playback highlights matched, an intentionally mismatched word received the estimated style, follow continued on the second page and the saved position matched playback. The original run reached its pagination timeout. The memory figures above describe individual data structures. They do not measure total app memory. All 11 rendered WAV clips matched the checkpoint byte for byte.
+
+Run `node --test reader/tests/*.test.mjs` and `node --expose-gc --max-old-space-size=64 reader/tests/long-book.mjs`. The latter accepts an optional path to an earlier alignment module. After building the reader, run `reader/tests/linked-playback.mjs` and `reader/tests/playback-storage.mjs` with Node and the Playwright setup described in `reader/tests/shelf-visual.mjs`. The storage check covers reopen, edits, marks, annotations, failure rollback, reset and deletion.
+
+On the same emulator, the bundled Whisper tiny Q5_1 CPU backend used one inference thread for a 6.12-second generated English WAV at 16 kHz. Both versions returned the same two sentences and the same 15 word intervals. Neither supplied individual timestamps for “A” and “to” in the second sentence. End-to-end transcription took 49.7 seconds before and 48.6 seconds after in single runs. This fixture checks transcription consistency. It does not establish a speedup or measure translation quality.
+
+The existing shelf test differed from its 600 px reference by 1.56% on both versions. Comparing against temporary 0.4.165 captures passed the image check at all five widths. The subsequent horizontal-book travel assertion failed on both versions. The checked-in images and shelf interaction code are unchanged.
+
+## Earlier linked reading checks
+
 Version 0.4.98 was installed on the Xiaomi 24091RPADG. The DUNE opening spans printed pages 8 through 10 in the tested layout.
 
 - Requesting playback at 25 seconds with the three-page buffer at 99% triggered local repairs. Playback started automatically about 13 seconds later. The reader then processed page 11. Inspection of the rendered word ranges found zero unresolved words on each of pages 8, 9 and 10. Two verified omissions had separate markers.

@@ -35,14 +35,7 @@ export function tokens(text) {
 const clockFeatures = new WeakMap();
 
 function speechWeights(text, words, cues = [], cache = false) {
-  const durations = new Map();
   const samples = new Map();
-  for (let i = 1; i < cues.length; i++) {
-    const a = cues[i - 1], b = cues[i];
-    const span = b.start - a.start;
-    if (!a.estimated && !b.estimated && span > .06 && span < 4 && b.offset >= a.endOffset
-      && b.offset - a.endOffset < 20 && !/[\p{L}\p{N}]/u.test(text.slice(a.endOffset, b.offset))) durations.set(a.offset, span);
-  }
   let features = cache && clockFeatures.get(words);
   if (!features || features.text !== text) {
     const buckets = new Uint8Array(words.length);
@@ -62,25 +55,38 @@ function speechWeights(text, words, cues = [], cache = false) {
     features = {text, buckets, defaults};
     if (cache) clockFeatures.set(words, features);
   }
-  for (const [i, word] of words.entries()) {
-    if (!durations.has(word.offset)) continue;
-    const key = features.buckets[i];
+  // Both lists are in script order. Walk them together without retaining
+  // a separate offset-to-duration map for an entire audiobook.
+  let wordIndex = 0;
+  for (let i = 1; i < cues.length; i++) {
+    const a = cues[i - 1], b = cues[i];
+    const span = b.start - a.start;
+    if (a.estimated || b.estimated || !(span > .06 && span < 4 && b.offset >= a.endOffset
+      && b.offset - a.endOffset < 20) || /[\p{L}\p{N}]/u.test(text.slice(a.endOffset, b.offset))) continue;
+    while (wordIndex < words.length && words[wordIndex].offset < a.offset) wordIndex++;
+    if (words[wordIndex]?.offset !== a.offset) continue;
+    const key = features.buckets[wordIndex];
     if (!samples.has(key)) samples.set(key, []);
-    samples.get(key).push(durations.get(word.offset));
+    samples.get(key).push(span);
   }
   const medians = new Map();
   for (const [key, values] of samples) {
     if (values.length >= 5) medians.set(key, values.sort((a,b) => a-b)[values.length >> 1]);
   }
-  const weights = [0];
+  const weights = new Float64Array(words.length + 1);
   for (let index=0; index<words.length; index++) {
     const learned = medians.get(features.buckets[index]);
-    weights.push(weights[index] + (learned ? learned * 3.5 : features.defaults[index]));
+    weights[index + 1] = weights[index] + (learned ? learned * 3.5 : features.defaults[index]);
   }
   return weights;
 }
 
 function intervalWords(interval) {
+  // The common case is a single word with an explicit start and end.
+  if (/^[\p{L}\p{N}][\p{L}\p{N}\p{M}]*$/u.test(interval.text)) {
+    return [{word: interval.text.normalize('NFKC').toLowerCase(), offset: 0, endOffset: interval.text.length,
+      start: interval.start, end: interval.end}];
+  }
   const words = tokens(interval.text);
   if (words.length === 1) return [{...words[0], start:interval.start, end:interval.end}];
   const weights = speechWeights(interval.text, words);
@@ -275,37 +281,65 @@ export function alignTimedWords(text, transcript, from = 0, to = text.length) {
 }
 
 export function createTimedWordAligner(text, from = 0, to = text.length, written = tokens(text.slice(from, to))) {
-  const index = new Map();
-  for (let i = 0; i + phraseLength <= written.length; i++) {
-    const key = phraseAt(written, i);
-    index.set(key, index.has(key) ? -1 : i);
+  // Keep only positions into the script, rather than a second copy of every
+  // four-word phrase. A negative entry marks a repeated (ambiguous) phrase.
+  let capacity = 8;
+  while (capacity < written.length * 1.5) capacity *= 2;
+  const index = new Int32Array(capacity);
+  function slot(words, start) {
+    let hash = 2166136261;
+    for (let i = 0; i < phraseLength; i++) {
+      const word = words[start + i].word;
+      for (let j = 0; j < word.length; j++) hash = Math.imul(hash ^ word.charCodeAt(j), 16777619);
+      hash = Math.imul(hash ^ 32, 16777619);
+    }
+    let key = hash & (capacity - 1);
+    while (index[key]) {
+      // Hash collisions must never create a timing match or hide a real one.
+      const candidate = Math.abs(index[key]) - 1;
+      let i = 0;
+      while (i < phraseLength && written[candidate + i].word === words[start + i].word) i++;
+      if (i === phraseLength) break;
+      key = (key + 1) & (capacity - 1);
+    }
+    return key;
   }
-  return transcript => alignTranscriptWords(written, index, transcript, from, text);
+  for (let i = 0; i + phraseLength <= written.length; i++) {
+    const key = slot(written, i);
+    index[key] = index[key] ? -Math.abs(index[key]) : i + 1;
+  }
+  const lookup = (words, start) => index[slot(words, start)] - 1;
+  return transcript => alignTranscriptWords(written, lookup, transcript, from, text);
 }
 
-function alignTranscriptWords(written, index, transcript, from, text) {
+function alignTranscriptWords(written, lookup, transcript, from, text) {
   const spoken = [];
   for (const segment of transcript ?? []) {
     const intervals = segment.words?.length ? segment.words : [segment];
     for (const interval of intervals) {
       const words = intervalWords(interval);
-      words.forEach(word => spoken.push({
-        ...word,
-        estimated: interval === segment || words.length !== 1,
-        compound: interval !== segment && words.length > 1 && /^[\p{L}\p{N}]+(?:['’‐‑-][\p{L}\p{N}]+)+$/u.test(interval.text.trim())
-          ? interval : undefined,
-      }));
+      const estimated = interval === segment || words.length !== 1;
+      const compound = interval !== segment && words.length > 1 && /^[\p{L}\p{N}]+(?:['’‐‑-][\p{L}\p{N}]+)+$/u.test(interval.text.trim())
+        ? interval : undefined;
+      for (const {word, start, end} of words) spoken.push({word, start, end, estimated, compound});
     }
   }
   const hits = [];
   for (let i = 0; i + phraseLength <= spoken.length; i++) {
     if (spoken[i + phraseLength - 1].start - spoken[i].start > 8) continue;
-    const match = index.get(phraseAt(spoken, i));
+    const match = lookup(spoken, i);
     if (match >= 0) hits.push({ spoken: i, written: match });
   }
   const positions = new Map();
   const used = new Set();
   const result = [];
+  function add(timed, word) {
+    used.add(word.offset);
+    const cue = {word: timed.word, offset: from + word.offset, endOffset: from + word.endOffset,
+      start: timed.start, end: timed.end, estimated: timed.estimated};
+    if (timed.compound) cue.compound = timed.compound;
+    result.push(cue);
+  }
   for (const [i, hit] of hits.entries()) {
     const supports = other => other && Math.abs(other.spoken - hit.spoken) <= 14 &&
       Math.abs(other.spoken - hit.spoken - other.written + hit.written) <= 2;
@@ -313,10 +347,8 @@ function alignTranscriptWords(written, index, transcript, from, text) {
     for (let offset = 0; offset < phraseLength; offset++) {
       const word = written[hit.written + offset];
       if (used.has(word.offset)) continue;
-      used.add(word.offset);
       positions.set(hit.spoken + offset, hit.written + offset);
-      const timed = spoken[hit.spoken + offset];
-      result.push({ ...timed, offset: from + word.offset, endOffset: from + word.endOffset });
+      add(spoken[hit.spoken + offset], word);
     }
   }
   // Recover individual timed words between confirming phrases, even when
@@ -355,17 +387,16 @@ function alignTranscriptWords(written, index, transcript, from, text) {
       }
       for (const choice of choices) {
         if (!choice || used.has(choice.word.offset)) continue;
-        const {word, timed} = choice;
-        used.add(word.offset);
-        result.push({ ...timed, offset: from + word.offset, endOffset: from + word.endOffset });
+        add(choice.timed, choice.word);
       }
     }
     last = { audio, book };
   }
   // A clip can begin or end inside a sentence. Recover exact neighboring
   // words from the edge of a confirmed phrase without linking a new passage.
-  const confirmed = [...positions];
-  for (const [edge, direction] of [[confirmed[0], -1], [confirmed.at(-1), 1]]) {
+  const firstPosition = positions.entries().next().value;
+  const lastPosition = last && [last.audio, last.book];
+  for (const [edge, direction] of [[firstPosition, -1], [lastPosition, 1]]) {
     if (!edge) continue;
     const [audio, book] = edge;
     for (let distance = 1; distance <= 8; distance++) {
@@ -373,15 +404,14 @@ function alignTranscriptWords(written, index, transcript, from, text) {
       const word = written[book + direction * distance];
       if (!timed || !word || timed.word !== word.word || Math.abs(timed.start - spoken[audio].start) > 5) break;
       if (used.has(word.offset)) break;
-      used.add(word.offset);
-      result.push({ ...timed, offset: from + word.offset, endOffset: from + word.endOffset });
+      add(timed, word);
     }
   }
   const ordered = result.sort((a, b) => a.start - b.start);
   const merged = [];
   for (let i = 0; i < ordered.length;) {
+    if (!ordered[i].compound) { merged.push(ordered[i++]); continue; }
     const {compound, ...first} = ordered[i++];
-    if (!compound) { merged.push(first); continue; }
     const group = [first];
     while (ordered[i]?.compound === compound) {
       const {compound: ignored, ...next} = ordered[i++];
@@ -467,7 +497,9 @@ export function adaptiveSampling(duration, saved = [], requestedCoverage = 0, qu
 
 // Keep a coherent sequence if transcription matches a repeated phrase out of order.
 export function orderedCues(items) {
-  const byTime = [...items].sort((a, b) => a.start - b.start || b.offset - a.offset);
+  const byTime = [...items];
+  if (byTime.every((cue, i) => !i || (byTime[i-1].start < cue.start && byTime[i-1].offset < cue.offset))) return byTime;
+  byTime.sort((a, b) => a.start - b.start || b.offset - a.offset);
   const ends = [];
   const previous = [];
   for (const [index, cue] of byTime.entries()) {
@@ -501,8 +533,9 @@ export function consistentWithNarration(cue, ordered, tolerance = 4) {
 
 // Fill gaps only when both the narration clock and ebook order agree.
 export function mergeTimingEvidence(anchors, candidates) {
-  const compatible = candidates.flatMap(cue => {
-    if (!(cue.end > cue.start && cue.endOffset > cue.offset && cue.start >= 0)) return [];
+  const compatible = [];
+  for (const cue of candidates) {
+    if (!(cue.end > cue.start && cue.endOffset > cue.offset && cue.start >= 0)) continue;
     let low = 0;
     let high = anchors.length;
     while (low < high) {
@@ -512,17 +545,31 @@ export function mergeTimingEvidence(anchors, candidates) {
     }
     const before = anchors[low - 1];
     const after = anchors[low];
-    if ((before && before.endOffset > cue.offset) || (after && after.offset < cue.endOffset)) return [];
+    if ((before && before.endOffset > cue.offset) || (after && after.offset < cue.endOffset)) continue;
     const start = Math.max(cue.start, before?.end ?? 0);
     const end = Math.min(cue.end, after?.start ?? Infinity);
-    if (start === cue.start && end === cue.end) return [cue];
+    if (start === cue.start && end === cue.end) {
+      compatible.push(cue);
+      continue;
+    }
     // Independent recognizers quantize boundaries differently. Retain the
     // measured intersection only when most of the original word survives.
     if (start - cue.start > .08 || cue.end - end > .08 ||
-        end - start < Math.max(.02, (cue.end - cue.start) * .65)) return [];
-    return [{ ...cue, start, end }];
-  });
-  return orderedCues([...anchors, ...compatible]);
+        end - start < Math.max(.02, (cue.end - cue.start) * .65)) continue;
+    compatible.push({ ...cue, start, end });
+  }
+  // Each candidate is already fenced by its two ordered anchors in both
+  // dimensions. Only candidates in the same gap can conflict with each other.
+  if (!compatible.length) return anchors;
+  const additions = orderedCues(compatible);
+  if (!anchors.length) return additions;
+  const merged = new Array(anchors.length + additions.length);
+  let a = 0, b = 0;
+  while (a < anchors.length || b < additions.length) {
+    merged[a + b] = b === additions.length || (a < anchors.length && anchors[a].offset < additions[b].offset)
+      ? anchors[a++] : additions[b++];
+  }
+  return merged;
 }
 
 function spokenSamples(segments) {
@@ -1124,20 +1171,32 @@ export function choosePreparationProbe(words, attempts, earliest) {
 }
 
 // Preserve measured exact runs when other speech in a clip differs from the edition.
-export function exactNarrationRuns(text, cues, segments) {
-  const heard = segments.flatMap(segment => (segment.words || []).flatMap(intervalWords));
-  const at = new Map(heard.map((word,i) => [word.start,i]));
+export function exactNarrationRuns(text, cues, segments, singleWords) {
+  const at = new Map();
+  let index = 0, ordinal = 0;
+  for (const segment of segments) for (const interval of segment.words ?? []) {
+    const words = intervalWords(interval);
+    for (const word of words) {
+      const entry = {word: word.word, index: index++, ordinal};
+      at.set(word.start, entry);
+      if (words.length === 1) singleWords?.set(interval.start, entry);
+    }
+    // Punctuation-only tokens still interrupt a sequential word pair.
+    ordinal += Math.max(1, words.length);
+  }
   const output = [];
   let run = [];
   function finish() {
-    if (run.length >= 6 && run.filter(cue => cue.word.length >= 4).length >= 2) output.push(...run);
+    if (run.length >= 6 && run.filter(cue => cue.word.length >= 4).length >= 2) {
+      for (const cue of run) output.push(cue);
+    }
     run = [];
   }
   for (const cue of cues) {
     const previous = run.at(-1);
-    const index = at.get(cue.start);
-    if (cue.estimated || index === undefined || heard[index].word !== cue.word) { finish(); continue; }
-    if (previous && (index !== at.get(previous.start) + 1 || cue.start - previous.end > 2 ||
+    const match = at.get(cue.start);
+    if (cue.estimated || !match || match.word !== cue.word) { finish(); continue; }
+    if (previous && (match.index !== at.get(previous.start).index + 1 || cue.start - previous.end > 2 ||
       /[\p{L}\p{N}]/u.test(text.slice(previous.endOffset, cue.offset)))) finish();
     run.push(cue);
   }
@@ -1149,14 +1208,8 @@ export function exactNarrationRuns(text, cues, segments) {
 // located by the phrase aligner, retain consecutive measured word pairs
 // separated from a longer exact run by a recognition error.
 export function sequentialNarrationWords(text, matched, segments) {
-  const strong = exactNarrationRuns(text, matched, segments);
   const heard = new Map();
-  let ordinal = 0;
-  for (const segment of segments) for (const interval of segment.words ?? []) {
-    const words = tokens(interval.text);
-    if (words.length === 1) heard.set(interval.start, {word:words[0].word, ordinal});
-    ordinal += Math.max(1, words.length);
-  }
+  const strong = exactNarrationRuns(text, matched, segments, heard);
   const pairs = [];
   for (let i=1; i<matched.length; i++) {
     const left=matched[i-1], right=matched[i];

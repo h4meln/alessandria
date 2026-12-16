@@ -232,6 +232,9 @@ final class WhisperBridge {
             }
             synchronized (WhisperBridge.this) {
                 current.running = false;
+                // status() now returns the finished result. Drop the parsed
+                // preview tree while the WebView imports and saves that result.
+                current.preview.clear();
                 if (current.cancelled && job == current) {
                     resultFile(current.id).delete();
                     current.status = "{\"state\":\"stopped\"}";

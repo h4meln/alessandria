@@ -12,25 +12,51 @@ async function transaction(stores, mode, work) {
   const db = await database;
   return new Promise((resolve, reject) => {
     const tx = db.transaction(stores, mode);
-    const result = work(tx);
-    tx.oncomplete = () => resolve(result?.result);
+    let result;
+    try { result = work(tx); }
+    catch (error) {
+      // A synchronous clone error must roll back earlier writes too.
+      tx.abort();
+      reject(error);
+      return;
+    }
+    tx.oncomplete = () => resolve(Array.isArray(result) ? result.map(request => request.result) : result?.result);
     tx.onabort = () => reject(tx.error || new Error('Storage transaction aborted.'));
     tx.onerror = () => reject(tx.error);
   });
 }
 
-export const allBooks = () => transaction(['books'], 'readonly', tx => tx.objectStore('books').getAll());
+// Audio positions change during playback and after every seek. Array keys
+// keep these tiny records separate from file and comic keys (all strings).
+const positionKey = id => ['audio-position', id];
+const positions = IDBKeyRange.bound(['audio-position'], positionKey([]));
+export async function allBooks() {
+  const [books, saved] = await transaction(['books', 'files'], 'readonly', tx => [
+    tx.objectStore('books').getAll(), tx.objectStore('files').getAll(positions),
+  ]);
+  const times = new Map(saved.map(row => [row.id[1], row.time]));
+  for (const book of books) if (book.kind === 'audio' && times.has(book.id)) book.time = times.get(book.id);
+  return books;
+}
+
+export const saveAudioPosition = (id, time) => transaction(['files'], 'readwrite', tx =>
+  tx.objectStore('files').put({ id: positionKey(id), time }));
 const comicKey = (id, index) => `${id}:${index}`;
 const comicRange = id => IDBKeyRange.bound(`${id}:`, `${id};`, false, true);
 export const openFiles = id => transaction(['files'], 'readonly', tx => tx.objectStore('files').get(id));
 export const openComicPage = (id, index) =>
   transaction(['files'], 'readonly', tx => tx.objectStore('files').get(comicKey(id, index)))
     .then(row => row?.blob);
-export const saveBooks = books => transaction(['books'], 'readwrite', tx => {
-  const store = tx.objectStore('books');
-  for (const book of books) store.put(book);
+function putBook(tx, book) {
+  // A full save includes the current time, including an explicit reset to zero.
+  if (book.kind === 'audio') tx.objectStore('files').delete(positionKey(book.id));
+  return tx.objectStore('books').put(book);
+}
+export const saveBooks = books => transaction(['books', 'files'], 'readwrite', tx => {
+  for (const book of books) putBook(tx, book);
 });
-export const saveBook = book => transaction(['books'], 'readwrite', tx => tx.objectStore('books').put(book));
+export const saveBook = book => transaction(book.kind === 'audio' ? ['books', 'files'] : ['books'],
+  'readwrite', tx => putBook(tx, book));
 export const addBook = (book, files) => transaction(['books', 'files'], 'readwrite', tx => {
   tx.objectStore('books').add(book);
   tx.objectStore('files').add({ id: book.id, files });
@@ -47,7 +73,7 @@ export const addFolderBooks = books => transaction(['books', 'files'], 'readwrit
 export async function copyFolderBook(book, files) {
   const updated = { ...book, folderFile: undefined };
   await transaction(['books', 'files'], 'readwrite', tx => {
-    tx.objectStore('books').put(updated);
+    putBook(tx, updated);
     tx.objectStore('files').put({ id: book.id, files });
   });
   delete book.folderFile;
@@ -88,5 +114,6 @@ export async function addComic(book, images, signal, replace = false) {
 export const removeBook = id => transaction(['books', 'files'], 'readwrite', tx => {
   tx.objectStore('books').delete(id);
   tx.objectStore('files').delete(id);
+  tx.objectStore('files').delete(positionKey(id));
   tx.objectStore('files').delete(comicRange(id));
 });

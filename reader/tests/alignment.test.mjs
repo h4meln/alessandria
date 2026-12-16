@@ -240,6 +240,34 @@ test('an isolated repeated word between phrase anchors is not assigned arbitrari
   assert.ok(!cues.some(c=>c.word==='red'));
 });
 
+test('a dense phrase index distinguishes similar phrases and leaves duplicate passages ambiguous', () => {
+  const lines = Array.from({length: 300}, (_, i) =>
+    `capitolo${i} punto${i} lettera${i} pagina${i} tempo${i} fine${i}`);
+  const text = [...lines, lines[113]].join('\n');
+  const align = createTimedWordAligner(text);
+  for (const [index, line] of lines.entries()) {
+    const words = line.split(' ').map((text, i) => ({text, start: i, end: i + .8}));
+    const cues = align([{words}]);
+    if (index === 113) {
+      assert.equal(cues.length, 0);
+      continue;
+    }
+    assert.equal(cues.length, words.length);
+    assert.equal(cues[0].offset, text.indexOf(line));
+    assert.ok(cues.every((cue, i) => !cue.estimated && cue.start === i &&
+      text.slice(cue.offset, cue.endOffset) === words[i].text));
+  }
+});
+
+test('merging evidence orders conflicting additions without changing existing onsets', () => {
+  const cue = (offset, start) => ({offset, endOffset: offset + 1, start, end: start + .4});
+  const anchors = [cue(2, 1), cue(6, 3), cue(10, 5)];
+  const candidates = [cue(8, 4), cue(4, 2), cue(12, 6), cue(0, 0), cue(3, 2.5), cue(6, 2.9), cue(9, 6)];
+  assert.deepEqual(mergeTimingEvidence(anchors, candidates),
+    [cue(0, 0), cue(2, 1), cue(3, 2.5), cue(6, 3), cue(8, 4), cue(10, 5), cue(12, 6)]);
+  assert.deepEqual(anchors, [cue(2, 1), cue(6, 3), cue(10, 5)]);
+});
+
 test('a free audio sample can relocate a passage without using a saved timestamp', () => {
   const sentence = 'the quiet traveler waited beside the old stone bridge';
   const text = 'On the other side of the hill. ' + sentence;

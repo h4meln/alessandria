@@ -71,7 +71,6 @@ final class WhisperEngine {
     static JSONObject transcribe(Context context, File audio, android.net.Uri document, File checkpointPath, String language, boolean gpu, int threads, Progress progress,
             java.util.function.Consumer<JSONObject> preview, PriorityWork priority) throws Exception {
         File model = prepareModel(context);
-        long handle = Native.load(model.getAbsolutePath(), gpu);
         long size = audio == null ? -1 : audio.length();
         if (document != null) {
             try (var descriptor = context.getContentResolver().openAssetFileDescriptor(document, "r")) {
@@ -79,6 +78,9 @@ final class WhisperEngine {
                 size = descriptor.getLength();
             }
         }
+        // Opening a moved or inaccessible document can throw. Allocate the
+        // native model only once every exit path is covered by release().
+        long handle = Native.load(model.getAbsolutePath(), gpu);
         try (WhisperCheckpoint checkpoint = new WhisperCheckpoint(checkpointPath, size, language)) {
             SegmentWindow window = new SegmentWindow(handle, language, threads, progress, preview, checkpoint);
             window.priority = priority;

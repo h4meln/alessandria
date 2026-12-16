@@ -1,28 +1,49 @@
 export async function openingAudioWindow(url, center, signal, cache) {
-  let decoded = cache.buffer;
-  let bytes = cache.bytes || 0;
-  while ((!decoded || decoded.duration < center + 12) && bytes < 16 * 1024 * 1024 && !cache.complete) {
-    bytes = bytes ? bytes * 2 : 2 * 1024 * 1024;
+  const start = Math.max(0, Math.floor(center - 12));
+  const rate = 16000;
+  const first = start * rate;
+  signal.throwIfAborted();
+  if (cache.url !== url) {
+    cache.url = url;
+    cache.samples = undefined;
+    cache.durations = new Map();
+  }
+  // Keep the original MP3 frame clock by decoding from byte zero. Retain
+  // only a nearby mono window (at most 96 s, 5.86 MiB) between requests.
+  if (cache.samples && first >= cache.first && first + 24 * rate <= cache.first + cache.samples.length) {
+    const offset = first - cache.first;
+    return { blob: pcmWave(cache.samples.subarray(offset, offset + 24 * rate), rate), start };
+  }
+  cache.samples = undefined;
+  let decoded;
+  const limit = 16 * 1024 * 1024;
+  for (let bytes = 2 * 1024 * 1024; bytes <= limit; bytes *= 2) {
+    // On a cache miss, skip prefixes already known to end before the clip.
+    if (cache.durations.get(bytes) < center + 12) continue;
     const response = await fetch(url, { headers: { Range: 'bytes=0-' + (bytes - 1) }, signal });
     if (response.status !== 206) { await response.body?.cancel(); return; }
     const data = await response.arrayBuffer();
     const complete = data.byteLength < bytes;
-    decoded = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(data);
+    decoded = await new OfflineAudioContext(1, 1, rate).decodeAudioData(data);
     signal.throwIfAborted();
-    Object.assign(cache, {buffer: decoded, bytes, complete});
+    if (complete || bytes === limit) break;
+    cache.durations.set(bytes, decoded.duration);
+    if (decoded.duration >= center + 12) break;
+    decoded = undefined;
   }
-  if (!decoded) return;
-  const start = Math.max(0, Math.floor(center - 12));
   if (decoded.duration < center + 5) return;
-  const end = Math.min(decoded.duration, start + 24);
-  const target = new OfflineAudioContext(1, Math.floor((end - start) * 16000), 16000);
+  const cacheFirst = Math.max(0, first - 12 * rate);
+  const target = new OfflineAudioContext(1, Math.min(96 * rate, decoded.length - cacheFirst), rate);
   const source = target.createBufferSource();
   source.buffer = decoded;
   source.connect(target.destination);
-  source.start(0, start);
+  source.start(0, cacheFirst / rate);
   const samples = (await target.startRendering()).getChannelData(0);
   signal.throwIfAborted();
-  return { blob: pcmWave(samples, 16000), start };
+  cache.first = cacheFirst;
+  cache.samples = samples;
+  const offset = first - cacheFirst;
+  return { blob: pcmWave(samples.subarray(offset, offset + 24 * rate), rate), start };
 }
 
 function pcmWave(samples, rate) {
