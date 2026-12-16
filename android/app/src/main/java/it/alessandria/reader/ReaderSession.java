@@ -51,6 +51,7 @@ final class ReaderSession {
         context = owner.getApplicationContext();
         wrapper = new MutableContextWrapper(owner);
         reader = new WebView(wrapper);
+        reader.setBackgroundColor(0xff171c19);
         folders = new FolderImport(owner, reader);
         reader.getSettings().setJavaScriptEnabled(true);
         reader.getSettings().setDomStorageEnabled(true);

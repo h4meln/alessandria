@@ -105,7 +105,7 @@ export function createBookSearch(dialog) {
       context = { pageCount, pageText, openPage, resultPage };
       search();
       dialog.showModal();
-      input.focus();
+      input.focus({ preventScroll: true });
       input.select();
     },
   };

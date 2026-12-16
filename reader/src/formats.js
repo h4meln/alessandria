@@ -7,7 +7,9 @@ export const titleOf = name => name.replace(/\.[^.]+$/, '');
 export const parentPath = path => path.split('/').slice(0, -1).join('/');
 const images = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp']);
 const audio = new Set(['mp3', 'm4a', 'm4b', 'aac', 'ogg', 'opus', 'wav', 'flac']);
-const text = new Set(['txt', 'md', 'fb2', 'html', 'htm']);
+export const documentExtensions = ['txt', 'md', 'html', 'htm', 'doc', 'docx', 'ppt', 'pptx', 'odt', 'fb2', 'fb3', 'azw3', 'azw', 'kf8', 'mobi'];
+const text = new Set(documentExtensions);
+export const importFormat = (kind, name) => kind === 'text' && text.has(extension(name)) ? extension(name) : kind;
 const otherDocumentFormats = new Set(['azw', 'azw3', 'djv', 'djvu', 'doc', 'docx', 'fb3', 'kf8', 'mobi', 'odt', 'pdb', 'prc', 'rtf', 'xps']);
 const imageMime = { jpg: 'jpeg', jpeg: 'jpeg' };
 export const isImage = name => images.has(extension(name));
@@ -455,6 +457,71 @@ export async function epubPages(blob, countOnly = false) {
 }
 
 export async function plainPages(name, blob) {
+  const format = extension(name);
+  if (format === 'doc' || format === 'ppt') {
+    const { legacyPages } = await import('./legacy-office.js');
+    const pages = await legacyPages(format, blob);
+    return format === 'doc' ? plainPages('document.txt', new Blob([pages[0].text])) : pages;
+  }
+  if (format === 'pptx') {
+    const entries = await readZip(blob);
+    const xml = async path => {
+      const read = entries.get(path);
+      if (!read) throw new Error('Missing presentation part: ' + path);
+      const doc = parse(await (await read(32 * 1024 * 1024)).text());
+      if (doc.querySelector('parsererror')) throw new Error('Invalid presentation XML.');
+      return doc;
+    };
+    const presentation = await xml('ppt/presentation.xml');
+    const relationships = await xml('ppt/_rels/presentation.xml.rels');
+    const targets = new Map([...relationships.getElementsByTagNameNS('*','Relationship')]
+      .filter(rel => rel.getAttribute('Type')?.endsWith('/slide') && rel.getAttribute('TargetMode') !== 'External')
+      .map(rel => [rel.getAttribute('Id'), rel.getAttribute('Target')]));
+    const pages = [];
+    for (const slide of presentation.getElementsByTagNameNS('*','sldId')) {
+      const id = [...slide.attributes].find(attr => attr.localName === 'id' && attr.namespaceURI)?.value;
+      const target = targets.get(id);
+      if (!target) throw new Error('Missing slide relationship.');
+      const path = new URL(target,'https://presentation.local/ppt/presentation.xml').pathname.slice(1);
+      const doc = await xml(decodeURIComponent(path));
+      const lines = [...doc.getElementsByTagNameNS('*','p')].map(paragraph =>
+        [...paragraph.getElementsByTagNameNS('*','t')].map(run => run.textContent).join(''));
+      pages.push({text:lines.join('\n\n')});
+    }
+    if (!pages.some(page => page.text.trim())) throw new Error('The presentation has no readable slide text.');
+    return pages;
+  }
+  const parts = {docx:'word/document.xml', odt:'content.xml', fb3:'fb3/body.xml'};
+  if (Object.hasOwn(parts,format)) {
+    const entries = await readZip(blob);
+    const read = entries.get(parts[format]);
+    if (!read) throw new Error('The main document text is missing.');
+    const document = parse(await (await read(32 * 1024 * 1024)).text());
+    if (document.querySelector('parsererror')) throw new Error('Invalid document XML.');
+    const paragraphs = [...document.getElementsByTagNameNS('*','p')];
+    if (format === 'odt') {
+      paragraphs.push(...document.getElementsByTagNameNS('*','h'));
+      paragraphs.sort((a,b) => a.compareDocumentPosition(b) & 4 ? -1 : 1);
+    }
+    const value = paragraphs.map(node => node.textContent.trim()).filter(Boolean).join('\n\n');
+    if (!value) throw new Error('This document contains no readable paragraphs.');
+    return plainPages('document.txt', new Blob([value]));
+  }
+  if (['azw3', 'kf8', 'azw', 'mobi'].includes(extension(name))) {
+    const { MOBI } = await import('foliate-js/mobi.js');
+    const { unzlibSync } = await import('foliate-js/vendor/fflate.js');
+    const book = await new MOBI({ unzlib: unzlibSync }).open(blob);
+    try {
+      const pages = [];
+      for (const section of book.sections) {
+        const document = await section.createDocument();
+        const text = textBlocks(document).join('\n\n') || document.body?.textContent?.trim();
+        if (text) pages.push({ text });
+      }
+      if (!pages.length) throw new Error('This Kindle book contains no readable text.');
+      return pages;
+    } finally { book.destroy(); }
+  }
   const content = await blob.text();
   const ext = extension(name);
   const value = ext === 'fb2' ? textBlocks(parse(content)).join('\n\n')

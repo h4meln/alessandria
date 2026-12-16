@@ -1,0 +1,2 @@
+# Alessandria
+Preserve existing Android libraries, source-folder permissions, user annotations and resume positions. The Android reader is Java, JNI and a WebView. Build reader assets with `npm.cmd --prefix reader run build` before packaging Android. Keep benchmark models, private books and device recordings out of version control. Report device, backend and fixture for inference measurements. Keep estimated word times visually distinct from verified timings.

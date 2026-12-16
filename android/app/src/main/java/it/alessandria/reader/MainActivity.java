@@ -21,10 +21,13 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> picker;
     private ReaderSession session;
     private boolean darkChrome;
+    private boolean keyboardVisible;
 
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().setStatusBarContrastEnforced(false);
+        getWindow().getDecorView().setBackgroundColor(0xff171c19);
         getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
         getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
         getWindow().setNavigationBarContrastEnforced(false);
@@ -36,7 +39,18 @@ public final class MainActivity extends Activity {
                 ? insets.getInsets(WindowInsets.Type.displayCutout()
                     | WindowInsets.Type.ime())
                 : insets.getSystemWindowInsets();
-            view.setPadding(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom);
+            int top = safeArea.top;
+            if (Build.VERSION.SDK_INT >= 30) {
+                boolean visible = insets.isVisible(WindowInsets.Type.ime());
+                if (visible != keyboardVisible) {
+                    keyboardVisible = visible;
+                    applySystemBars();
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 30 && insets.isVisible(WindowInsets.Type.ime())) {
+                top = Math.max(top, insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top);
+            }
+            view.setPadding(safeArea.left, top, safeArea.right, safeArea.bottom);
             return Build.VERSION.SDK_INT >= 30 ? WindowInsets.CONSUMED : insets.consumeSystemWindowInsets();
         });
         session = ReaderSession.open(this);
@@ -79,7 +93,8 @@ public final class MainActivity extends Activity {
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             controller.setSystemBarsAppearance(darkChrome ? 0 : lightBars, lightBars);
             controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            controller.hide(WindowInsets.Type.systemBars());
+            if (keyboardVisible) controller.show(WindowInsets.Type.statusBars());
+            else controller.hide(WindowInsets.Type.systemBars());
         } else {
             int flags = darkChrome ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             flags |= View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN

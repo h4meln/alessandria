@@ -39,8 +39,8 @@ import './material.css';
 import { createBookModel, showBookModel, installLayout, tappedWord } from './reader-layout.js';
 import { textOffsets } from './text-range.js';
 import { folderFile, folderDocumentUrl, openFolderBook } from './folder-books.js';
-import { allBooks, openFiles, openComicPage, saveBook, addBook, addFolderBooks, addComic, copyFolderBook, removeBook } from './storage.js';
-import { importItems, epubPages, epubCover, plainPages, imageBlob, extension, isCoverFile, isDocumentFile, parentPath, kindOf } from './formats.js';
+import { allBooks, openFiles, openComicPage, saveBooks, saveBook, addBook, addFolderBooks, addComic, copyFolderBook, removeBook } from './storage.js';
+import { documentExtensions, importFormat, importItems, epubPages, epubCover, plainPages, imageBlob, extension, isCoverFile, isDocumentFile, parentPath, kindOf } from './formats.js';
 import { attachInk } from './ink.js';
 import { playbackButton, interfaceHtml, formatOptions, sortOptions, icon, iconButton, pageTools, readingAppearance } from './interface.js';
 import { transcribeOnDevice, transcribePriorityClip } from './device-transcription.js';
@@ -68,6 +68,14 @@ let settings;
 try {
   const old = JSON.parse(localStorage.settings || '{}');
   settings = { ...defaults, formats: allFormats, ...old };
+  if (!old.formatListVersion && Array.isArray(old.formats) && old.formats.includes('text')) {
+    settings.formats = [...new Set([...old.formats, ...documentExtensions])];
+  }
+  if (old.formatListVersion === 2) {
+    if (old.formats.includes('docx')) settings.formats = [...settings.formats, 'doc'];
+    if (old.formats.includes('pptx')) settings.formats = [...settings.formats, 'ppt'];
+  }
+  settings.formatListVersion = 3;
   delete settings.layout;
   if (!sortLabels.has(settings.sort)) settings.sort = defaults.sort;
   Object.assign(settings, { theme: 'dark', auto: false, scaleSpines: true, engine: 'device', maxAudioMiB: audioLimitMiB });
@@ -142,11 +150,11 @@ const clock = seconds => {
   return value >= 3600 ? `${String(Math.floor(value / 3600)).padStart(2,'0')}:${minutes}:${remainder}` : `${minutes}:${remainder}`;
 };
 let noticeTimer;
-const notice = (value = '', error = false, duration = 0) => {
+const notice = (value = '', error = false, duration = 5000) => {
   clearTimeout(noticeTimer);
   $('notice').textContent = value;
   $('notice').classList.toggle('error', error);
-  if (duration) noticeTimer = setTimeout(() => notice(), duration);
+  if (value && duration) noticeTimer = setTimeout(() => notice(), duration);
 };
 const report = error => notice(error.message || String(error), true);
 const persist = book => saveBook(book).catch(report);
@@ -532,10 +540,9 @@ function renderLibrary({ reuseShelves = false } = {}) {
   $('sort-open').title = sortLabel;
   $('sort-open').setAttribute('aria-label', sortLabel);
   const collection = libraryBooks().filter(book => !choosingLinkFor || ['pdf', 'epub', 'text'].includes(book.kind));
-  const allTags = [...new Set(collection.flatMap(book=>book.tags))].sort();
+  const allTags = [...new Set([...collection.flatMap(book=>book.tags), ...Array.from(tagIcons.values(), item => item.name)])].sort();
   if (!allTags.includes(tag)) tag = '';
   if (!$('manage').open) {
-    $('tag-filter').replaceChildren(selectOption('All tags', '', !tag), ...allTags.map(value => selectOption(value, value, value === tag)));
     renderTagFilters(allTags);
   }
   const matches = collection.filter(book => {
@@ -569,8 +576,8 @@ function renderLibrary({ reuseShelves = false } = {}) {
   const previous = groups.find(folder => folder.id === selectedFolder);
   shownFolder = shelfFolders.find(folder => folder.id === (previous?.sourceId ?? selectedFolder)) || shelfFolders[0];
   const sections = sectionsByRoot.get(shownFolder.id);
-  const pageBooks = browseField || tag ? matches : matches.filter(book => sections.some(section => section.books.has(book)));
-  const total = browseField ? pageBooks.length : tag ? collection.filter(book => book.tags.includes(tag)).length
+  const pageBooks = query || browseField || tag ? matches : matches.filter(book => sections.some(section => section.books.has(book)));
+  const total = query || browseField ? pageBooks.length : tag ? collection.filter(book => book.tags.includes(tag)).length
     : sections.reduce((sum, section) => sum + section.books.size, 0);
   const count = pageBooks.length === total ? String(total) : `${pageBooks.length} of ${total}`;
   const countLabel = `${count} ${total === 1 ? 'title' : 'titles'}`;
@@ -598,8 +605,9 @@ function renderLibrary({ reuseShelves = false } = {}) {
     .map((entries, index) => ({ entries, name: index === 0 ? name : '' }));
   const packFolders = root => sectionsByRoot.get(root.id).flatMap(section =>
     packing(matches.filter(book => section.books.has(book)), section.name));
-  const currentId = browseField ? 'group:' + browseField : tag ? tagShelf : shownFolder.id;
+  const currentId = query ? 'search' : browseField ? 'group:' + browseField : tag ? tagShelf : shownFolder.id;
   const current = prepareShelf(currentId, () => {
+    if (query) return packing(matches);
     if (!browseField) return tag ? packing(pageBooks) : packFolders(shownFolder);
     const sections = new Map();
     const unknown = browseField === 'author' ? 'Unknown author' : 'Unknown year';
@@ -614,8 +622,8 @@ function renderLibrary({ reuseShelves = false } = {}) {
   showShelfRows(current.layout);
   const keep = [currentId];
   for (const [id, neighbor] of [
-    ['shelf-peek-before', !tag && !browseField && shelfFolders[folderIndex - 1]],
-    ['shelf-peek-after', !tag && !browseField && shelfFolders[folderIndex + 1]],
+    ['shelf-peek-before', !query && !tag && !browseField && shelfFolders[folderIndex - 1]],
+    ['shelf-peek-after', !query && !tag && !browseField && shelfFolders[folderIndex + 1]],
   ]) {
     const peek = $(id);
     peek.hidden = !neighbor;
@@ -661,7 +669,26 @@ function renderLibrary({ reuseShelves = false } = {}) {
   for (const button of $('filters').querySelectorAll('[data-filter],[data-browse]')) {
     button.selected = browseField ? button.dataset.browse === browseField : button.dataset.filter === filter;
   }
-  $('filter-tag').selected = Boolean(tag);
+  $('filter-tag').selected = false;
+  const chips = $('custom-tag-filters');
+  chips.replaceChildren();
+  for (const {name,symbol} of tagIcons.values()) {
+    const chip = document.createElement('md-icon-button');
+    chip.className = 'icon-btn';
+    chip.toggle = true;
+    chip.selected = tag === name;
+    chip.type = 'button';
+    chip.innerHTML = icon(tagSymbols.includes(symbol) ? symbol : 'tag');
+    chip.title = name;
+    chip.setAttribute('aria-label',name);
+    chip.setAttribute('aria-pressed', String(tag === name));
+    chip.onclick = () => {
+      tag = tag === name ? '' : name;
+      browseField = '';
+      renderLibrary();
+    };
+    chips.append(chip);
+  }
 }
 
 function prepareShelf(id, layout) {
@@ -804,12 +831,8 @@ function renderTagFilters(tags) {
     button.type = 'button';
     button.className = 'tag-card';
     paintTag(button, name, name.startsWith('Author · ') ? 'person' : name.startsWith('Year · ') ? 'recent' : tagIcons.get(tagKey(name))?.symbol);
-    button.setAttribute('aria-pressed', String($('tag-filter').value === name));
-    button.onclick = () => {
-      $('tag-filter').value = $('tag-filter').value === name ? '' : name;
-      $('tag-filter').dispatchEvent(new Event('change',{bubbles:true}));
-      for (const item of root.children) item.setAttribute('aria-pressed', String(item === button && Boolean($('tag-filter').value)));
-    };
+    button.setAttribute('aria-label', 'Edit tag ' + name);
+    button.onclick = () => editTag(name);
     root.append(button);
   }
 }
@@ -984,11 +1007,27 @@ function activityReadingPosition(book) {
 
 async function clearActivityReadingPosition(book) {
   const start = book.kind === 'audio' ? '0:00' : 'the beginning';
+  const linkedAudio = book.ebookLink ? book : books.find(audio => audio.ebookLink?.bookId === book.id);
   const confirmed = await confirmChange('Clear saved position?',
-    `“${book.title}” will start from ${start}. Bookmarks, notes, and edits will stay in the book.`, 'Clear position');
+    `“${book.title}” will start from ${start}. ${linkedAudio ? 'Saved transcription and timing checkpoints will be cleared. ' : ''}Bookmarks, notes, and edits will stay in the book.`, 'Clear position');
   if (!confirmed || !books.includes(book)) return false;
   if (playback?.book === book) stopPlayback({ savePosition: false });
   if (active?.book === book) closeReader();
+  if (linkedAudio) {
+    if (active?.linkedAudio === linkedAudio || active?.book === linkedEbook(linkedAudio)) closeReader();
+    if (playback?.book === linkedAudio) stopPlayback({savePosition:false});
+    activity.stop(linkedAudio.id);
+    activity.stop(alignmentJobs.get(linkedAudio.id));
+    if (jobs.has(linkedAudio.id) || alignmentJobs.has(linkedAudio.id)) await transcriptionQueue;
+    window.AndroidWhisper?.acknowledge(linkedAudio.id);
+    continuousPreviews.delete(linkedAudio.id);
+    previews.delete(linkedAudio.id);
+    audioProgress.delete(linkedAudio.id);
+    linkedAudio.ebookLink = {bookId: linkedAudio.ebookLink.bookId};
+    for (const key of ['continuousTranscript','transcript','transcriptComplete','pendingTranscription','continuousTranscription']) delete linkedAudio[key];
+    linkedAudio.time = 0;
+    await saveBook(linkedAudio);
+  }
   const previous = { page: book.page, time: book.time, pageOffset: book.pageOffset, displayPosition: book.displayPosition };
   Object.assign(book, { page: 0, time: 0 });
   delete book.pageOffset;
@@ -1054,9 +1093,52 @@ $('filters').onwheel = event => {
   strip.scrollLeft += event.deltaY;
   event.preventDefault();
 };
-$('filter-tag').onclick = () => {
-  $('manage-btn').click();
-  $('tag-filter').focus();
+let editingTag = '';
+function editTag(name = '') {
+  editingTag = name;
+  const form = $('new-tag-form');
+  const input = $('new-tag-name');
+  input.value = name;
+  input.setCustomValidity('');
+  form.elements.symbol.value = tagIcons.get(tagKey(name))?.symbol || 'tag';
+  form.querySelector('[type=submit]').textContent = name ? 'Save changes' : 'Create tag';
+}
+$('filter-tag').onclick = () => { editTag(); $('tag-manager').showModal(); };
+$('new-tag-name').oninput = event => event.target.setCustomValidity('');
+for (const symbol of tagSymbols) {
+  const label = document.createElement('label');
+  label.innerHTML = '<input type="radio" name="symbol">' + icon(symbol);
+  const input = label.firstElementChild;
+  input.value = symbol;
+  input.checked = symbol === 'tag';
+  input.setAttribute('aria-label', symbol);
+  $('new-tag-icons').append(label);
+}
+$('new-tag-form').onsubmit = async event => {
+  event.preventDefault();
+  const input = $('new-tag-name');
+  const name = input.value.trim();
+  if (!name) return;
+  const key = tagKey(name);
+  const oldKey = tagKey(editingTag);
+  if (key !== oldKey && (tagIcons.has(key) || books.some(book => book.tags.some(t => tagKey(t) === key)))) {
+    input.setCustomValidity('A tag with this name already exists.');
+    input.reportValidity();
+    return;
+  }
+  const symbol = event.currentTarget.elements.symbol.value;
+  const renamed = books.filter(book => editingTag && editingTag !== name && book.tags.some(t => tagKey(t) === oldKey));
+  const updates = renamed.map(book => ({...book, tags:book.tags.map(t => tagKey(t) === oldKey ? name : t)}));
+  try {
+    if (updates.length) await saveBooks(updates);
+  } catch (error) { report(error); return; }
+  renamed.forEach((book,i) => { book.tags = updates[i].tags; });
+  if (editingTag && tagKey(tag) === oldKey) tag = name;
+  tagIcons.delete(oldKey);
+  tagIcons.set(key, {name,symbol});
+  localStorage.tagIcons = JSON.stringify([...tagIcons]);
+  editTag();
+  renderLibrary();
 };
 document.querySelectorAll('[data-close]').forEach(button => button.onclick = () => $(button.dataset.close).close());
 document.querySelectorAll('[data-step]').forEach(button => button.onclick = () => {
@@ -1112,7 +1194,6 @@ $('manage-form').onchange = event => {
   settings.copyFolderBooks = $('copy-folder-books').selected;
   remember(event.currentTarget);
   filter = $('manage-filter').value;
-  tag = $('tag-filter').value;
   if (filter !== 'all' || tag) browseField = '';
   $('shelf-scroll').scrollTop = 0;
   renderLibrary();
@@ -1186,7 +1267,16 @@ $('open-shelf-folder').onclick = () => {
   if (source) pickFolder(source);
 };
 
+const pathWidths = new ResizeObserver(entries => {
+  for (const {target} of entries) {
+    const overflow = Math.max(0, target.firstElementChild.scrollWidth - target.clientWidth);
+    target.style.setProperty('--path-shift', -overflow + 'px');
+    target.style.setProperty('--path-time', Math.max(4,overflow / 24) + 's');
+    target.toggleAttribute('data-slide', overflow > 1);
+  }
+});
 function renderFolderSources() {
+  pathWidths.disconnect();
   const target = $('folder-sources');
   target.replaceChildren();
   for (const source of folderSources) {
@@ -1200,7 +1290,10 @@ function renderFolderSources() {
     wrapper.innerHTML = icon('folder');
     const name = document.createElement('span');
     name.className = 'folder-path';
-    name.textContent = source.path;
+    const label = document.createElement('span');
+    label.textContent = source.path;
+    name.append(label);
+    pathWidths.observe(name);
     button.disabled = importBusy || scanningFolder;
     button.onclick = () => {
       settings.copyFolderBooks = $('copy-folder-books').selected;
@@ -1537,7 +1630,7 @@ async function importFiles(files, folder, signal = activity.start('files', 'File
         imageGroups.get(dir).push(file);
         continue;
       }
-      if (!settings.formats.includes(kind)) {
+      if (!settings.formats.includes(importFormat(kind,file.name))) {
         if (!folder || isDocumentFile(file.name, file.type)) failures.push(file.path + ' (unsupported or disabled format)');
         continue;
       }
@@ -1589,7 +1682,7 @@ async function importFiles(files, folder, signal = activity.start('files', 'File
         for await (const item of importItems(file.name, blob, { maxDepth: settings.depth, mime: file.type, signal, skipped })) {
           const key = keyFor(file.path, item.archivePath);
           count++;
-          if (!settings.formats.includes(item.kind)) {
+          if (!settings.formats.includes(importFormat(item.kind,item.filename))) {
             skipped(item.archivePath, 'disabled format');
             continue;
           }
@@ -2065,6 +2158,7 @@ function queueEbookAlignment(book, ebook, quick = false) {
 function enqueue(book, engine = settings.engine, continuous = book.continuousTranscription === 'running') {
   if (jobs.has(book.id)) return;
   const device = engine === 'device' && deviceAvailable;
+  if (continuous && book.transcriptionPaused) return;
   if (engine === 'device' && !device) {
     notice('On-device Whisper is available in the Android app.', true);
     return;
@@ -2116,8 +2210,12 @@ function enqueue(book, engine = settings.engine, continuous = book.continuousTra
         activity.update(book.id, (backend || 'On device') + ' · ' + percent + '%', percent);
         if (!batch.length) return;
         if (continuous) {
-          const stream = continuousPreviews.get(book.id) ?? [];
-          for (const segment of batch) stream.push(segment);
+          const stream = continuousPreviews.get(book.id) ?? book.continuousTranscript ?? [];
+          for (const segment of batch) {
+            if (!stream.length || segment.start > stream.at(-1).start) stream.push(segment);
+          }
+          book.continuousTranscript = stream;
+          if (!more) persist(book);
           continuousPreviews.set(book.id, stream);
           if (!more) active?.updateContinuousNarration?.(book);
         }
@@ -2184,7 +2282,7 @@ function enqueue(book, engine = settings.engine, continuous = book.continuousTra
     try {
       if (books.includes(book)) await saveBook(book);
       if (device) {
-        if (!failed) window.AndroidWhisper.acknowledge(book.id);
+        if (!failed && !stopped && !signal.aborted) window.AndroidWhisper.acknowledge(book.id);
         else window.AndroidWhisper.discard(book.id);
       }
     } catch (error) { report(error); }
@@ -2345,9 +2443,9 @@ function setupReadingAppearance(state) {
     persist(book);
   };
   $('close-appearance').onclick = () => { toggle.click(); toggle.focus(); };
-  for (const [axis, key, initial] of [['x','readingMarginX',20],['y','readingMarginY',24]]) {
+  for (const [axis, key, initial] of [['x','readingMarginX',20],['y','readingMarginY',36]]) {
     const slider = $('reading-margin-' + axis);
-    slider.value = book[key] ?? initial;
+    slider.value = Math.max(Number(slider.min), book[key] ?? initial);
     const apply = () => body.style.setProperty('--page-margin-' + axis, slider.value + 'px');
     apply();
     slider.onchange = () => {
@@ -2750,32 +2848,11 @@ function setupPages(state) {
   const normalTools = toolbar.querySelector('.reader-toolbar');
   const adjustments = $('ink-adjustments');
   const instruments = panel.querySelector('.ink-instruments');
-  let heldTool;
-  let holdTimer;
-  let origin;
-  const cancelHold = () => { clearTimeout(holdTimer); origin = null; };
   function showAdjustments(button) {
     selectTool(button.dataset.tool);
     adjustments.hidden = false;
     button.setAttribute('aria-expanded', 'true');
   }
-  instruments.onpointerdown = event => {
-    const button = event.target.closest('[data-tool]');
-    cancelHold();
-    heldTool = null;
-    if (!button || !event.isPrimary || event.button !== 0) return;
-    button.setPointerCapture(event.pointerId);
-    origin = [event.clientX, event.clientY];
-    holdTimer = setTimeout(() => {
-      heldTool = button;
-      showAdjustments(button);
-    }, 450);
-  };
-  instruments.onpointermove = event => {
-    if (origin && Math.hypot(event.clientX-origin[0], event.clientY-origin[1]) > 8) cancelHold();
-  };
-  instruments.onpointerup = instruments.onpointercancel = instruments.onlostpointercapture = cancelHold;
-  instruments.oncontextmenu = event => event.preventDefault();
   instruments.onkeydown = event => {
     if ((event.key === 'ArrowUp' || event.key === 'ContextMenu') && event.target.dataset.tool) {
       event.preventDefault();
@@ -2807,8 +2884,8 @@ function setupPages(state) {
   };
   $('ink-tools').onclick = event => {
     const button = event.target.closest('[data-tool]');
-    if (button && !(event.detail && heldTool === button)) selectTool(button.dataset.tool);
-    heldTool = null;
+    if (button) showAdjustments(button);
+
   };
   $('ink-color').oninput = event => { state.color = event.target.value; };
   const widthSlider = $('ink-size');
@@ -2834,7 +2911,7 @@ function setupPages(state) {
   document.addEventListener('keydown', state.keydown);
   const release = state.dispose;
   state.dispose = () => {
-    cancelHold();
+
     disconnectLayout();
     pageTurns.disconnect();
     document.removeEventListener('keydown', state.keydown);
@@ -2861,7 +2938,7 @@ async function setupReaderFollow(state, audiobook) {
   let previewCues = [];
   let cues = [];
   let silence = [];
-  let following = true;
+  const following = true;
   let confidenceSurfaces = [];
   let omissions = [];
   function omissionAt(offset) {
@@ -2872,15 +2949,7 @@ async function setupReaderFollow(state, audiobook) {
     ? new Intl.Segmenter(undefined, { granularity: 'sentence' }) : undefined;
   let highlighted;
   let browsing = false;
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'follow-narration';
-  button.innerHTML = icon('audio') + '<span>Follow audiobook</span>';
-  button.setAttribute('aria-pressed', 'true');
-  function setBrowsing(value) {
-    browsing = value;
-    button.innerHTML = icon('audio') + (browsing ? '<span>Back to the voice</span>' : '<span>Follow audiobook</span>');
-  }
+  function setBrowsing(value) { browsing = value; }
   const openingCache = {};
   const repairBackend = /Adreno.*735/i.test(JSON.parse(window.AndroidWhisper?.hardware?.() || "{}").gpu || "") ? "cpu" : "auto";
   const windowInputKey = crypto.randomUUID();
@@ -2888,7 +2957,8 @@ async function setupReaderFollow(state, audiobook) {
   const timingWork = new AbortController();
   const canPrepare = Boolean(window.AndroidWhisper?.startWindow);
   const batteryPaused = () => Boolean(window.AndroidWhisper?.batteryPaused?.());
-  let waitingForPower = batteryPaused();
+  const workPaused = () => batteryPaused() || Boolean(audiobook.transcriptionPaused);
+  let waitingForPower = workPaused();
   function beginContinuousTranscription() {
     if (!canPrepare || waitingForPower || audiobook.transcriptComplete || !audiobook.ebookLink || audiobook.continuousTranscription ||
         jobs.has(audiobook.id) || alignmentJobs.has(audiobook.id)) return;
@@ -2903,8 +2973,6 @@ async function setupReaderFollow(state, audiobook) {
   let showProgressAfter = 0;
   let clearNarrationStatus;
   let narrationStatus;
-  let coverageCues;
-  let coverageDuration;
   let liveCheck;
   let lastAhead;
   let checkSeekWindow = true;
@@ -2921,14 +2989,14 @@ async function setupReaderFollow(state, audiobook) {
     return estimateNarrationGap(speech, cue, cues[index + 1], time, 'offset', silence);
   }
 
-  function keepLocated(matches) {
+  function keepLocated(matches, ctc = true) {
     if (!matches.length || active !== state || linkedEbook(audiobook) !== state.book) return;
     const previous = audiobook.ebookLink;
     const windows = previous.repairWindows ?? [];
     const known = new Set(windows.filter(window => window.located).flatMap(window => window.cues.map(cue => cue.offset)));
     const added = matches.filter(cue => !known.has(cue.offset));
     if (!added.length) return;
-    audiobook.ebookLink = {...previous, repairWindows: [...windows, {located:true, ctc:true, refined:true, cues:added}]};
+    audiobook.ebookLink = {...previous, repairWindows: [...windows, {located:true, ctc, refined:true, cues:added}]};
     persist(audiobook);
     refreshTimings();
   }
@@ -2955,42 +3023,83 @@ async function setupReaderFollow(state, audiobook) {
     } finally { bridge.discardCtc(id); }
   }
 
-  async function locatePrintedWord(word, initial, signal) {
+  let tapDocument = audiobook.folderFile;
+  async function whisperTapMatches(center, signal) {
+    const id = crypto.randomUUID();
+    let result;
+    if (jobs.has(audiobook.id)) {
+      result = await transcribePriorityClip(audiobook.id, id, center, undefined, signal);
+    }
+    if (!result) {
+      signal.throwIfAborted();
+      const blob = tapDocument ? undefined : (await openFiles(audiobook.id))?.files?.[0];
+      tapDocument ??= await audioDocument(audiobook, blob, signal);
+      signal.throwIfAborted();
+      if (!tapDocument && !blob) return [];
+      result = await transcribeOnDevice(id, blob, (settings.language || '').toLowerCase(), repairBackend,
+        () => {}, signal, false, {center, seconds:24, document:tapDocument, bookId:windowInputKey});
+    }
+    signal.throwIfAborted();
+    const segments = normalizeTranscript(result);
+    const exact = sequentialNarrationWords(text, orderedCues(alignScript(segments)), segments);
+    if (exact.length >= 12) return exact;
+    // Proper names often break an exact run. Locate the passage by its other
+    // distinctive words, then retain only words actually timed by Whisper.
+    const guided = guideNarration(text, segments, scriptWords).filter(cue => !cue.estimated);
+    return guided.length > exact.length ? guided : exact;
+  }
+
+  async function locatePrintedWord(word, initial, signal, useWhisper = false) {
     const pivot = lastStartedIndex(scriptWords, word.offset, item => item.offset);
     const left = scriptWords[Math.max(0, pivot - 12)];
     const right = scriptWords[Math.min(scriptWords.length - 1, pivot + 12)];
     const excerpt = text.slice(left.offset, right.endOffset).slice(0, 450);
     let center = initial;
-    let lower, upper;
+    let lower, upper, nearest;
+    let predicted = initial;
     const tried = new Set();
     for (let attempt = 0; attempt < 6; attempt++) {
       signal.throwIfAborted();
       if (waitingForPower || active !== state || playback?.book !== audiobook) return;
       const bucket = Math.round(center / 6);
-      if (tried.has(bucket)) return;
+      if (tried.has(bucket)) {
+        // Shift the clip boundary so the recognizer hears different context.
+        center = bucket*6 + (attempt % 2 ? -6 : 6);
+        continue;
+      }
       tried.add(bucket);
-      const heard = await decodeProbe(bucket * 6, excerpt, signal);
+      const matches = useWhisper ? await whisperTapMatches(bucket * 6, signal)
+        : locateDecodedPassage(await decodeProbe(bucket * 6, excerpt, signal), alignScript);
       signal.throwIfAborted();
-      const matches = locateDecodedPassage(heard, alignScript);
-      if (!matches.length) return;
-      keepLocated(matches);
+      if (!matches.length) {
+        // A clip of credits, silence or changed wording may have no unique phrase.
+        center = predicted + (attempt % 2 ? -1 : 1) * Math.ceil((attempt+1)/2) * 12;
+        continue;
+      }
+      keepLocated(matches, !useWhisper);
       const hit = matches.find(cue => word.offset >= cue.offset && word.offset < cue.endOffset);
       if (hit) return hit;
       const before = matches.filter(cue => cue.offset < word.offset).at(-1);
       const after = matches.find(cue => cue.offset > word.offset);
       if (before && (!lower || before.offset > lower.offset)) lower = before;
       if (after && (!upper || after.offset < upper.offset)) upper = after;
+      nearest = [lower,upper].filter(Boolean).sort((a,b) =>
+        Math.abs(a.offset-word.offset)-Math.abs(b.offset-word.offset))[0];
       if (lower && upper) {
         center = narrationProbeCenter(speech, lower, upper, word.offset);
-        if (!Number.isFinite(center)) return;
-        if (before && after && after.start - before.end < 3) return {start:center, estimated:true};
+        if (!Number.isFinite(center)) break;
+        if (upper.start - lower.end < 8) return {start:center, estimated:true};
       } else {
         const edge = before ?? after;
         const units = speech.unitsAt(word.offset) - speech.unitsAt(edge.offset);
         center = edge.start + units / (speech.rateAt?.(edge.start) || speech.unitsPerSecond || 3);
       }
       center = Math.max(0, Math.min(audioElement.duration, center));
-      if (!Number.isFinite(center) || Math.abs(center - initial) > 600) return;
+      if (!Number.isFinite(center) || Math.abs(center - initial) > 600) break;
+      predicted = center;
+    }
+    if (nearest && Math.abs(nearest.offset-word.offset) <= 120) {
+      return {start:nearest.start, estimated:true};
     }
   }
 
@@ -3327,7 +3436,6 @@ async function setupReaderFollow(state, audiobook) {
       checkingNarration = false;
     }
   }
-  $('reader').querySelector('.reader-toolbar').append(button);
 
   function rebuild() {
     link = audiobook.ebookLink;
@@ -3506,64 +3614,17 @@ async function setupReaderFollow(state, audiobook) {
     const whole = audiobook.continuousTranscription === 'running' ? audioProgress.get(audiobook.id) : undefined;
     badge.hidden = !canPrepare || (!waitingForPower && !tapProbe && !whole && !status?.busy && !paused && !nearby);
     if (badge.hidden) return;
-    const stage = waitingForPower ? 'Low battery' : tapProbe ? 'Checking word timing' :
+    const stage = waitingForPower ? (audiobook.transcriptionPaused ? 'Paused' : 'Low battery') : tapProbe ? 'Checking word timing' :
       whole?.stage || (waitingToPlay ? 'Preparing read-along' : status?.busy ? 'Aligning words' : whole ? 'Transcribing' : 'Transcription');
-    badge.dataset.power = String(waitingForPower);
-    const place = status?.place ?? `Page ${displayIndex(state) + 1}`;
-    const localDetail = Number.isFinite(status?.percent) ? `${place} · ${status.percent}%` : place;
-    const through = whole?.through ?? continuousPreviews.get(audiobook.id)?.at(-1)?.end;
-    const wholeRow = badge.querySelector('.transcription-book');
-    const timeline = badge.querySelector('.transcription-meter');
-    wholeRow.hidden = !whole;
-    const percent = whole?.percent ?? status?.percent;
-    if (!timeline.hasAttribute('data-coverage')) {
-      timeline.value = Math.max(0, Math.min(100, Number(percent) || 0));
-      timeline.indeterminate = !waitingForPower && Boolean(status?.busy) && !Number.isFinite(percent);
-    }
-    if (whole) {
-      const value = whole.percent + '%';
-      if (wholeRow.lastElementChild.textContent !== value) wholeRow.lastElementChild.textContent = value;
-      const elapsed = through ? clock(through) : '';
-      if (wholeRow.querySelector('time').textContent !== elapsed) wholeRow.querySelector('time').textContent = elapsed;
-    }
-    const elapsed = (performance.now()-bufferStartedAt)/1000;
-    const eta = waitingToPlay && bufferSeconds >= .5 && bufferSeconds < 3 && elapsed >= 1
-      ? ' · ~' + Math.max(1,Math.ceil(elapsed*(3-bufferSeconds)/bufferSeconds)) + ' s left' : '';
-    const detail = waitingForPower ? 'Paused · plug in to resume' : whole?.detail ||
-      (waitingToPlay ? (whole?.backend === 'Preparing' ? 'Waiting for Whisper' : 'Matching narration') +
-        ' · ' + bufferSeconds.toFixed(1) + ' / 3 s ready' + eta : bufferMessage || localDetail);
-    if (badge.querySelector('strong').textContent !== stage) badge.querySelector('strong').textContent = stage;
-    if (badge.querySelector('small').textContent !== detail) badge.querySelector('small').textContent = detail;
+    badge.dataset.power = String(batteryPaused());
+    const through = whole?.through ?? audiobook.continuousTranscript?.at(-1)?.end ?? 0;
+    const percent = audiobook.transcriptComplete ? 100 : whole?.percent ??
+      (audioElement.duration > 0 ? 100 * through / audioElement.duration : 0);
+    const label = Math.min(100, Math.max(0, Math.floor(percent))) + '%';
+    const value = badge.querySelector('output');
+    if (value.textContent !== label) value.textContent = label;
+    badge.title = stage + ' · ' + label;
     badge.dataset.busy = String(!waitingForPower && Boolean(waitingToPlay || tapProbe || status?.busy || whole));
-
-    const duration = audioElement.duration;
-    if (!Number.isFinite(duration) || duration <= 0 || (coverageCues === cues && coverageDuration === duration)) return;
-    coverageCues = cues;
-    coverageDuration = duration;
-    const bins = 160;
-    const coverage = new Float64Array(bins);
-    const span = duration / bins;
-    for (const cue of cues) {
-      if (!confirmedCue(cue) || cue.start < 0 || cue.start >= duration || cue.end <= cue.start) continue;
-      const end = Math.min(duration, cue.end);
-      for (let index = Math.floor(cue.start / span); index < bins && index * span < end; index++) {
-        coverage[index] += Math.min(end, (index + 1) * span) - Math.max(cue.start, index * span);
-      }
-    }
-    const hasCoverage = coverage.some(seconds => seconds > 0);
-    timeline.toggleAttribute('data-coverage', hasCoverage);
-    if (hasCoverage) {
-      // Keep the wave moving underneath a stationary, clockwise audiobook timeline.
-      const stops = Array.from(coverage, (seconds, index) => {
-        const opacity = seconds === 0 ? 0 : .4 + .6 * Math.min(1, seconds / span);
-        return `rgb(0 0 0 / ${opacity.toFixed(2)}) ${index / bins}turn ${(index + 1) / bins}turn`;
-      });
-      timeline.style.maskImage = `conic-gradient(${stops.join(',')})`;
-      timeline.value = 100;
-      timeline.indeterminate = false;
-    } else {
-      timeline.style.removeProperty('mask-image');
-    }
   }
 
   function addsConfirmedWord(cue) {
@@ -3665,6 +3726,8 @@ async function setupReaderFollow(state, audiobook) {
   state.isWaitingForNarration = () => waitingToPlay || Boolean(tapProbe);
   state.cancelBufferedPlay = () => {
     playRequest++;
+    tapProbe?.abort();
+    tapProbe = undefined;
     waitingToPlay = false;
     playbackBuffering(false);
   };
@@ -3717,7 +3780,7 @@ async function setupReaderFollow(state, audiobook) {
         }
         if (waitingForPower || !canPrepare || now > deadline) {
           bufferMessage = 'No confirmed speech here yet. Turn Follow off to listen.';
-          notice('No confirmed timing here yet. Turn off Follow audiobook to listen immediately.', false, 5200);
+          notice('Waiting for confirmed narration at this position.', false, 5200);
           return;
         }
         if (now >= nextCheck && !checkingNarration) {
@@ -3890,14 +3953,14 @@ async function setupReaderFollow(state, audiobook) {
 
   function playAt(time, confirmed) {
     if (playback?.book !== audiobook) return;
-    following = true;
-    button.setAttribute('aria-pressed', 'true');
     setBrowsing(false);
     state.wordSeekAt = performance.now();
     if (confirmed) showProgressAfter = performance.now() + 5000;
     pendingSeek = { book: audiobook, time };
     if (audioElement.readyState) seekPendingAudio();
-    state.requestBufferedPlay(time).catch(report);
+    state.cancelBufferedPlay();
+    startAudioPlayback().catch(report);
+    beginContinuousTranscription();
   }
 
   function sync() {
@@ -3961,51 +4024,70 @@ async function setupReaderFollow(state, audiobook) {
     tapProbe?.abort();
     tapProbe = undefined;
     refreshTimings();
-    const target = starts[section] + offset;
-    if (omissionAt(target)) { notice('This word was omitted in the narration.', false, 2400); return true; }
+    const tapped = speech.wordAt(starts[section] + offset);
+    if (!tapped) return true;
+    const target = tapped.offset;
     const index = lastStartedIndex(cues, target, cue => cue.offset);
     const before = cues[index];
     const after = cues[index + 1];
-    const direct = before && target >= before.offset && target < before.endOffset;
-    if (direct && before.scoredNarration)
-      notice(`Narrator: “${before.spoken}” · ${clock(before.start)} · ${Math.round(before.confidence*100)}% match`, false, 3200);
-    const tapped = speech.wordAt(target);
-    // Seek inside the estimated word so decoder rounding at its leading
-    // boundary doesn't select the previous word.
-    const inside = tapped ? tapped.offset + (tapped.endOffset - tapped.offset) * .35 : target;
-    const approximate = estimateNarrationGap(speech, before, after, speech.unitsAt(inside), 'time', silence, true);
-    const seed = localItalian && audiobook.folderFile && !waitingForPower ? narrationProbeCenter(speech, before, after, target) : undefined;
-    const position = direct ? before.start : approximate ?? seed;
-    if (Number.isFinite(position)
-      && (direct || (before && after))) {
-      const confirmed = direct && confirmedCue(before);
-      const acousticStart = direct ? measuredOnsets.get(before.offset) : undefined;
-      const precise = Number.isFinite(acousticStart) && Math.abs(acousticStart-position)<.9;
-      const landing = precise ? Math.min(acousticStart, shortWordAttack(cues[index-1], before))
-        : position;
-      const bounded = confirmedCue(before) && confirmedCue(after) && after.start-before.end<4;
-      if (tapped && localItalian && audiobook.folderFile && !waitingForPower &&
-          (!confirmed || (!precise && !before.scoredNarration))) {
-        const request=tapProbe=new AbortController();
-        const signal=AbortSignal.any([request.signal,timingWork.signal]);
-        liveCheck?.abort();
-        renderNarrationStatus();
-        locatePrintedWord(tapped,landing,signal).then(hit=>{
-          if(signal.aborted || active!==state || playback?.book!==audiobook) return;
-          tapProbe=undefined;
-          if(hit) playAt(hit.start,true);
-          else notice('Could not verify this word against the audio.',false,2800);
-        }).catch(error=>{if(!signal.aborted)report(error);}).finally(()=>{
-          if(tapProbe===request) tapProbe=undefined;
-          if(active===state) renderNarrationStatus();
-        });
-        return true;
-      }
-      playAt(landing, confirmed || bounded);
-      if (!confirmed) notice('Estimated audiobook position', false, 1800);
+    if (confirmedCue(before) && target >= before.offset && target < before.endOffset) {
+      const onset = measuredOnsets.get(before.offset);
+      playAt(Number.isFinite(onset) && Math.abs(onset-before.start)<.9 ? onset : before.start,true);
       return true;
     }
-    notice('No reliable timing for this word yet.', false, 3000);
+    const units = speech.unitsAt(target);
+    const approximate = estimateNarrationGap(speech, before, after, units, 'time', silence, true);
+    if (Number.isFinite(approximate) && confirmedCue(before) && confirmedCue(after) &&
+        after.start >= before.end && after.start - before.end <= 8 &&
+        after.offset - before.endOffset <= 120) {
+      // The speaker can pronounce a name that the decoder misses. Reuse its
+      // measured neighbors on later taps without decoding the same clip again.
+      playAt(approximate,false);
+      return true;
+    }
+    const duration = audioElement.duration;
+    if (!(duration > 0) || !Number.isFinite(duration)) return true;
+    const left = speech.unitsAt(before?.endOffset ?? 0);
+    const right = speech.unitsAt(after?.offset ?? text.length);
+    const start = before?.end ?? 0;
+    const end = after?.start ?? duration;
+    // A broad estimate schedules the first decode. It is never stored as a word timestamp.
+    const anchors = [before,after].filter(confirmedCue);
+    const closest = anchors.sort((a,b) => Math.abs(a.offset-target)-Math.abs(b.offset-target))[0];
+    const pace = closest && (speech.rateAt?.(closest.start) || speech.unitsPerSecond);
+    const broad = right > left && end > start ? start + (units-left)/(right-left)*(end-start) : audioElement.currentTime;
+    const fromAnchor = pace > 0 ? closest.start + (units-speech.unitsAt(closest.offset))/pace : broad;
+    const guess = approximate ?? (anchors.length===1 && Math.abs(fromAnchor-closest.start)<360 ? fromAnchor : broad);
+    const center = Math.max(0, Math.min(duration-.01, guess));
+    if (!canPrepare || waitingForPower) {
+      playAt(center,false);
+      return true;
+    }
+    state.cancelBufferedPlay();
+    const request = tapProbe = new AbortController();
+    const signal = AbortSignal.any([request.signal, timingWork.signal, AbortSignal.timeout(120000)]);
+    liveCheck?.abort();
+    renderNarrationStatus();
+    locatePrintedWord(tapped,center,signal,!(localItalian && audiobook.folderFile)).then(hit => {
+      if (signal.aborted || active !== state || playback?.book !== audiobook) return;
+      if (hit) {
+        tapProbe = undefined;
+        // A short gap fenced by measured speech can start listening. Its words stay grey.
+        playAt(hit.start,!hit.estimated);
+      } else {
+        const i = lastStartedIndex(cues,target,cue=>cue.offset);
+        const near = estimateNarrationGap(speech,cues[i],cues[i+1],units,'time',silence,true);
+        // Honour the explicit seek without promoting an estimate into karaoke evidence.
+        playAt(Math.max(0,Math.min(duration-.01,near ?? center)),false);
+      }
+    }).catch(error => {
+      if (request.signal.aborted || timingWork.signal.aborted || active!==state || playback?.book!==audiobook) return;
+      tapProbe = undefined;
+      playAt(center,false);
+    }).finally(() => {
+      if (tapProbe === request) tapProbe = undefined;
+      if (active === state) renderNarrationStatus();
+    });
     return true;
   };
   state.readingMoved = () => {
@@ -4023,16 +4105,6 @@ async function setupReaderFollow(state, audiobook) {
     tryLive = false;
     liveCheck?.abort();
     setBrowsing(false);
-  };
-  button.onclick = () => {
-    if (browsing) {
-      setBrowsing(false);
-      sync();
-      return;
-    }
-    following = !following;
-    button.setAttribute('aria-pressed', String(following));
-    if (following) { setBrowsing(false); sync(); }
   };
   // Follow the audio clock independently of the browser's variable
   // timeupdate cadence, which can miss short words under load.
@@ -4122,8 +4194,34 @@ async function setupReaderFollow(state, audiobook) {
   audioElement.addEventListener('seeking', onSeeking);
   audioElement.addEventListener('seeked', sync);
   state.syncLinkedPage = sync;
+  const control = $('pause-transcription');
+  if (control) {
+    const paint = () => {
+      control.innerHTML = icon(audiobook.transcriptionPaused ? 'play' : 'pause');
+      control.setAttribute('aria-label', audiobook.transcriptionPaused ? 'Resume transcription' : 'Pause transcription');
+    };
+    paint();
+    control.onclick = () => {
+      audiobook.transcriptionPaused = !audiobook.transcriptionPaused;
+      waitingForPower = workPaused();
+      if (audiobook.transcriptionPaused) {
+        liveCheck?.abort();
+        tapProbe?.abort();
+        if (jobs.has(audiobook.id)) {
+          audiobook.continuousTranscription = 'yielding';
+          activity.stop(audiobook.id);
+        }
+      } else {
+        if (audiobook.continuousTranscription === 'deferred') delete audiobook.continuousTranscription;
+        beginContinuousTranscription();
+      }
+      persist(audiobook);
+      paint();
+      sync();
+    };
+  }
   const powerTimer = canPrepare && setInterval(() => {
-    const low = batteryPaused();
+    const low = workPaused();
     if (low === waitingForPower) return;
     waitingForPower = low;
     if (low) { liveCheck?.abort(); tapProbe?.abort(); }
@@ -4167,6 +4265,9 @@ function updatePageNav(state) {
   const atEnd = page + ($('reader-body').dataset.layout === 'spread' ? 2 : 1) >= count;
   $('previous-page').disabled = rtl ? atEnd : page === 0;
   $('next-page').disabled = rtl ? page === 0 : atEnd;
+  const bookmarkCount = Object.keys(state.book.marks).length;
+  const badge = $('bookmark-count');
+  if (badge) badge.textContent = String(bookmarkCount);
   const marked = bookmarksOn(state, page).length > 0;
   $('bookmark').setAttribute('aria-pressed', String(marked));
   $('bookmark').setAttribute('aria-label', marked ? 'Remove page bookmark' : 'Bookmark page');
@@ -4368,13 +4469,77 @@ function installSpeed(container, book) {
 function audioSeekBar(id, label) {
   return `<div class="audio-seek-bar">
     <m3e-linear-progress-indicator variant="wavy" max="1" value="0" aria-hidden="true"></m3e-linear-progress-indicator>
+    <span class="zoom-ruler" aria-hidden="true"></span>
     <md-slider id="${id}" min="0" max="0" step=".1" value="0" aria-label="${label}"></md-slider>
   </div>`;
 }
 function updateSeekWave(slider, paused) {
-  const wave = slider.previousElementSibling;
+  const wave = slider.parentElement.querySelector('m3e-linear-progress-indicator');
   wave.variant = paused ? 'flat' : 'wavy';
   wave.value = slider.max > 0 ? slider.value / slider.max : 0;
+}
+
+// Keep native slider semantics for keyboard access. A pointer starts on a
+// logarithmic overview; lifting it above the track narrows the time scale.
+function installPrecisionSeek(slider, audio) {
+  const track = slider.parentElement;
+  let drag;
+  const overview = fraction => 1800 * Math.expm1(fraction * Math.log1p(audio.duration / 1800));
+  const fractionAt = x => {
+    const rect = drag.rect;
+    return Math.max(0, Math.min(1, (x - rect.left) / rect.width));
+  };
+  let frame;
+  const display = time => {
+    slider.max = 10000;
+    const fraction = drag?.fine ? (time - drag.start) / drag.span : Math.log1p(time / 1800) / Math.log1p(audio.duration / 1800);
+    slider.value = Math.round(10000 * fraction);
+    slider.setAttribute('aria-valuetext',clock(time));
+    updateSeekWave(slider,audio.paused);
+  };
+  function move(event) {
+    const fraction = fractionAt(event.clientX);
+    const fine = drag.y - event.clientY > 24;
+    if (fine !== drag.fine) {
+      drag.span = Math.min(audio.duration,300);
+      drag.start = Math.max(0, Math.min(audio.duration-drag.span, drag.time-fraction*drag.span));
+      drag.fine = fine;
+      track.toggleAttribute('data-zoom',fine);
+      if (fine) {
+        track.dataset.start = clock(drag.start);
+        track.dataset.end = clock(drag.start+drag.span);
+      }
+    }
+    drag.time = fine ? drag.start + fraction*drag.span : overview(fraction);
+    if (!frame) frame=requestAnimationFrame(() => {
+      frame=undefined;
+      if (!drag) return;
+      display(drag.time);
+      track.dataset.preview = clock(drag.time);
+    });
+  }
+  track.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button || !(audio.duration>0) || slider.disabled) return;
+    event.preventDefault(); event.stopPropagation();
+    track.setPointerCapture(event.pointerId);
+    drag = {id:event.pointerId,y:event.clientY,fine:false,rect:slider.getBoundingClientRect()};
+    move(event);
+  },true);
+  track.addEventListener('pointermove',event => { if (drag?.id===event.pointerId) move(event); });
+  function finish(event) {
+    if (drag?.id!==event.pointerId) return;
+    if (event.type==='pointerup') { move(event); audio.currentTime=drag.time; }
+    cancelAnimationFrame(frame); frame=undefined;
+    track.removeAttribute('data-zoom');
+    drag=undefined;
+    delete track.dataset.preview;
+  }
+  for(const name of ['pointerup','pointercancel','lostpointercapture']) track.addEventListener(name,finish);
+  slider.oninput = () => { if (!drag && audio.duration>0) audio.currentTime=overview(Number(slider.value)/10000); };
+  return () => {
+    if (!drag && audio.duration>0) display(audio.currentTime);
+    return drag?.time ?? audio.currentTime;
+  };
 }
 
 function installLinkedTransport(state, book) {
@@ -4390,11 +4555,8 @@ function installLinkedTransport(state, book) {
   </div><div class="listening-position"><output id="linked-reader-time"></output></div>`;
   $('reader').append(panel);
   $('reader').insertAdjacentHTML('beforeend', `<aside id="linked-preparation" role="status" hidden>
-    <m3e-loading-indicator class="transcription-activity" aria-hidden="true"></m3e-loading-indicator>
-    <div class="transcription-copy"><strong>Transcription</strong><small></small>
-      <div class="transcription-book" hidden><span>Audiobook</span><time></time><b></b></div></div>
-    <span class="transcription-donut" role="img" aria-label="Audiobook timing coverage, clockwise from the start"><m3e-circular-progress-indicator class="transcription-meter" variant="wavy" max="100" value="0" aria-hidden="true"></m3e-circular-progress-indicator>
-      ${icon('batteryLow')}</span>
+    <span class="work-control"><m3e-loading-indicator class="transcription-activity" aria-hidden="true"></m3e-loading-indicator><button type="button" id="pause-transcription"></button></span>
+    <div class="transcribe-label"><span>Transcribe</span><output aria-label="Audiobook transcription progress"></output></div>
   </aside>`);
   installSpeed(panel.querySelector('.listening-position'), book);
   const play = $('linked-play-toggle');
@@ -4404,28 +4566,7 @@ function installLinkedTransport(state, book) {
   };
   $('linked-skip-back').onclick = () => window.playbackCommand('back');
   $('linked-skip-next').onclick = () => window.playbackCommand('forward');
-  let seekGestureAt = -Infinity;
-  let previewingPosition = false;
-  seek.addEventListener('pointerdown', () => {
-    seekGestureAt = performance.now();
-  });
-  seek.addEventListener('keydown', () => { seekGestureAt = performance.now(); toggleReadingChrome(state, true); });
-  seek.oninput = event => {
-    if (playback?.book !== book) return;
-    if (event.isTrusted && (seekGestureAt <= (state.wordSeekAt ?? -Infinity)
-      || (performance.now() - seekGestureAt > 15000))) {
-      seek.value = audioElement.currentTime;
-      return;
-    }
-    previewingPosition = true;
-    sync();
-    toggleReadingChrome(state, true);
-  };
-  seek.onchange = () => {
-    if (previewingPosition && playback?.book===book) audioElement.currentTime=Number(seek.value);
-    previewingPosition=false;
-  };
-  seek.addEventListener('pointercancel',()=>{previewingPosition=false;sync();});
+  const syncSeek = installPrecisionSeek(seek,audioElement);
   const sync = () => {
     const available = playback?.book === book;
     play.disabled = seek.disabled = !available;
@@ -4435,11 +4576,10 @@ function installLinkedTransport(state, book) {
       play.setAttribute('aria-label', label + ' audiobook');
       play.innerHTML = icon(label.toLowerCase());
     }
-    seek.max = available && Number.isFinite(audioElement.duration) ? audioElement.duration : 0;
-    if (!previewingPosition) seek.value = available ? audioElement.currentTime : 0;
-    updateSeekWave(seek, audioElement.paused);
+    const time = syncSeek();
     panel.toggleAttribute('data-playing', available && !audioElement.paused);
-    $('linked-reader-time').textContent = clock(Number(seek.value)) + (Number(seek.max) ? " / " + clock(Number(seek.max)) : "");
+    $('linked-reader-time').textContent = clock(time) + (audioElement.duration ? " / " + clock(audioElement.duration) : "");
+
   };
   syncReaderPlayback = sync;
   const release = state.dispose;
@@ -4453,10 +4593,11 @@ function reportPlayback() {
     Math.round(audioElement.currentTime * 1000) || 0, Math.round(duration * 1000));
 }
 function saveAudio() {
-  if (!playback || !audioElement.readyState) return;
+  if (!playback || !audioElement.readyState || pendingSeek || audioElement.seeking) return;
   playback.book.time = audioElement.currentTime;
   persist(playback.book);
 }
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveAudio(); });
 function audioSource(book) {
   return folderDocumentUrl(book.folderFile) + '&media=1';
 }
@@ -4542,7 +4683,7 @@ for (const event of ['play', 'pause', 'ended', 'seeked']) {
   });
 }
 audioElement.addEventListener('timeupdate', () => {
-  if (!playback) return;
+  if (!playback || !audioElement.readyState || pendingSeek || audioElement.seeking) return;
   playback.book.time = audioElement.currentTime;
   if (Date.now() - audioSaveTime > 2500) {
     audioSaveTime = Date.now();
@@ -4630,7 +4771,6 @@ function setupAudio(state, blob) {
     if (coverImage) URL.revokeObjectURL(coverImage.src);
   };
   installSpeed(footer.querySelector('.audio-transport-controls'), book);
-  let previewingPosition = false;
   const scrubber = $('audio-seek');
   const play = $('audio-toggle');
   play.onclick = () => audio.paused ? startAudioPlayback().catch(report) : audio.pause();
@@ -4641,17 +4781,12 @@ function setupAudio(state, blob) {
       play.innerHTML = icon(label.toLowerCase());
       play.setAttribute('aria-label', label);
     }
-    scrubber.max = Number.isFinite(audio.duration) ? audio.duration : 0;
-    if (!previewingPosition) scrubber.value = audio.currentTime || 0;
-    updateSeekWave(scrubber, audio.paused);
-    $('audio-current').textContent = clock(Number(scrubber.value));
+    $('audio-current').textContent = clock(syncSeek());
     $('audio-end').textContent = clock(audio.duration);
     if (state.followLinked && !$('linked-audio-reader').hidden) updateLinkedPassage(state);
   }
   syncReaderPlayback = syncPlayback;
-  scrubber.oninput = () => { previewingPosition=true; syncPlayback(); };
-  scrubber.onchange = () => { audio.currentTime=Number(scrubber.value); previewingPosition=false; };
-  scrubber.addEventListener('pointercancel',()=>{previewingPosition=false;syncPlayback();});
+  const syncSeek = installPrecisionSeek(scrubber,audio);
   syncPlayback();
   refreshDock();
   $('audio-back').onclick = () => { audio.currentTime = Math.max(0, audio.currentTime - 15); };

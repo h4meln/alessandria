@@ -26,6 +26,10 @@ export const openFiles = id => transaction(['files'], 'readonly', tx => tx.objec
 export const openComicPage = (id, index) =>
   transaction(['files'], 'readonly', tx => tx.objectStore('files').get(comicKey(id, index)))
     .then(row => row?.blob);
+export const saveBooks = books => transaction(['books'], 'readwrite', tx => {
+  const store = tx.objectStore('books');
+  for (const book of books) store.put(book);
+});
 export const saveBook = book => transaction(['books'], 'readwrite', tx => tx.objectStore('books').put(book));
 export const addBook = (book, files) => transaction(['books', 'files'], 'readwrite', tx => {
   tx.objectStore('books').add(book);

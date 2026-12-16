@@ -25,7 +25,10 @@ import java.util.concurrent.Executors;
 final class WhisperBridge {
     private static final int MAX_BLOCK = 300000;
     private final Context context;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> new Thread(() -> {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        task.run();
+    }, "Whisper worker"));
     private Job job;
     private String gpu;
     private volatile boolean lowBattery;
@@ -366,7 +369,7 @@ final class WhisperBridge {
 
     private static int threads(boolean fast) {
         int cores = Runtime.getRuntime().availableProcessors();
-        return Math.max(1, fast ? Math.min(8, cores) : Math.min(4, cores - 1));
+        return Math.max(1, Math.min(fast ? 4 : 2, cores / 2));
     }
 
     @JavascriptInterface public synchronized void cancel(String id) {

@@ -289,14 +289,8 @@ export function attachPageTurns(body, { rtl, canInteract, canTurn, preview, comm
         cancel();
         if (completes) turn(start.direction, start);
       }
-    } else if (Math.abs(dx) < 9 && Math.abs(dy) < 9 && performance.now() - start.started < 600
-      && !window.getSelection()?.toString()) {
-      const box = body.getBoundingClientRect();
-      if (!start.side && Math.abs(event.clientX - box.left - box.width / 2) <= box.width * .08 &&
-          Math.abs(event.clientY - box.top - box.height / 2) <= box.height * .08) {
-        centerTap();
-        return;
-      }
+    } else if (Math.abs(dx) < 9 && Math.abs(dy) < 9) {
+      if (performance.now() - start.started >= 600 || window.getSelection()?.toString()) return;
       if (wordTap?.(event.clientX, event.clientY)) return;
       if (start.side) turn(directionFor(start.side), start);
       else centerTap();

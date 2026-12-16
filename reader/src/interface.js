@@ -1,3 +1,4 @@
+import { documentExtensions } from './formats.js';
 import { instrument } from './instruments.js';
 
 const shapes = {
@@ -75,7 +76,8 @@ export const sortOptions = [
   ['author', 'Author A–Z'], ['added', 'Newest added'], ['pages', 'Most pages'],
 ];
 export const formatOptions = [
-  ['pdf', 'file', 'PDF'], ['epub', 'book', 'EPUB'], ['text', 'file', 'Text'],
+  ['pdf', 'file', 'PDF'], ['epub', 'book', 'EPUB'], ['text', 'file', 'Other plain text'],
+  ...documentExtensions.map(ext => [ext, 'file', ext.toUpperCase()]),
   ['manga', 'manga', 'Manga'], ['archive', 'archive', 'Archives'], ['audio', 'audio', 'Audio'],
 ];
 const stepper = (name, label, min, max) => `<div class="setting-row"><label for="${name}">${label}</label>
@@ -119,7 +121,7 @@ export const interfaceHtml = `
           ${icon('sort')}
         </md-icon-button>
         ${iconButton('reading-activity-open', 'recent', 'Reading activity', 'aria-haspopup="dialog" aria-controls="activity-panel"')}
-        <md-icon-button type="button" class="icon-btn" id="activity-open" title="Jobs" aria-label="Jobs" aria-haspopup="dialog" aria-controls="jobs-panel">${icon('jobs')}</md-icon-button><m3e-badge id="activity-summary" for="activity-open" position="above-after" aria-hidden="true"></m3e-badge>
+        <span class="counted-action"><md-icon-button type="button" class="icon-btn" id="activity-open" title="Jobs" aria-label="Jobs" aria-haspopup="dialog" aria-controls="jobs-panel">${icon('jobs')}</md-icon-button><span class="action-count" id="activity-summary" aria-hidden="true"></span></span>
         ${iconButton('refresh-folder', 'refresh', 'Refresh folder', 'disabled')}
       </div>
     </header>
@@ -162,7 +164,7 @@ export const interfaceHtml = `
         iconButton('filter-' + key, name, label, `data-filter="${key}" aria-pressed="${key === 'all'}"`)).join('')}
         ${iconButton('author-facet','person','Browse authors','data-browse="author" aria-pressed="false"')}
         ${iconButton('year-facet','calendar','Browse publication years','data-browse="year" aria-pressed="false"')}
-        ${iconButton('filter-tag', 'tag', 'Tags', 'aria-pressed="false"')}
+        <span id="custom-tag-filters"></span>${iconButton('filter-tag', 'tag', 'Tags', 'aria-pressed="false"')}
       </nav>
       ${iconButton('manage-btn', 'shelves', 'Manage library')}
     </div>
@@ -214,13 +216,14 @@ export const interfaceHtml = `
     </fieldset>
 
   </form></dialog>
+  <dialog class="sheet editorial-dialog" id="tag-manager"><form id="new-tag-form"><label>Tag name<input id="new-tag-name" maxlength="80" required></label><fieldset id="new-tag-icons"><legend>Tag icon</legend></fieldset><button type="submit">Create tag</button>      <div class="tag-controls"><div id="filter-tag-cards" class="tag-cards"></div></div><button type="button" data-close="tag-manager" aria-label="Close">${icon("close")}</button></form></dialog>
   <dialog class="sheet editorial-dialog" id="manage" aria-labelledby="manage-heading"><form id="manage-form">
     <header class="dialog-head"><h2 id="manage-heading">Manage library</h2></header>
     <fieldset><legend>${icon('folder')} Sources</legend>
       <div class="tiles source-tiles">${sourceAction('import', 'file', 'Files')}${sourceAction('import-folder', 'folder', 'Folder')}</div><div id="folder-sources"></div>
       <label class="switch" hidden>Copy folder books into library<md-switch id="copy-folder-books" aria-label="Copy folder books into library" icons show-only-selected-icon></md-switch></label>
       <md-filled-select label="Filter" id="manage-filter">${filters.map(([key, , label]) => `<md-select-option value="${key}"><span slot="headline">${label}</span></md-select-option>`).join('')}</md-filled-select>
-      <div class="tag-controls"><md-filled-select label="Tags" id="tag-filter" aria-label="Filter by tag"></md-filled-select><div id="filter-tag-cards" class="tag-cards"></div></div>
+
     </fieldset>
 
   </form>${iconButton('manage-close','close','Close manage library','data-close="manage"')}</dialog>
@@ -323,7 +326,7 @@ export const readingAppearance = `<section id="reading-appearance" aria-label="R
     <m3e-button type="button" variant="tonal" data-reading-font="serif">Serif</m3e-button>
     <m3e-button type="button" variant="tonal" data-reading-font="sans">Sans</m3e-button>
   </m3e-button-group></div>
-  <div class="appearance-row"><label for="reading-margin-x">Side margins</label><md-slider id="reading-margin-x" min="0" max="64" step="4" aria-label="Side margins"></md-slider></div>
+  <div class="appearance-row"><label for="reading-margin-x">Side margins</label><md-slider id="reading-margin-x" min="16" max="64" step="4" aria-label="Side margins"></md-slider></div>
   <div class="appearance-row"><label for="reading-margin-y">Top and bottom margins</label><md-slider id="reading-margin-y" min="0" max="80" step="4" aria-label="Top and bottom margins"></md-slider></div>
   <div class="appearance-row"><span>Line spacing</span>${readerSelect('line-spacing','Line spacing',spacingChoices)}</div>
 </section>`;
@@ -337,7 +340,7 @@ export function pageTools(rtl, reflowable, searchable) {
     </m3e-button-group>
     <div class="reader-tool-actions" role="group" aria-label="Reader tools">
       ${reflowable ? iconButton('appearance-toggle', 'type', 'Reading appearance', 'aria-expanded="false" aria-controls="reading-appearance"') : ''}
-      ${iconButton('bookmark', 'bookmark', 'Bookmark page')}
+      <span class="counted-action">${iconButton('bookmark', 'bookmark', 'Bookmark page')}<span class="action-count" id="bookmark-count"></span></span>
       ${searchable ? iconButton('book-search-open', 'search', 'Find in book', 'aria-haspopup="dialog" aria-controls="book-search"') : ''}
       ${searchable ? `${iconButton('highlight-in-book','marker','Browse highlights','aria-pressed="false"')}<div id="highlight-navigation" hidden>
         ${iconButton('previous-highlight', 'back', 'Previous highlight')}<output id="highlight-number"></output>${iconButton('highlight-phrases','list','Show highlighted phrases')}${iconButton('next-highlight', 'next', 'Next highlight')}
