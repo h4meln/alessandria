@@ -100,6 +100,22 @@ final class ReaderSession {
         if (reader.getUrl() == null) reader.loadUrl("https://" + HOST + "/");
     }
 
+    @JavascriptInterface public String appVersion() { return BuildConfig.VERSION_NAME; }
+
+    @JavascriptInterface public boolean openUpdate(String version) {
+        // The WebView can request only an Alessandria release, never an arbitrary URL or intent.
+        if (!visible || version == null || !version.matches("[0-9]{1,8}\\.[0-9]{1,8}\\.[0-9]{1,8}")) return false;
+        Uri apk = Uri.parse("https://github.com/h4meln/alessandria/releases/download/v" + version
+            + "/Alessandria-" + version + ".apk");
+        try {
+            context.startActivity(new Intent(Intent.ACTION_VIEW, apk)
+                .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
     @JavascriptInterface public synchronized void keepRunning(String key, boolean active) {
         if (!"folder".equals(key) && !"server".equals(key)) return;
         if (active) {

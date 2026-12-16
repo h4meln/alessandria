@@ -52,6 +52,7 @@ import { hasTextSections, savedRanges } from './book-highlights.js';
 import { pageAtAnchor, paginateText, renderText } from './text-pagination.js';
 import { attachTextPinch } from './text-pinch.js';
 import { attachPageTurns } from './page-turn.js';
+import { setupAppUpdates } from './app-updates.js';
 
 const $ = id => document.getElementById(id);
 const app = $('app');
@@ -60,7 +61,7 @@ const deviceAvailable = Boolean(window.AndroidWhisper);
 let deviceHardware;
 try { deviceHardware = JSON.parse(window.AndroidWhisper.hardware()); } catch { /* Browser or older native host. */ }
 const audioLimitMiB = (deviceHardware?.ramMiB ?? 0) >= 6000 ? 4096 : 2048;
-const defaults = { depth: 3, maxAudioMiB: audioLimitMiB, resume: false, rtl: true, auto: false, endpoint: '', token: '', language: '',
+const defaults = { depth: 3, maxAudioMiB: audioLimitMiB, resume: false, automaticUpdates: true, rtl: true, auto: false, endpoint: '', token: '', language: '',
   theme: 'dark', whitePage:false, night:false, stylus: false, sort: 'recent', scaleSpines: true, engine: deviceAvailable ? 'device' : 'server' };
 const sortLabels = new Map(sortOptions);
 const allFormats = formatOptions.map(([key]) => key);
@@ -1148,6 +1149,7 @@ document.querySelectorAll('[data-step]').forEach(button => button.onclick = () =
   input.dispatchEvent(new Event('change',{bubbles:true}));
 });
 const settingsForm = $('settings-form');
+const updates = native && setupAppUpdates(window.AndroidLibraryWork, settings.automaticUpdates);
 function fillForm(form) {
   for (const [name, value] of Object.entries(settings)) {
     const field = form.elements[name];
@@ -1178,6 +1180,7 @@ function saveSettings() {
   settings.formats = [...settingsForm.querySelectorAll('[data-format]')].filter(chip => chip.selected)
     .map(tile => tile.dataset.format);
   remember(settingsForm);
+  if (updates) updates.setAutomatic(settings.automaticUpdates);
   theme();
 }
 settingsForm.onchange = saveSettings;

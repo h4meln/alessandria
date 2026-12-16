@@ -214,6 +214,19 @@ export const interfaceHtml = `
       <label class="switch">Read manga right to left<md-switch name="rtl" aria-label="Read manga right to left" icons show-only-selected-icon></md-switch></label>
       <label class="switch">Draw with stylus only<md-switch name="stylus" aria-label="Draw with stylus only" icons show-only-selected-icon></md-switch></label>
     </fieldset>
+    <fieldset id="app-updates" hidden>
+      <legend>${icon('refresh')} App updates</legend>
+      <label class="switch">Check automatically<md-switch name="automaticUpdates" aria-label="Check automatically" aria-describedby="update-help" icons show-only-selected-icon></md-switch></label>
+      <p class="muted" id="update-help">Check GitHub once a day while the app is open. Downloads start only when you choose.</p>
+      <div class="update-details">
+        <span id="installed-version"></span>
+        <span id="update-status" role="status"></span>
+      </div>
+      <div class="update-actions">
+        <md-filled-tonal-button id="check-updates" type="button">Check now</md-filled-tonal-button>
+        <md-filled-button id="download-update" type="button" hidden>Download APK</md-filled-button>
+      </div>
+    </fieldset>
 
   </form></dialog>
   <dialog class="sheet editorial-dialog" id="tag-manager"><form id="new-tag-form"><label>Tag name<input id="new-tag-name" maxlength="80" required></label><fieldset id="new-tag-icons"><legend>Tag icon</legend></fieldset><button type="submit">Create tag</button>      <div class="tag-controls"><div id="filter-tag-cards" class="tag-cards"></div></div><button type="button" data-close="tag-manager" aria-label="Close">${icon("close")}</button></form></dialog>

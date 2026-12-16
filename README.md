@@ -6,6 +6,8 @@ Alessandria combines a local bookshelf, a manga and ebook reader, and an audiobo
 
 Use a recent Android System WebView on a 64-bit Android 10 or later device. The APK includes ARM64 and x86-64 libraries for the bundled multilingual tiny Whisper model.
 
+Get the Android APK from [GitHub Releases](https://github.com/h4meln/alessandria/releases/latest). Install it over the existing app to keep your library. In **Settings → App updates**, **Check automatically** is on by default and checks GitHub once a day while the app is open. Turn it off to use **Check now** only. The check requests public release information without sending book or playback data. **Download APK** opens the matching release asset in Android. Installation is always manual.
+
 For a Windows build, install Android SDK Platform 36, Build Tools 36.1.0, NDK 28.2.13676358, and CMake 3.22.1. Set `ANDROID_HOME` and `JAVA_HOME`, and use Gradle 8.13 with JDK 17 or later. With Node.js 20 or later and npm installed, run from the project root:
 
 ```powershell
