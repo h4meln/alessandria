@@ -29,8 +29,25 @@ class ReaderDocument {
     }),
   );
   bool measuring = false;
+  List<Leaf> Function(int)? measure;
+  // A provisional leaf represents a whole section. If playback arrives
+  // before the background layout pass, resolve the exact fragment now.
+  int resolve(int i, int? offset, {bool previous = false}) {
+    final leaf = pages[i], callback = measure;
+    if (!measuring ||
+        callback == null ||
+        leaf.end != 0 ||
+        sections[leaf.section].text.isEmpty)
+      return i;
+    final fragments = callback(leaf.section);
+    pages.replaceRange(i, i + 1, fragments);
+    if (offset != null) return pageAt(leaf.section, offset);
+    return previous ? i + fragments.length - 1 : i;
+  }
+
   void dispose() {
     closed = true;
+    measure = null;
     release();
   }
 
@@ -251,6 +268,9 @@ class _BookViewState extends State<BookView> {
     // Measure the resume section first. Only lightweight line boundaries
     // survive once a section has been measured.
     final visible = <int, List<Leaf>>{};
+    List<Leaf> layout(int j) =>
+        visible.putIfAbsent(j, () => paginate(doc.sections[j], j, size, style));
+    if (doc.measuring) doc.measure = layout;
     if (doc.flow &&
         doc.sections.length > 8 &&
         doc.pages.isEmpty &&
@@ -263,9 +283,10 @@ class _BookViewState extends State<BookView> {
         j <= math.min(n + 1, doc.sections.length - 1);
         j++
       ) {
-        visible[j] = paginate(doc.sections[j], j, size, style);
+        layout(j);
       }
       doc.measuring = true;
+      doc.measure = layout;
       doc.pages = [
         for (int j = 0; j < doc.sections.length; j++)
           ...(visible[j] ?? [Leaf(j)]),
@@ -278,17 +299,20 @@ class _BookViewState extends State<BookView> {
     for (int i = 0; i < doc.sections.length; i++) {
       if (!mounted || doc.closed || serial != id) return;
       if (doc.flow) {
-        pages.addAll(visible[i] ?? paginate(doc.sections[i], i, size, style));
+        pages.addAll(layout(i));
       } else {
         pages.add(Leaf(i));
       }
       if (budget.elapsedMilliseconds >= 6) {
+        if (s.speech.book != null && s.linked)
+          await Future<void>.delayed(const Duration(milliseconds: 40));
         await WidgetsBinding.instance.endOfFrame;
         budget.reset();
       }
     }
     if (!mounted || doc.closed || serial != id) return;
     doc.measuring = false;
+    doc.measure = null;
     doc.pages = pages;
     final offset = s.current!.integer('pageOffset');
     final index = doc.pageAt(s.current!.integer('page'), offset);
@@ -600,7 +624,7 @@ class _LeafState extends State<LeafView> {
     }
     final listen = drawing ? (PointerEvent e) => draw(e, canvas) : null;
     Widget leaf = Listener(
-      onPointerDown: listen,
+      onPointerDown: listen ?? (s.linked ? (_) => s.retainTouchedPage() : null),
       onPointerMove: listen,
       onPointerUp: listen,
       onPointerCancel: listen,

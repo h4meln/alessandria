@@ -161,7 +161,11 @@ class Speech {
       if (r.items('segments').isNotEmpty) {
         data['recognizedClips'] = [
           ...data.items('recognizedClips').reversed.take(47).toList().reversed,
-          {'center': priority, 'segments': r['segments']},
+          {
+            'center': priority,
+            'segments': r['segments'],
+            if (r['pauses'] is List) 'pauses': r['pauses'],
+          },
         ];
         if (s.sound == b) s.align();
       }

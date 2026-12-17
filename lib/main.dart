@@ -21,6 +21,7 @@ import 'narration.dart' hide Row;
 
 part 'session.dart';
 part 'design.dart';
+part 'book_model.dart';
 part 'library.dart';
 part 'organize.dart';
 part 'settings.dart';

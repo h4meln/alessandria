@@ -9,8 +9,8 @@
   });
   const read = key => JSON.parse(localStorage.getItem(key) || 'null');
   async function write(name,data){
-    check(sink.begin(name));
     const blob=data instanceof Blob?data:new Blob([JSON.stringify(data)]);
+    check(sink.begin(name,blob.size));
     for(let i=0;i<blob.size;i+=196608){
       const encoded=await new Promise((ok,fail)=>{
         const reader=new FileReader();
@@ -31,9 +31,12 @@
   delete prefs.endpoint;
   const catalog={prefs,books:[],folders:read('folderSources')??[],hidden:read('removedFolderSources')??[],
     last:localStorage.lastBook,tags:(read('tagIcons')??[]).map(x=>x[1]),history:read('activityHistory')??[]};
-  for (const id of all){
+  for (const [i,id] of all.entries()){
     const b=await get('books',id);
-    const file=await get('files',id);
+    sink.progress(i+1,all.length,!!b.folderFile);
+    // Linked books resolve through the original tree grant. An older
+    // cached blob for the same ID must not be copied during migration.
+    const file=b.folderFile?null:await get('files',id);
     const state={};
     for(const key of ['edits','marks','ink','transcript','continuousTranscript','ebookLink','recognizedClips']) {
       if(b[key]!=null)state[key]=b[key];

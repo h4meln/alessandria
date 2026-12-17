@@ -40,8 +40,8 @@ class Narration {
         ms >= selectedAt - 40 &&
         ms < selectedAt + 100)
       return selected;
-    final i = at(ms);
-    if (i < 0 || rank[i] >= 2) return i;
+    var i = at(ms);
+    if (i >= 0 && rank[i] >= 2) return i;
     final k = floorIndex(evidence.length, (j) => times[evidence[j]] <= ms);
     int origin = k < 0 ? 0 : evidence[k], start = k < 0 ? 0 : times[origin];
     if (selected >= 0 &&
@@ -50,7 +50,17 @@ class Narration {
         selectedAt >= start) {
       origin = selected;
       start = selectedAt;
+      // Rebuilding after a recognition result can move the estimated
+      // timeline by seconds. Advance from the touched word using its new
+      // relative durations until the real playback clock reaches a cue.
+      if (rank[selected] < 2 && times[selected] != selectedAt) {
+        i = at(times[selected] + ms - selectedAt);
+        if (k + 1 < evidence.length && evidence[k + 1] > selected) {
+          i = math.min(i, evidence[k + 1] - 1);
+        }
+      }
     }
+    if (i < 0) return -1;
     if (i < origin) return origin;
     if ((i - origin) * 105 > ms - start) return origin + (ms - start) ~/ 340;
     return i;
@@ -106,10 +116,12 @@ class Narration {
       previous[n] = heads[k] ?? -1;
       heads[k] = n++;
     }
-    void record(int i, int t, int priority) {
+    final releases = Int32List(count);
+    void record(int i, int t, int priority, [int end = 0]) {
       if (i < 0 || i >= count || t < 0 || rank[i] >= priority) return;
       rank[i] = priority;
       times[i] = t;
+      releases[i] = end > t && end - t <= 3000 ? end : 0;
     }
 
     void cue(Map c, int priority) {
@@ -121,15 +133,35 @@ class Narration {
         (c['word'] ?? c['text'] ?? '').toString(),
       );
       if (token != null && keys[i] != _key(token[0]!).hashCode) return;
-      record(i, _ms(c['start']), c['estimated'] == true ? 1 : priority);
+      record(
+        i,
+        _ms(c['start']),
+        c['estimated'] == true ? 1 : priority,
+        _ms(c['end']),
+      );
     }
 
     for (final c in link['spokenWordCorrections'] ?? []) {
-      cue(c, 6);
+      cue(c, 10);
     }
-    for (final window in link['repairWindows'] ?? []) {
+    // Older releases stored multiple overlapping repairs, oldest first.
+    // Keep playback-clock, acoustic and manual corrections ahead of file
+    // extraction and give a fresh correction priority within its class.
+    final windows = link['repairWindows'] as List? ?? const [];
+    for (final window in windows.reversed) {
       for (final c in window['cues'] ?? []) {
-        cue(c, 5);
+        cue(
+          c,
+          window['fillOnly'] == true
+              ? 2
+              : window['located'] == true
+              ? 9
+              : window['ctc'] == true
+              ? (c['acousticRefined'] == true ? 8 : 7)
+              : window['live'] == true
+              ? 6
+              : 5,
+        );
       }
     }
     for (final p in link['passages'] ?? []) {
@@ -146,20 +178,24 @@ class Narration {
       record(first, _ms(p['start']), 1);
       for (final a in p['anchors'] ?? []) {
         if (a is List && a.length >= 2 && a.first is int) {
-          cue({'offset': start + a.first, 'start': a[1]}, 4);
+          cue({
+            'offset': start + a.first,
+            'start': a[1],
+            if (a.length >= 3) 'end': a[2],
+          }, 4);
         }
       }
     }
 
-    void align(List rows) {
+    void align(List rows, {int strength = 4}) {
       // Use surrounding words to reattach after omissions, prefaces and
       // recognition errors. Common words alone never relocate the cursor.
-      int cursor = -1;
+      int cursor = -1, lastTime = 0;
       for (final row in rows) {
         if (row is! Map || row['start'] is! num) continue;
         final words = row['words'] as List?;
         final parts = words == null || words.isEmpty ? [row] : words;
-        final tokens = <(int, int, int)>[];
+        final tokens = <(int, int, int, int)>[];
         for (final word in parts) {
           final matches = wordExpression
               .allMatches((word['text'] ?? word['word'] ?? '').toString())
@@ -173,30 +209,57 @@ class Narration {
               word == row ||
                       word['estimated'] == true ||
                       word['start'] == null ||
-                      j != 0
+                      matches.length != 1
                   ? 1
-                  : 3,
+                  : strength,
+              matches.length == 1 ? end : 0,
             ));
           }
         }
         for (int j = 0; j < tokens.length; j++) {
-          final (key, t, priority) = tokens[j];
-          final target = cursor < 0
-              ? t * count ~/ math.max(1, duration)
-              : cursor;
+          final (key, t, priority, end) = tokens[j];
+          // A title, publisher credit or recognition error is not evidence
+          // for a jump across chapters. Anchor each clip near the audio
+          // clock, then follow its accepted words in reading order.
+          final projected = duration > 0 ? t * count ~/ duration : t ~/ 370;
+          final target = cursor < 0 ? math.min(projected, t ~/ 130) : cursor;
+          final span = cursor < 0
+              ? math.max(1200, target ~/ 6)
+              : math.max(128, math.max(0, t - lastTime) ~/ 120 + 64);
+          final lo = cursor < 0 ? math.max(0, target - span) : cursor;
+          final hi = math.min(
+            count - 1,
+            math.min(t ~/ 110 + 1400, target + span),
+          );
           int best = -1, score = 0, dist = count + 1;
           void consider(int pos) {
-            if (pos < 0 || pos >= count || keys[pos] != key) return;
+            if (pos < lo || pos > hi || keys[pos] != key) return;
             int v = 1;
+            int run = 1;
             for (
               int h = 1;
-              h <= 4 && j + h < tokens.length && pos + h < count;
+              h <= 6 && j + h < tokens.length && pos + h < count;
               h++
             ) {
-              if (keys[pos + h] == tokens[j + h].$1) v++;
+              if (keys[pos + h] == tokens[j + h].$1) {
+                v++;
+                if (run == h) run++;
+              }
             }
             final d = (pos - target).abs();
-            if (cursor >= 0 && pos >= target && d <= 3) v += 2;
+            final adjacent = cursor >= 0 && d <= 3 && t - lastTime <= 3500;
+            if (!adjacent) {
+              if (d <= 16) {
+                if (run < 2 &&
+                    !(v >= 3 || previous[pos] == -1 && heads[key] == pos))
+                  return;
+              } else if (d <= 160) {
+                if (run < 3 && !(run >= 2 && v >= 4)) return;
+              } else if (run < 4 && !(run >= 3 && v >= 5))
+                return;
+            }
+            v += run;
+            if (adjacent) v += 4;
             if (v > score || v == score && d < dist) {
               best = pos;
               score = v;
@@ -209,29 +272,34 @@ class Narration {
               consider(cursor + h);
             }
           }
-          if (score < 3) {
-            int seen = 0;
-            for (
-              int p = heads[key] ?? -1;
-              p >= 0 && seen++ < 384;
-              p = previous[p]
-            ) {
-              if (cursor < 0 || p >= cursor) consider(p);
+          if (score < 6) {
+            // Frequent words may occur thousands of times. Searching from
+            // the end of the book alone misses their early occurrences.
+            if (hi - lo < 3000) {
+              for (int p = lo; p <= hi; p++) {
+                if (keys[p] == key) consider(p);
+              }
+            } else {
+              for (int p = heads[key] ?? -1; p >= lo; p = previous[p]) {
+                if (p <= hi) consider(p);
+              }
             }
           }
-          if (best < 0 ||
-              score < 2 && (previous[best] != -1 || heads[key] != best))
-            continue;
-          if (cursor >= 0 && dist > 48 && score < 3) continue;
-          record(best, t, priority);
+          if (best < 0) continue;
+          record(best, t, priority, end);
           cursor = best + 1;
+          lastTime = t;
         }
       }
     }
 
     align(segments);
+    if (link['sampledTranscript'] is List) {
+      align(link['sampledTranscript'], strength: 3);
+    }
     for (final clip in clips) {
-      if (clip is Map && clip['segments'] is List) align(clip['segments']);
+      if (clip is Map && clip['segments'] is List)
+        align(clip['segments'], strength: 3);
     }
     // Enforce chronological order, dropping weaker outliers first. Fill
     // unmapped regions proportionally while keeping their confidence zero.
@@ -255,6 +323,41 @@ class Narration {
       }
       accepted[size++] = i;
     }
+    // Reuse the temporary lookup storage for the old reader's speech
+    // weights. Only the packed timeline survives this background build.
+    final weights = previous;
+    final vowels = RegExp(
+      r'[aeiouyàèéìòóùáíúäëïöüαεηιουωаеёиоуыэюя]+',
+      caseSensitive: false,
+    );
+    final stop = RegExp(r'[.!?…\n]'), comma = RegExp(r'[,;:]');
+    final paragraph = RegExp(r'\n\s*\n');
+    var total = 0;
+    for (int i = 0; i < count; i++) {
+      final word = text.substring(starts[i], ends[i]);
+      final gap = text.substring(
+        ends[i],
+        i + 1 < count ? starts[i + 1] : text.length,
+      );
+      final syllables = vowels.allMatches(word).length;
+      final pause = stop.hasMatch(gap)
+          ? 65
+          : comma.hasMatch(gap)
+          ? 28
+          : 0;
+      total +=
+          56 +
+          27 *
+              math.min<int>(
+                7,
+                syllables > 0 ? syllables : (word.length + 2) ~/ 3,
+              ) +
+          (9 * math.min(18, word.length) ~/ 2) +
+          pause +
+          (paragraph.hasMatch(gap) ? 90 : 0);
+      weights[i] = total;
+    }
+    int units(int i) => i <= 0 ? 0 : weights[i - 1];
     for (int j = 0; j <= size; j++) {
       final next = j == size ? count : accepted[j];
       final a = prev < 0 ? 0 : times[prev], first = math.max(0, prev);
@@ -263,10 +366,60 @@ class Narration {
           : duration > a
           ? duration
           : a + (count - first) * 380;
+      // Honour the measured end of a word. When there is room, leave
+      // the full spoken interval attached before estimating the next one.
+      final release = prev >= 0 ? releases[prev] : 0;
+      final knownEnd = release > a && b - release >= 75 * (next - prev - 1);
+      final from = knownEnd ? prev + 1 : first;
+      final start = knownEnd ? release : a;
+      final origin = units(from);
+      final span = math.max(1, units(next) - origin);
       for (int i = prev + 1; i < next; i++) {
-        times[i] = a + (b - a) * (i - first) ~/ (next - first);
+        times[i] = start + (b - start) * (units(i) - origin) ~/ span;
       }
       prev = next;
+    }
+    // Drop silent spans from the local interpolation clock. Never change
+    // measured words, including when a decoder window overlaps another.
+    final pauses = <(int, int)>[];
+    for (final window in <dynamic>[...windows, ...clips]) {
+      if (window is! Map || window['pauses'] is! List) continue;
+      for (final pair in window['pauses']) {
+        if (pair is! List || pair.length != 2) continue;
+        final a = _ms(pair.first), b = _ms(pair.last);
+        if (a >= 0 && b - a >= 250) pauses.add((a, b));
+      }
+    }
+    pauses.sort((a, b) => a.$1.compareTo(b.$1));
+    for (final (start, end) in pauses) {
+      final i = floorIndex(count, (i) => times[i] <= start);
+      if (i < 0 || i + 1 >= count || times[i + 1] >= end) continue;
+      final next = floorIndex(count, (j) => times[j] < end) + 1;
+      if (next >= count || times[next] <= end || next - i > 64) continue;
+      if (floorIndex(size, (k) => accepted[k] < next) !=
+          floorIndex(size, (k) => accepted[k] <= i))
+        continue;
+      final span = times[next] - end;
+      final origin = units(i + 1);
+      final length = math.max(1, units(next) - origin);
+      for (int j = i + 1; j < next; j++) {
+        times[j] = end + span * (units(j) - origin) ~/ length;
+      }
+    }
+    // An omission must still refer to the identical printed word and
+    // must not replace newly recognized evidence.
+    for (final item in link['omissions'] ?? const []) {
+      final offset = item['offset'];
+      if (offset is! int) continue;
+      final i = floorIndex(count, (j) => starts[j] <= offset);
+      if (i >= 0 &&
+          i + 1 < count &&
+          starts[i] == offset &&
+          ends[i] == item['endOffset'] &&
+          rank[i] < 2 &&
+          text.substring(offset, ends[i]) == item['word']) {
+        times[i] = times[i + 1];
+      }
     }
     index.evidence = Int32List.fromList([
       for (int j = 0; j < size; j++)

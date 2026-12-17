@@ -36,6 +36,12 @@ ThemeData themeFor(Data prefs, bool dark) {
     colorScheme: colors,
     scaffoldBackgroundColor: colors.surface,
     fontFamily: 'DM Sans',
+    // material_ui 1.14 still defaults to the 2023 track and round thumb.
+    // Use the library's gapped track, handle and stop indicator together.
+    // ignore: deprecated_member_use
+    sliderTheme: const SliderThemeData(year2023: false),
+    // ignore: deprecated_member_use
+    progressIndicatorTheme: const ProgressIndicatorThemeData(year2023: false),
     filledButtonTheme: const FilledButtonThemeData(
       variant: StyleVariant.material3Expressive,
     ),
@@ -176,9 +182,10 @@ String clock(num seconds) {
 }
 
 class Cover extends StatelessWidget {
-  const Cover(this.s, this.book, {super.key});
+  const Cover(this.s, this.book, {super.key, this.radius = 8});
   final Session s;
   final Data book;
+  final double radius;
   @override
   Widget build(BuildContext context) {
     final b = book;
@@ -214,7 +221,7 @@ class Cover extends StatelessWidget {
       ),
     );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(radius),
       child: b['cover'] != null && s is NativeSession
           ? Image.file(
               (s as NativeSession).store.file(b.str('id') + '.cover'),
@@ -231,108 +238,3 @@ class Cover extends StatelessWidget {
 Color binding(Data b) => Color(
   int.tryParse(b.str('color').replaceFirst('#', 'ff'), radix: 16) ?? 0xff365749,
 );
-
-// Four real faces share the book's local origin. Rotation never recreates
-// the image or fetches a new cover while the pointer is moving.
-class BookInspection extends StatefulWidget {
-  const BookInspection(this.s, this.b, {super.key});
-  final Session s;
-  final Data b;
-  @override
-  State<BookInspection> createState() => _InspectionState();
-}
-
-class _InspectionState extends State<BookInspection> {
-  double yaw = -.42;
-  @override
-  Widget build(BuildContext context) {
-    final b = widget.b;
-    final depth = (12 + b.integer('pages', 100) / 24).clamp(12, 38).toDouble();
-    final color = binding(b);
-    final front = math.cos(yaw) >= 0;
-    final spine = math.sin(yaw) > 0;
-    Widget face(double angle, double width, double distance, Widget child) =>
-        Transform(
-          alignment: Alignment.center,
-          transform: Matrix4.identity()
-            ..setEntry(3, 2, .002)
-            ..rotateY(yaw + angle)
-            ..translateByDouble(0, 0, distance, 1),
-          child: SizedBox(width: width, height: 136, child: child),
-        );
-    return SizedBox(
-      width: 98,
-      height: 156,
-      child: Semantics(
-        label: 'Book cover. Drag to rotate or tap to change.',
-        button: true,
-        child: GestureDetector(
-          onTap: () => widget.s.send('changeCover', id: b.str('id')),
-          onHorizontalDragUpdate: (d) =>
-              setState(() => yaw += d.delta.dx * .025),
-          child: Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.center,
-            children: [
-              face(
-                spine ? -math.pi / 2 : math.pi / 2,
-                depth,
-                44,
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: spine
-                          ? [Colors.black87, color, Colors.black54]
-                          : const [
-                              Color(0xff957f63),
-                              Color(0xfffff6dc),
-                              Color(0xffd5c09f),
-                            ],
-                    ),
-                  ),
-                  child: spine
-                      ? Center(
-                          child: RotatedBox(
-                            quarterTurns: 3,
-                            child: Text(
-                              b.str('title'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 10,
-                              ),
-                            ),
-                          ),
-                        )
-                      : null,
-                ),
-              ),
-              face(
-                front ? 0 : math.pi,
-                88,
-                depth / 2,
-                front
-                    ? Cover(widget.s, b)
-                    : ColoredBox(
-                        color: color,
-                        child: Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: Text(
-                              b.str('author'),
-                              style: serif(14).copyWith(color: Colors.white),
-                              textAlign: TextAlign.center,
-                              maxLines: 4,
-                            ),
-                          ),
-                        ),
-                      ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}

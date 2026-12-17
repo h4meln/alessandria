@@ -10,6 +10,203 @@ import 'package:material_ui/material_ui.dart' hide Row;
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  test('unrelated opening words cannot give a word on page 950 a four-second timestamp', () {
+    final sections = [
+      'the book begins ' +
+          ('here ' * 28000) +
+          'distant coast ' +
+          ('here ' * 12000),
+    ];
+    final n = Narration.build(
+      sections,
+      15000000,
+      [
+        {
+          'start': 4,
+          'end': 6,
+          'words': [
+            {'text': 'distant', 'start': 4},
+            {'text': 'coast', 'start': 4.3},
+          ],
+        },
+      ],
+      {},
+      [],
+    );
+    expect(n.evidence, isEmpty);
+    expect(n.times[211], greaterThan(60000));
+    expect(n.at(4200), lessThan(16));
+  });
+  test('a common word at the start is still found after thousands of later occurrences', () {
+    final sections = [
+      'the green lake sparkles in sunlight ' + ('the world ' * 3000),
+    ];
+    final n = Narration.build(
+      sections,
+      2500000,
+      [
+        {
+          'start': 4,
+          'end': 6,
+          'words': [
+            for (final entry in 'the green lake sparkles'.split(' ').indexed)
+              {'text': entry.$2, 'start': 4 + entry.$1 * .45},
+          ],
+        },
+      ],
+      {},
+      [],
+    );
+    expect(n.times[0], 4000);
+    expect(n.evidence.toList(), [0, 1, 2, 3]);
+  });
+  test(
+    'a provisional section resolves to the word being read before full layout',
+    () {
+      final d =
+          ReaderDocument('', [Section('one'), Section('two three four')], true)
+            ..measuring = true
+            ..pages = [const Leaf(0, 0, 3), const Leaf(1)]
+            ..measure = (i) => [Leaf(i, 0, 4), Leaf(i, 4, 10), Leaf(i, 10, 14)];
+      expect(d.resolve(1, 11), 3);
+      expect(d.pages[3].start, 10);
+      expect(d.pageAt(1, 6), 2);
+      expect(d.resolve(2, 7), 2);
+      expect(d.pages.length, 4);
+    },
+  );
+  test(
+    'a page boundary between taps must not detach the selected word',
+    () async {
+      final s = NativeSession();
+      final calls = <MethodCall>[];
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(s.channel, (
+        call,
+      ) async {
+        calls.add(call);
+        return null;
+      });
+      s.reader = {'linked': 'sound', 'page': 0};
+      s.current = {'id': 'text'};
+      s.sound = {'id': 'sound', 'duration': 3};
+      s.state = {'marks': <String, dynamic>{}};
+      s.audio.value = {'paused': true};
+      s.doc = ReaderDocument('', [Section('one two three')], true)
+        ..pages = [const Leaf(0, 0, 8), const Leaf(0, 8, 13)];
+      s.timing = Narration.build(['one two three'], 3000, [], {}, []);
+      s.sample = s.timing!.times[2] - 100;
+      s.syncTime();
+      expect(s.highlight.value, 1);
+      s.retainTouchedPage();
+      s.sample = s.timing!.times[2] + 30;
+      s.syncTime();
+      expect(s.reader['page'], 0);
+      expect(s.highlight.value, 1);
+      s.seekWord(0, 2);
+      expect(calls.single.arguments['value'], 0);
+      expect(s.highlight.value, 0);
+      s.dispose();
+    },
+  );
+  test('sampled words and newer acoustic repairs survive migration', () {
+    final n = Narration.build(
+      ['one two three four five six'],
+      6000,
+      [],
+      {
+        'sampledTranscript': [
+          {
+            'start': 0,
+            'words': [
+              for (final (i, w) in 'one two three four'.split(' ').indexed)
+                {'text': w, 'start': .2 + i, 'end': .8 + i},
+            ],
+          },
+        ],
+        'repairWindows': [
+          for (final time in [1.4, 1.52])
+            {
+              'ctc': true,
+              'cues': [
+                {'offset': 4, 'word': 'two', 'start': time},
+              ],
+            },
+          {
+            'cues': [
+              {'offset': 4, 'word': 'two', 'start': 1.32},
+            ],
+          },
+          {
+            'fillOnly': true,
+            'cues': [
+              {'offset': 8, 'word': 'three', 'start': 2.61},
+            ],
+          },
+        ],
+      },
+      [],
+    );
+    expect(n.times.take(5), [200, 1520, 2200, 3200, 3800]);
+    expect(n.evidence, [0, 1, 2, 3]);
+    expect(n.rank[4], 0);
+  });
+  test('long words and paragraph breaks get more estimated time', () {
+    final n = Narration.build(
+      ['a story.\n\nA complicated beginning'],
+      4000,
+      [],
+      {},
+      [],
+    );
+    expect(n.times[2] - n.times[1], greaterThan(n.times[1]));
+    expect(n.times[4] - n.times[3], greaterThan(n.times[3] - n.times[2]));
+    expect(n.evidence, isEmpty);
+  });
+  test('an updated estimate keeps advancing from the word that was tapped', () {
+    final t = Narration.build(
+      ['one two three four five six seven eight'],
+      8000,
+      [],
+      {},
+      [],
+    );
+    expect(t.following(1220, selected: 3, selectedAt: 1200), 3);
+    expect(t.following(2500, selected: 3, selectedAt: 1200), 4);
+    expect(t.following(3500, selected: 3, selectedAt: 1200), 5);
+  });
+  test('pause spans and saved omissions never displace a measured word', () {
+    final t = Narration.build(
+      ['one two three four five six seven eight'],
+      8000,
+      [],
+      {
+        'omissions': [
+          {'word': 'six', 'offset': 24, 'endOffset': 27},
+        ],
+        'repairWindows': [
+          {
+            'pauses': [
+              [.5, 1.3],
+              [2.5, 3.8],
+            ],
+            'cues': [
+              {'word': 'four', 'offset': 14, 'start': 3},
+            ],
+          },
+        ],
+      },
+      [],
+    );
+    expect(t.times[1], greaterThanOrEqualTo(1300));
+    expect(t.times[3], 3000);
+    expect(t.times[5], t.times[6]);
+    expect(t.following(t.times[5]), 6);
+  });
+  test('storage uses binary sizes for private files', () {
+    expect(storageAmount(0), '0 B');
+    expect(storageAmount(3 * 1024 * 1024), '3.00 MiB');
+    expect(storageAmount(7 * 1024 * 1024 * 1024), '7.00 GiB');
+  });
   test('background priority clips retry after busy, are bounded, and reuse one speech job', () async {
     final s = NativeSession();
     final b = s.sound = {'id': 'sound', 'time': 150.0, 'duration': 600.0};
@@ -150,7 +347,7 @@ void main() {
       await t.pump();
       expect(s.reader['chrome'], false);
       expect(calls.single.arguments['action'], 'word');
-      expect(calls.single.arguments['value'], 1000);
+      expect(calls.single.arguments['value'], s.timing!.times[1]);
       await t.pump(const Duration(milliseconds: 80));
       await t.pumpWidget(const SizedBox());
       s.dispose();
@@ -288,7 +485,18 @@ void main() {
       s.reader = {'linked': 'sound', 'chrome': true};
       s.sound = {'id': 'sound', 'duration': 3};
       s.doc = ReaderDocument('', [Section('one two three')], true);
-      s.timing = Narration.build(['one two three'], 3000, [], {}, []);
+      s.timing = Narration.build(
+        ['one two three'],
+        3000,
+        [],
+        {
+          'spokenWordCorrections': [
+            {'word': 'two', 'offset': 4, 'start': 1},
+            {'word': 'three', 'offset': 8, 'start': 2},
+          ],
+        },
+        [],
+      );
       s.seekWord(0, 5);
       s.seekWord(0, 10);
       expect(s.highlight.value, 2);

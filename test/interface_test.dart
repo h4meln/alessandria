@@ -82,6 +82,52 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Publisher'), findsOneWidget);
   });
+  test('3D layout packs upright and stacked volumes in reading order', () {
+    final books = List.generate(
+      28,
+      (i) => <String, dynamic>{'id': '$i', 'pages': i * 54},
+    );
+    for (final width in [140.0, 260.0, 425.0, 800.0]) {
+      final rows = packModels(books, width);
+      expect(rows.expand((r) => r.map((v) => v.book)), books);
+      for (final row in rows) {
+        expect(row.where((v) => v.flat).length, lessThanOrEqualTo(2));
+        expect(row.every((v) => v.bounds.right <= width + .01), isTrue);
+      }
+    }
+  });
+  testWidgets(
+    'fourth layout opens the six-face model and rotates on both axes',
+    (t) async {
+      await load(t);
+      await t.tap(find.byTooltip('Layout'));
+      await t.pumpAndSettle();
+      await t.tapAt(t.getCenter(find.text('Full 3D')));
+      await t.pumpAndSettle();
+      expect(s.prefs['shelfMode'], 'Full 3D');
+      expect(find.byType(ModelShelves), findsOneWidget);
+      final models = find.byType(BookModel);
+      await t.ensureVisible(models.first);
+      await t.pumpAndSettle();
+      final spine = find.byKey(const ValueKey('spine')).first;
+      await t.tapAt(t.getCenter(spine));
+      await t.pumpAndSettle();
+      final inspect = find.byType(BookInspection);
+      expect(inspect, findsOneWidget);
+      Finder face(String id) =>
+          find.descendant(of: inspect, matching: find.byKey(ValueKey(id)));
+      expect(face('front'), findsOneWidget);
+      expect(face('fore'), findsOneWidget);
+      expect(face('top'), findsOneWidget);
+      await t.drag(inspect, const Offset(135, -68));
+      await t.pumpAndSettle();
+      expect(face('spine'), findsOneWidget);
+      expect(face('bottom'), findsOneWidget);
+      await t.drag(inspect, const Offset(110, 0));
+      await t.pumpAndSettle();
+      expect(face('back'), findsOneWidget);
+    },
+  );
   testWidgets('empty library opens Android picker', (t) async {
     await load(t, empty: true);
     await t.tap(find.text('Add books'));
@@ -124,6 +170,12 @@ void main() {
       'label': '12%',
     });
     await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Playback speed'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('1.25×'));
+    await t.pumpAndSettle();
+    expect(sent.last['value'], 1.25);
+    sent.clear();
     await t.tap(find.byTooltip('Play'));
     await t.pump();
     expect(sent.single['value'], 'toggle');

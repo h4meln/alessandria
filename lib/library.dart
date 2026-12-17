@@ -338,13 +338,20 @@ class _LibraryState extends State<LibraryScreen> {
                                 icon: Icon(
                                   mode == 'Shelves'
                                       ? Icons.view_week_outlined
+                                      : mode == 'Full 3D'
+                                      ? Icons.view_in_ar_outlined
                                       : mode == 'List'
                                       ? Icons.view_list_outlined
                                       : Icons.grid_view_rounded,
                                 ),
                                 onSelected: (v) => s.setPref('shelfMode', v),
                                 itemBuilder: (_) => [
-                                  for (final k in ['Shelves', 'Covers', 'List'])
+                                  for (final k in [
+                                    'Shelves',
+                                    'Covers',
+                                    'List',
+                                    'Full 3D',
+                                  ])
                                     CheckedPopupMenuItem(
                                       value: k,
                                       checked: k == mode,
@@ -371,6 +378,8 @@ class _LibraryState extends State<LibraryScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 14, 16, 112),
                       sliver: mode == 'Shelves'
                           ? Shelves(s, filtered)
+                          : mode == 'Full 3D'
+                          ? ModelShelves(s, filtered)
                           : mode == 'Covers'
                           ? SliverGrid.builder(
                               gridDelegate:

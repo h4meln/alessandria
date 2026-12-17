@@ -76,16 +76,23 @@ void importSheet(BuildContext context, Session s) => sheet(
       tile(Icons.upload_file_outlined, 'Choose files', () {
         Navigator.pop(c);
         s.send('files');
-      }, info: 'Books, comics, archives and audio'),
-      tile(Icons.create_new_folder_outlined, 'Connect a folder', () {
-        Navigator.pop(c);
-        s.send('folder');
-      }, info: 'Remember this location for future imports'),
+      }, info: 'Saves a private copy of each file in the app.'),
+      tile(
+        Icons.create_new_folder_outlined,
+        'Connect a folder',
+        () {
+          Navigator.pop(c);
+          s.send('folder');
+        },
+        info: s.prefs.flag('copyFolderBooks')
+            ? 'New files will be copied into the app.'
+            : 'Books and audio stay in the selected folder.',
+      ),
       toggle(
         s,
         'copyFolderBooks',
-        'Copy files into the app',
-        info: 'Uses extra space. Otherwise files stay in the folder.',
+        'Copy new folder books',
+        info: 'Uses extra space. This only affects new folder imports.',
       ),
     ]),
     const SizedBox(height: 12),
@@ -210,49 +217,38 @@ void details(BuildContext context, Session s, Data original) {
     final b = s.byId[id] ?? original;
     final linked = s.byId[b['link']];
     return [
-      Row(
+      BookInspection(s, b, key: ValueKey(id)),
+      const SizedBox(height: 8),
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          BookInspection(s, b),
-          const SizedBox(width: 18),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(b.str('title'), style: serif(28)),
-                const SizedBox(height: 4),
-                Text(b.str('author')),
-                Text(
-                  b.str('label') + ' · ' + b.str('position'),
-                  style: Theme.of(c).textTheme.bodySmall,
-                ),
-                Row(
-                  children: [
-                    action(
-                      'Favorite',
-                      b.flag('favorite')
-                          ? Icons.star_rounded
-                          : Icons.star_border_rounded,
-                      () => s.send(
-                        'favorite',
-                        id: id,
-                        value: !b.flag('favorite'),
-                      ),
-                    ),
-                    action(
-                      'Change cover',
-                      Icons.add_photo_alternate_outlined,
-                      () => s.send('changeCover', id: id),
-                    ),
-                    action(
-                      'Edit details',
-                      Icons.edit_outlined,
-                      () => editBook(c, s, b),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+          Text(b.str('title'), style: serif(28)),
+          const SizedBox(height: 4),
+          Text(b.str('author')),
+          Text(
+            b.str('label') + ' · ' + b.str('position'),
+            style: Theme.of(c).textTheme.bodySmall,
+          ),
+          Wrap(
+            children: [
+              action(
+                'Favorite',
+                b.flag('favorite')
+                    ? Icons.star_rounded
+                    : Icons.star_border_rounded,
+                () => s.send('favorite', id: id, value: !b.flag('favorite')),
+              ),
+              action(
+                'Change cover',
+                Icons.add_photo_alternate_outlined,
+                () => s.send('changeCover', id: id),
+              ),
+              action(
+                'Edit details',
+                Icons.edit_outlined,
+                () => editBook(c, s, b),
+              ),
+            ],
           ),
         ],
       ),

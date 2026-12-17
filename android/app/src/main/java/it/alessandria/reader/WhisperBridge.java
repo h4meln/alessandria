@@ -26,7 +26,9 @@ final class WhisperBridge {
     private static final int MAX_BLOCK = 300000;
     private final Context context;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> new Thread(() -> {
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        // A single worker still needs enough CPU to make progress while
+        // rendering and decoding on two-core devices.
+        android.os.Process.setThreadPriority(threads(false)==1?5:android.os.Process.THREAD_PRIORITY_BACKGROUND);
         task.run();
     }, "Whisper worker"));
     private Job job;

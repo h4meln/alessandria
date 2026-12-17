@@ -70,6 +70,14 @@ void settings(BuildContext context, Session s) => sheet(context, 'Settings', (
     ]),
     eyebrow('Library'),
     group(c, [
+      if (s is NativeSession)
+        tile(
+          Icons.storage_outlined,
+          'Storage on this device',
+          () => storageSheet(c, s),
+          info: 'See local files, saved transcripts and old library data.',
+          end: const Icon(Icons.chevron_right),
+        ),
       toggle(
         s,
         'copyFolderBooks',
@@ -224,3 +232,88 @@ void activity(BuildContext context, Session s) => sheet(context, 'Activity', (
       ),
   ];
 }, listen: s);
+
+String storageAmount(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  final (double scale, String unit) = bytes >= 1 << 30
+      ? (1073741824.0, 'GiB')
+      : bytes >= 1 << 20
+      ? (1048576.0, 'MiB')
+      : (1024.0, 'KiB');
+  final size = bytes / scale;
+  return size.toStringAsFixed(size < 10 ? 2 : 1) + ' ' + unit;
+}
+
+const storageCategories = <String, String>{
+  'imports': 'Imported books and audio',
+  'records': 'Transcripts, annotations and edits',
+  'speech': 'Recognition checkpoints and results',
+  'models': 'Offline speech models',
+  'catalog': 'Library index and covers',
+  'legacy': 'Previous reader database and files',
+  'transfer': 'Unfinished transfer',
+  'cache': 'Temporary files and code cache',
+  'other': 'Other private files',
+};
+
+void storageSheet(BuildContext context, NativeSession session) {
+  final report = session.platform('storage');
+  final links = session.books
+      .where(
+        (b) =>
+            b['folderFile'] != null ||
+            b['uri'] != null ||
+            b.items('uris').isNotEmpty,
+      )
+      .length;
+  sheet(
+    context,
+    'Storage on this device',
+    (c) => [
+      FutureBuilder<dynamic>(
+        future: report,
+        builder: (c, result) {
+          if (result.hasError)
+            return const Text('Storage details unavailable.');
+          if (!result.hasData) return const LinearProgressIndicator();
+          final counts = Map<String, int>.from(result.data);
+          final total = storageCategories.keys.fold<int>(
+            0,
+            (n, k) => n + (counts[k] ?? 0),
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(storageAmount(total), style: serif(42)),
+              Text('Private app files · $links linked titles'),
+              const SizedBox(height: 12),
+              group(c, [
+                for (final item in storageCategories.entries)
+                  if ((counts[item.key] ?? 0) > 0 ||
+                      item.key == 'imports' ||
+                      item.key == 'records')
+                    ListTile(
+                      title: Text(item.value),
+                      trailing: Text(storageAmount(counts[item.key] ?? 0)),
+                    ),
+              ]),
+              if (counts['incomplete'] == 1)
+                const Text('Some files changed or could not be counted.'),
+              const SizedBox(height: 12),
+              const Text(
+                'This total excludes the installed APK and original files in linked folders. Android may report a different size on disk.',
+              ),
+              if ((counts['legacy'] ?? 0) > 0)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Text(
+                    'The previous reader’s local files remain after transfer. Clearing app data also deletes the current library and annotations.',
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    ],
+  );
+}

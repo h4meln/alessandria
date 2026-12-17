@@ -95,6 +95,7 @@ public final class MainActivity extends FlutterActivity {
                 reply.success(null);return;
             case "resetTime":getSharedPreferences("audio",0).edit().remove(id).apply();reply.success(null);return;
             case "version":reply.success(BuildConfig.VERSION_NAME);return;
+            case "storage":background(io, reply, () -> LibraryStorage.measure(this));return;
             case "notify":
                 if(android.os.Build.VERSION.SDK_INT>=33 && !getSystemService(android.app.NotificationManager.class).areNotificationsEnabled())
                     requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},31);

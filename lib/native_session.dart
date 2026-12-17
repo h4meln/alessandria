@@ -21,6 +21,17 @@ class NativeSession extends Session with WidgetsBindingObserver {
   bool visible = true, following = true;
   int sample = 0;
   int pinned = -1, pinnedAt = 0;
+  final _pointerWindow = Stopwatch();
+
+  // Keep the touched leaf mounted through Flutter's double-tap window.
+  // The decoder and highlights within this page continue uninterrupted.
+  void retainTouchedPage() {
+    if (linked)
+      _pointerWindow
+        ..reset()
+        ..start();
+  }
+
   Data? selection;
   Future<void> Function(String)? editor;
 
@@ -198,7 +209,6 @@ class NativeSession extends Session with WidgetsBindingObserver {
       selectedAt: pinnedAt,
     );
     if (highlight.value == i) return;
-    highlight.value = i;
     if (i >= 0 && doc!.pages.isNotEmpty) {
       final section = track.section(i),
           offset = track.starts[i] - track.bases[section];
@@ -206,9 +216,13 @@ class NativeSession extends Session with WidgetsBindingObserver {
       if (page != reader['page'] &&
           !(reader['layout'] == 'spread' &&
               reader.integer('page') + 1 == page)) {
+        if (_pointerWindow.isRunning &&
+            _pointerWindow.elapsed < kDoubleTapTimeout)
+          return;
         jump(page, position: offset, automatic: true);
       }
     }
+    highlight.value = i;
   }
 
   Future<void> media(String action, [num value = 0]) async {
@@ -245,6 +259,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     if (track == null || !linked) return;
     final i = track.word(section, position);
     if (i < 0) return;
+    _pointerWindow.stop();
     selection = null;
     pinned = i;
     pinnedAt = track.times[i];
@@ -393,6 +408,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
   }
 
   void clearDocument() {
+    _pointerWindow.stop();
     pinned = -1;
     ticker?.cancel();
     ticker = null;
@@ -437,9 +453,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
   }) {
     final d = doc;
     if (d == null || d.pages.isEmpty) return;
-    final i = page.clamp(0, d.pages.length - 1);
+    final i = d.resolve(
+      page.clamp(0, d.pages.length - 1),
+      position,
+      previous: page < reader.integer('page'),
+    );
     if (!automatic) {
       following = false;
+      highlight.value = -1;
       selection = null;
     }
     final p = d.pages[i];

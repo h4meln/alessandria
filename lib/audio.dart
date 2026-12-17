@@ -13,17 +13,30 @@ class MiniPlayer extends StatelessWidget {
         child: SafeArea(
           top: false,
           child: ListTile(
-            leading: action(
-              a.flag('paused') ? 'Play' : 'Pause',
-              a.flag('paused') ? Icons.play_arrow : Icons.pause,
-              () => s.send('media', value: 'toggle'),
+            leading: IconButton.filled(
+              tooltip: a.flag('paused') ? 'Play' : 'Pause',
+              icon: Icon(
+                a.flag('paused')
+                    ? Icons.play_arrow_rounded
+                    : Icons.pause_rounded,
+              ),
+              onPressed: () => s.send('media', value: 'toggle'),
             ),
             title: Text(
               a.str('title'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            subtitle: Text(clock(a.number('time'))),
+            subtitle: a.number('duration') > 0
+                ? LinearProgressIndicator(
+                    semanticsLabel:
+                        'Playback position ' + clock(a.number('time')),
+                    value: (a.number('time') / a.number('duration')).clamp(
+                      0,
+                      1,
+                    ),
+                  )
+                : Text(clock(a.number('time'))),
             trailing: action(
               'Stop playback',
               Icons.close,
@@ -60,138 +73,178 @@ class _TransportState extends State<Transport> {
     final status = a.flag('workPaused')
         ? 'Transcription paused'
         : a.str('status', 'Transcription');
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (linked || a.flag('busy'))
-          Row(
-            children: [
-              const SizedBox(width: 12),
-              Icon(Icons.graphic_eq, size: 18, color: colors(c).primary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  status.contains('·')
-                      ? status
-                      : status + ' · ' + a.str('label'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+    return IconButtonTheme(
+      data: const IconButtonThemeData(
+        variant: StyleVariant.material3Expressive,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (linked || a.flag('busy'))
+            Row(
+              children: [
+                const SizedBox(width: 12),
+                Icon(Icons.graphic_eq, size: 18, color: colors(c).primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    status.contains('·') || a.str('label').isEmpty
+                        ? status
+                        : status + ' · ' + a.str('label'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-              if (linked && (a.flag('busy') || a.flag('workPaused')))
-                action(
-                  a.flag('workPaused')
-                      ? 'Resume transcription'
-                      : 'Pause transcription',
-                  a.flag('workPaused')
-                      ? Icons.play_circle_outline
-                      : Icons.pause_circle_outline,
-                  () => s.send('pauseWork'),
-                ),
-            ],
-          ),
-        Row(
-          children: [
-            Text(clock(pos), style: Theme.of(c).textTheme.labelSmall),
-            Expanded(
-              child: Slider(
-                value: pos.toDouble(),
-                max: math.max(1.0, length),
-                semanticFormatterCallback: clock,
-                onChanged: length <= 0
-                    ? null
-                    : (v) => setState(() => preview = v),
-                onChangeEnd: (v) {
-                  s.send('seek', value: v);
-                  setState(() => preview = null);
-                },
-              ),
-            ),
-            Text(clock(length), style: Theme.of(c).textTheme.labelSmall),
-          ],
-        ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            PopupMenuButton<double>(
-              tooltip: 'Playback speed',
-              initialValue: speed,
-              onSelected: (rate) => s.send('speed', value: rate),
-              itemBuilder: (_) => [
-                for (final rate in const <double>[
-                  .75,
-                  1,
-                  1.15,
-                  1.25,
-                  1.5,
-                  1.75,
-                  2,
-                ])
-                  PopupMenuItem(value: rate, child: Text('$rate×')),
+                if (linked && (a.flag('busy') || a.flag('workPaused')))
+                  action(
+                    a.flag('workPaused')
+                        ? 'Resume transcription'
+                        : 'Pause transcription',
+                    a.flag('workPaused')
+                        ? Icons.play_circle_outline
+                        : Icons.pause_circle_outline,
+                    () => s.send('pauseWork'),
+                  ),
               ],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 12,
-                  horizontal: 4,
-                ),
-                child: Text('$speed×'),
-              ),
             ),
-            action(
-              'Back 15 seconds',
-              Icons.fast_rewind_rounded,
-              () => s.send('media', value: 'back'),
+          Slider(
+            value: pos.toDouble(),
+            max: math.max(1.0, length),
+            label: clock(pos),
+            semanticFormatterCallback: clock,
+            onChanged: length <= 0 ? null : (v) => setState(() => preview = v),
+            onChangeEnd: (v) {
+              s.send('seek', value: v);
+              setState(() => preview = null);
+            },
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(clock(pos), style: Theme.of(c).textTheme.labelMedium),
+                Text(clock(length), style: Theme.of(c).textTheme.labelMedium),
+              ],
             ),
-            IconButton.filled(
-              tooltip: paused ? 'Play' : 'Pause',
-              iconSize: linked ? 30 : 42,
-              icon: Icon(
-                paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-              ),
-              onPressed: () => s.send('media', value: 'toggle'),
-            ),
-            action(
-              'Forward 15 seconds',
-              Icons.fast_forward_rounded,
-              () => s.send('media', value: 'forward'),
-            ),
-            action(
-              'Fine seek',
-              Icons.more_time,
-              () => sheet(
-                c,
-                'Fine seek',
-                (ctx) => [
-                  ValueListenableBuilder(
-                    valueListenable: s.audio,
-                    builder: (c, now, _) => Text(
-                      clock(now.number('time')),
-                      style: serif(34),
-                      textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 4),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final compact = constraints.maxWidth < 300;
+              final large = !linked && constraints.maxWidth >= 356;
+              final skipStyle = IconButton.styleFrom(
+                sizeVariant: compact
+                    ? ButtonSizeVariant.small
+                    : ButtonSizeVariant.medium,
+              );
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  Flexible(
+                    child: MenuAnchor(
+                      menuChildren: [
+                        for (final rate in const <double>[
+                          .75,
+                          1,
+                          1.15,
+                          1.25,
+                          1.5,
+                          1.75,
+                          2,
+                        ])
+                          MenuItemButton(
+                            leadingIcon: rate == speed
+                                ? const Icon(Icons.check)
+                                : const SizedBox.square(dimension: 24),
+                            onPressed: () => s.send('speed', value: rate),
+                            child: Text('$rate×'),
+                          ),
+                      ],
+                      builder: (_, controller, _) => Tooltip(
+                        message: 'Playback speed',
+                        child: TextButton(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                          ),
+                          onPressed: () => controller.isOpen
+                              ? controller.close()
+                              : controller.open(),
+                          child: FittedBox(child: Text('$speed×')),
+                        ),
+                      ),
                     ),
                   ),
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    children: [
-                      for (final delta in [-5, -1, -.25, .25, 1, 5])
-                        TextButton(
-                          onPressed: () => s.send(
-                            'seek',
-                            value: (s.audio.value.number('time') + delta).clamp(
-                              0,
-                              length,
-                            ),
+                  IconButton.filledTonal(
+                    tooltip: 'Back 15 seconds',
+                    style: skipStyle,
+                    icon: const Icon(Icons.fast_rewind_rounded),
+                    onPressed: () => s.send('media', value: 'back'),
+                  ),
+                  IconButton.filled(
+                    tooltip: paused ? 'Play' : 'Pause',
+                    style: IconButton.styleFrom(
+                      sizeVariant: large
+                          ? ButtonSizeVariant.large
+                          : ButtonSizeVariant.medium,
+                      iconButtonWidth: compact || large
+                          ? IconButtonWidthVariant.standard
+                          : IconButtonWidthVariant.wide,
+                      shapeVariant: paused
+                          ? ButtonShapeVariant.round
+                          : ButtonShapeVariant.square,
+                    ),
+                    icon: Icon(
+                      paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                    ),
+                    onPressed: () => s.send('media', value: 'toggle'),
+                  ),
+                  IconButton.filledTonal(
+                    tooltip: 'Forward 15 seconds',
+                    style: skipStyle,
+                    icon: const Icon(Icons.fast_forward_rounded),
+                    onPressed: () => s.send('media', value: 'forward'),
+                  ),
+                  action(
+                    'Fine seek',
+                    Icons.more_time,
+                    () => sheet(
+                      c,
+                      'Fine seek',
+                      (ctx) => [
+                        ValueListenableBuilder(
+                          valueListenable: s.audio,
+                          builder: (c, now, _) => Text(
+                            clock(now.number('time')),
+                            style: serif(34),
+                            textAlign: TextAlign.center,
                           ),
-                          child: Text((delta > 0 ? '+' : '') + '$delta s'),
                         ),
-                    ],
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          children: [
+                            for (final delta in [-5, -1, -.25, .25, 1, 5])
+                              TextButton(
+                                onPressed: () => s.send(
+                                  'seek',
+                                  value: (s.audio.value.number('time') + delta)
+                                      .clamp(0, length),
+                                ),
+                                child: Text(
+                                  (delta > 0 ? '+' : '') + '$delta s',
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
-              ),
-            ),
-          ],
-        ),
-      ],
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 }
