@@ -170,7 +170,14 @@ class BookModel extends StatelessWidget {
               ry: math.pi / 2,
             ),
           if (x < -w / 2)
-            panel('spine', depth, h, w / 2, _Spine(b, depth), ry: -math.pi / 2),
+            panel(
+              'spine',
+              depth,
+              h,
+              w / 2,
+              _Spine(b, depth, flat),
+              ry: -math.pi / 2,
+            ),
         ],
       ),
     );
@@ -206,7 +213,8 @@ class _Edges extends CustomPainter {
 }
 
 class _Spine extends StatelessWidget {
-  const _Spine(this.b, this.thickness);
+  const _Spine(this.b, this.thickness, this.flat);
+  final bool flat;
   final Data b;
   final double thickness;
   @override
@@ -231,7 +239,7 @@ class _Spine extends StatelessWidget {
         ),
       ),
       child: RotatedBox(
-        quarterTurns: 3,
+        quarterTurns: flat ? 1 : 3,
         child: Stack(
           alignment: Alignment.center,
           children: [

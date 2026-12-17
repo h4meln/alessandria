@@ -273,6 +273,23 @@ class NativeSession extends Session with WidgetsBindingObserver {
   }
 
   bool aligning = false, again = false;
+  List? openingPauses;
+  Future<void> readOpening(Data audioBook, int token) async {
+    try {
+      final src = await source(audioBook);
+      if (token != generation) return;
+      final raw = await platform('openingPauses', {'src': src});
+      if (token != generation || !linked || raw is! String) return;
+      final list = jsonDecode(raw) as List;
+      if (list.isEmpty) return;
+      openingPauses = list;
+      align();
+    } catch (_) {
+      // Some providers do not allow an independent extractor. Playback
+      // and the continuous recognizer must still operate normally.
+    }
+  }
+
   Future<void> align() async {
     if (aligning) {
       again = true;
@@ -286,7 +303,10 @@ class NativeSession extends Session with WidgetsBindingObserver {
         doc!.sections.map((s) => s.text).toList(),
         (sound!.number('duration') * 1000).round(),
         segments,
-        soundState['ebookLink'] ?? <String, dynamic>{},
+        {
+          ...?soundState['ebookLink'] as Data?,
+          if (openingPauses != null) 'openingPauses': openingPauses,
+        },
         soundState.items('recognizedClips'),
       );
       if (token != generation || !linked) return;
@@ -388,6 +408,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
             !audio.value.flag('paused') ||
             sample > 0 ||
             (b.integer('page') == 0 && b.integer('pageOffset') == 0);
+        if (b['kind'] == 'epub' &&
+            sample < 90000 &&
+            !a.flag('transcriptComplete') &&
+            loaded != null &&
+            openingSection(loaded.sections.map((v) => v.text).toList()) !=
+                null) {
+          readOpening(a, token);
+        }
         align();
       }
       await changed();
@@ -409,6 +437,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
 
   void clearDocument() {
     _pointerWindow.stop();
+    openingPauses = null;
     pinned = -1;
     ticker?.cancel();
     ticker = null;

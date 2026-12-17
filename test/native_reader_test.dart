@@ -202,6 +202,39 @@ void main() {
     expect(t.times[5], t.times[6]);
     expect(t.following(t.times[5]), 6);
   });
+  test('spoken credits may skip plates and short legal pages, without claiming verified timing', () {
+    final sections = [
+      '',
+      'Title',
+      '',
+      'Author',
+      'legal ' * 70,
+      '',
+      'dedication ' * 24,
+      'Chapter ' + ('story ' * 3000),
+    ];
+    final pauses = [
+      [1, 2],
+      [4, 5],
+      [13, 16],
+      [22, 25],
+    ];
+    final n = Narration.build(sections, 1200000, [], {
+      'openingPauses': pauses,
+    }, []);
+    expect(n.times[96], 16000);
+    expect(n.evidence, isEmpty);
+    expect(n.at(16000), 96);
+    expect(openingSection(['ordinary ' * 230, ...sections]), isNull);
+    final measured = Narration.build(sections, 1200000, [], {
+      'openingPauses': pauses,
+      'spokenWordCorrections': [
+        {'word': 'Chapter', 'offset': n.starts[96], 'start': 41},
+      ],
+    }, []);
+    expect(measured.times[96], 41000);
+    expect(measured.evidence, [96]);
+  });
   test('storage uses binary sizes for private files', () {
     expect(storageAmount(0), '0 B');
     expect(storageAmount(3 * 1024 * 1024), '3.00 MiB');

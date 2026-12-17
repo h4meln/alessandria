@@ -130,6 +130,16 @@ final class WhisperEngine {
 
     record CtcClip(byte[] pcm, double origin) {}
 
+    // Reuse a single buffer for three opening windows. The zero handle
+    // collects only the amplitude envelope. No inference or PCM export.
+    static String openingPauses(Context context, android.net.Uri document) throws Exception {
+        SegmentWindow window = new SegmentWindow(0, "", 1, ignored -> {}, ignored -> {}, null);
+        window.firstChunkSize = WINDOW_SAMPLES;
+        decode(null, context, document, window, Double.NaN, 42, 84);
+        window.flush();
+        return window.pauses.toString();
+    }
+
     static JSONObject priorityClip(long handle, Context context, File audio, android.net.Uri document,
             String language, int threads, Progress progress, double center, byte[] pcm) throws Exception {
         SegmentWindow window = new SegmentWindow(handle, language, threads, progress, ignored -> {}, null);
@@ -399,7 +409,7 @@ final class WhisperEngine {
             }
             JSONArray batch = new JSONArray();
             if (collectPauses) recordPauses();
-            if (peak >= 0.001f) {
+            if (handle != 0 && peak >= 0.001f) {
                 double offset = origin + processed / (double) SAMPLE_RATE;
                 int length = Math.max(count, SAMPLE_RATE);
                 if (length > count) java.util.Arrays.fill(samples, count, length, 0);

@@ -7,6 +7,31 @@ final wordExpression = RegExp(
   unicode: true,
 );
 String _key(String s) => s.toLowerCase().replaceAll('’', "'");
+
+// Long-form EPUBs can place illustrated plates, legal notices and a
+// dedication in front of chapter one. Require several separate short
+// leaves and a clear change in length before looking for a spoken break.
+int? openingSection(List<String> sections) {
+  if (sections.length < 6) return null;
+  int plates = 0, short = 0, words = 0;
+  for (int i = 0; i < math.min(14, sections.length); i++) {
+    final size = wordExpression.allMatches(sections[i]).take(200).length;
+    if (size >= 200) {
+      return plates >= 2 && short >= 3 && words >= 60 && words <= 350
+          ? i
+          : null;
+    }
+    if (size > 100) return null;
+    if (size == 0) {
+      plates++;
+    } else {
+      short++;
+      words += size;
+    }
+  }
+  return null;
+}
+
 int _ms(dynamic v) => v is num ? (v * 1000).round() : 0;
 
 int floorIndex(int n, bool Function(int) fits) {
@@ -301,6 +326,35 @@ class Narration {
       if (clip is Map && clip['segments'] is List)
         align(clip['segments'], strength: 3);
     }
+    // Audio editions often skip printed front matter. The long quiet
+    // break after multiple short spoken credits is a provisional marker
+    // only. Real phrase matches, repairs or user timings take precedence.
+    int spokenStart = -1;
+    final opening = link['openingPauses'] as List?;
+    if (opening != null && duration > 600000 && count > 2000) {
+      final section = openingSection(sections);
+      if (section != null) {
+        final first = floorIndex(count, (j) => starts[j] < bases[section]) + 1;
+        int breaks = 0;
+        for (final pair in opening) {
+          if (pair is! List || pair.length != 2) continue;
+          final start = _ms(pair.first), end = _ms(pair.last);
+          if (start >= 7000 &&
+              end < 27800 &&
+              end - start >= 1800 &&
+              breaks >= 2 &&
+              end < first * duration / count * .8) {
+            // Later pauses in the chapter must not move this marker.
+            spokenStart = first;
+            if (!rank.skip(first).take(16).any((r) => r >= 2)) {
+              record(first, end, 1);
+            }
+            break;
+          }
+          if (end - start >= 450) breaks++;
+        }
+      }
+    }
     // Enforce chronological order, dropping weaker outliers first. Fill
     // unmapped regions proportionally while keeping their confidence zero.
     int prev = -1;
@@ -379,6 +433,9 @@ class Narration {
       }
       prev = next;
     }
+    if (spokenStart >= 0 && opening != null) {
+      index._paceOpening(spokenStart, opening);
+    }
     // Drop silent spans from the local interpolation clock. Never change
     // measured words, including when a decoder window overlaps another.
     final pauses = <(int, int)>[];
@@ -426,5 +483,65 @@ class Narration {
         if (rank[accepted[j]] >= 2) accepted[j],
     ]);
     return index;
+  }
+
+  // The narration can pause for several seconds between a part title,
+  // a chapter heading and the opening paragraph. Use the actual gaps
+  // while interpolating. Never advance an estimate through a known cue.
+  void _paceOpening(int first, List pauses) {
+    if (rank[first] == 0) return;
+    final quiet = <(int, int)>[];
+    for (final pair in pauses) {
+      if (pair is! List || pair.length != 2) continue;
+      final a = _ms(pair.first), b = _ms(pair.last);
+      if (b <= times[first] || b - a < 250 || b > 84000) continue;
+      quiet.add((a, b));
+    }
+    if (quiet.isEmpty) return;
+    int pos = 0, original = times[first], time = original;
+    for (int i = first + 1; i < times.length; i++) {
+      final old = times[i];
+      if (rank[i] > 0) {
+        original = time = old;
+        if (time >= 84000) break;
+        continue;
+      }
+      if (time >= 84000) {
+        // Blend back into the global clock up to the next real anchor.
+        int next = i;
+        while (next < times.length - 1 &&
+            rank[next] == 0 &&
+            times[next] - original < 180000)
+          next++;
+        final span = times[next] - original;
+        if (span > 0) {
+          for (int k = i; k < next; k++) {
+            times[k] =
+                time + (times[k] - original) * (times[next] - time) ~/ span;
+          }
+        }
+        break;
+      }
+      // The book-wide rate already includes ordinary breaths. Account for
+      // them once, then insert measured pauses at their acoustic positions.
+      int next = time + ((old - original) * .82).round();
+      while (pos < quiet.length && quiet[pos].$1 <= next) {
+        final (a, b) = quiet[pos++];
+        next += math.max(0, b - math.max(a, time));
+      }
+      int stop = i + 1;
+      while (stop < times.length &&
+          rank[stop] == 0 &&
+          times[stop] <= next + 1500)
+        stop++;
+      if (stop < times.length && rank[stop] > 0) {
+        next = math.min(
+          next,
+          times[stop] - math.min(80 * (stop - i), (times[stop] - time) ~/ 2),
+        );
+      }
+      original = old;
+      times[i] = time = next;
+    }
   }
 }
