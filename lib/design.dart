@@ -71,6 +71,9 @@ ThemeData themeFor(Data prefs, bool dark) {
     filledButtonTheme: const FilledButtonThemeData(
       variant: StyleVariant.material3Expressive,
     ),
+    iconButtonTheme: const IconButtonThemeData(
+      variant: StyleVariant.material3Expressive,
+    ),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
       fillColor: colors.surfaceContainerHigh,
@@ -91,6 +94,76 @@ ThemeData themeFor(Data prefs, bool dark) {
 }
 
 ColorScheme colors(BuildContext c) => Theme.of(c).colorScheme;
+
+// Edge-to-edge Android draws the three-button controls over the app.
+// Paint the actual inset so a scrolling list cannot change their contrast.
+class _SystemBars extends StatelessWidget {
+  const _SystemBars({required this.immersive, required this.child});
+  final bool immersive;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = colors(context).surface;
+    final background = ThemeData.estimateBrightnessForColor(surface);
+    final icons = background == Brightness.dark
+        ? Brightness.light
+        : Brightness.dark;
+    final bottom = immersive ? 0.0 : MediaQuery.paddingOf(context).bottom;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      key: const ValueKey('system-bars'),
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarBrightness: background,
+        statusBarIconBrightness: icons,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarIconBrightness: icons,
+        systemNavigationBarContrastEnforced: false,
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          child,
+          if (bottom > 0)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: bottom,
+              child: IgnorePointer(
+                child: ColoredBox(
+                  key: const ValueKey('navigation-surface'),
+                  color: surface,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// Material 3 Expressive applies its selected shape and semantics when
+// isSelected is non-null. Keep the same button mounted during a toggle.
+Widget _choice({
+  required Widget label,
+  required bool selected,
+  required ValueChanged<bool> onSelected,
+  IconData? icon,
+  Key? key,
+}) => FilledButton.tonalIcon(
+  key: key,
+  isSelected: selected,
+  style: FilledButton.styleFrom(
+    shapeVariant: ButtonShapeVariant.round,
+    padding: EdgeInsets.symmetric(horizontal: icon == null ? 16 : 12),
+    minimumSize: const Size(48, 40),
+  ),
+  onPressed: () => onSelected(!selected),
+  icon: icon == null ? null : Icon(icon, size: 17),
+  label: label,
+);
 TextStyle serif(double size, {bool italic = false}) => TextStyle(
   fontFamily: 'Instrument Serif',
   fontSize: size,

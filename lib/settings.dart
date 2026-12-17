@@ -326,7 +326,7 @@ void _data(BuildContext context, Session s) =>
           spacing: 6,
           children: [
             for (final format in s.library.items('formats'))
-              FilterChip(
+              _choice(
                 label: Text(format[2]),
                 selected: selected.contains(format.first),
                 onSelected: (on) {

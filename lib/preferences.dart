@@ -329,7 +329,7 @@ void _font(BuildContext c, Session s) => showDialog<void>(
           'sans-serif',
           'monospace',
         ])
-          ChoiceChip(
+          _choice(
             label: Text(font, style: TextStyle(fontFamily: font, fontSize: 19)),
             selected: font == s.prefs.str('bookFont', 'serif'),
             onSelected: (_) {
@@ -341,145 +341,186 @@ void _font(BuildContext c, Session s) => showDialog<void>(
     ),
   ),
 );
-void themes(BuildContext context, Session s) => _page(context, s, 'Themes', (
-  c,
-) {
-  final p = s.prefs, scheme = colors(c);
-  Widget header(String text) => Padding(
-    padding: const EdgeInsets.only(top: 6, bottom: 9),
-    child: Text(
-      tr(c, text),
-      style: TextStyle(
-        color: scheme.primary,
-        fontWeight: FontWeight.bold,
-        fontSize: 15,
-      ),
-    ),
-  );
-  Widget choices(String key, String fallback, Map<String, IconData?> options) =>
-      Wrap(
-        spacing: 7,
-        runSpacing: 6,
-        children: [
-          for (final entry in options.entries)
-            ChoiceChip(
-              label: Text(tr(c, entry.key)),
-              selected: p.str(key, fallback) == entry.key,
-              avatar: entry.value == null
-                  ? null
-                  : Icon(entry.value, size: 17, color: scheme.primary),
-              showCheckmark: entry.value == null,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
-              labelPadding: const EdgeInsets.symmetric(horizontal: 5),
-              onSelected: (_) => s.setPref(key, entry.key),
-            ),
-        ],
-      );
-  Widget colorBlock(Color color, [Widget? icon]) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: color,
-      borderRadius: BorderRadius.circular(9),
-    ),
-    child: Center(child: icon),
-  );
-  return [
-    Center(
-      child: Container(
-        width: 154,
-        height: 163,
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          border: Border.all(width: 2, color: scheme.outlineVariant),
-          borderRadius: BorderRadius.circular(20),
+void themes(BuildContext context, Session s) =>
+    _page(context, s, 'Themes', (c) {
+      final p = s.prefs, scheme = colors(c);
+      Widget header(String text) => Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 9),
+        child: Text(
+          tr(c, text),
+          style: TextStyle(
+            color: scheme.primary,
+            fontWeight: FontWeight.bold,
+            fontSize: 15,
+          ),
         ),
-        child: Column(
-          children: [
-            Container(
-              width: 37,
-              height: 4,
-              decoration: BoxDecoration(
-                color: scheme.outlineVariant,
-                borderRadius: BorderRadius.circular(3),
-              ),
+      );
+      final mode = p.str('brightness', 'System');
+      Widget colorBlock(Color color, [Widget? icon]) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Center(child: icon),
+      );
+      return [
+        Center(
+          child: Container(
+            width: 154,
+            height: 163,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              border: Border.all(width: 2, color: scheme.outlineVariant),
+              borderRadius: BorderRadius.circular(20),
             ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 52,
-              child: colorBlock(
-                scheme.primary,
-                Icon(
-                  Icons.calendar_today_outlined,
-                  color: scheme.onPrimary,
-                  size: 22,
+            child: Column(
+              children: [
+                Container(
+                  width: 37,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: scheme.outlineVariant,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 52,
+                  child: colorBlock(
+                    scheme.primary,
+                    Icon(
+                      Icons.calendar_today_outlined,
+                      color: scheme.onPrimary,
+                      size: 22,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                SizedBox(
+                  height: 34,
+                  child: Row(
+                    children: [
+                      Expanded(child: colorBlock(scheme.secondaryContainer)),
+                      const SizedBox(width: 5),
+                      Expanded(child: colorBlock(scheme.tertiaryContainer)),
+                    ],
+                  ),
+                ),
+                const Spacer(),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: SizedBox.square(
+                    dimension: 22,
+                    child: colorBlock(
+                      scheme.onPrimary,
+                      Icon(Icons.add, color: scheme.primary, size: 16),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        Container(
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(p.number('radius', 32)),
+          ),
+          padding: const EdgeInsets.fromLTRB(19, 18, 19, 19),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              header('Mode'),
+              LayoutBuilder(
+                builder: (context, bounds) => Wrap(
+                  spacing: bounds.maxWidth < 280 ? 5 : 12,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final (value, icon) in const [
+                      ('System', Icons.brightness_auto_outlined),
+                      ('Light', Icons.light_mode_outlined),
+                      ('Dark', Icons.dark_mode_outlined),
+                    ])
+                      IconButton.filledTonal(
+                        key: ValueKey('mode-$value'),
+                        tooltip: tr(c, value),
+                        isSelected: mode == value,
+                        icon: Icon(icon),
+                        style: IconButton.styleFrom(
+                          shapeVariant: ButtonShapeVariant.round,
+                          fixedSize: const Size.square(48),
+                          backgroundColor: mode == value
+                              ? scheme.primary
+                              : scheme.surface,
+                          foregroundColor: mode == value
+                              ? scheme.onPrimary
+                              : scheme.primary,
+                        ),
+                        onPressed: () => s.setPref('brightness', value),
+                      ),
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('mode-OLED'),
+                      isSelected: mode == 'OLED',
+                      icon: const Icon(Icons.brightness_2, size: 18),
+                      label: const Text('OLED'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(86, 48),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: bounds.maxWidth < 280 ? 9 : 18,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                        foregroundColor: mode == 'OLED'
+                            ? scheme.primary
+                            : scheme.onSurface,
+                        backgroundColor: mode == 'OLED'
+                            ? Colors.black
+                            : scheme.surface,
+                        side: BorderSide(
+                          width: mode == 'OLED' ? 2 : 1,
+                          color: mode == 'OLED'
+                              ? scheme.primary
+                              : scheme.outlineVariant,
+                        ),
+                      ),
+                      onPressed: () => s.setPref('brightness', 'OLED'),
+                    ),
+                  ],
                 ),
               ),
-            ),
-            const SizedBox(height: 5),
-            SizedBox(
-              height: 34,
-              child: Row(
+              const SizedBox(height: 16),
+              header('Palette'),
+              Wrap(
+                spacing: 9,
+                runSpacing: 9,
                 children: [
-                  Expanded(child: colorBlock(scheme.secondaryContainer)),
-                  const SizedBox(width: 5),
-                  Expanded(child: colorBlock(scheme.tertiaryContainer)),
+                  for (final name in [...palettes.keys, 'Custom color'])
+                    _swatch(c, s, name),
                 ],
               ),
-            ),
-            const Spacer(),
-            Align(
-              alignment: Alignment.centerRight,
-              child: SizedBox.square(
-                dimension: 22,
-                child: colorBlock(
-                  scheme.onPrimary,
-                  Icon(Icons.add, color: scheme.primary, size: 16),
-                ),
+              const SizedBox(height: 16),
+              header('Contrast'),
+              Wrap(
+                spacing: 7,
+                runSpacing: 6,
+                children: [
+                  for (final level in const ['Standard', 'Medium', 'High'])
+                    _choice(
+                      key: ValueKey('contrast-$level'),
+                      label: Text(tr(c, level)),
+                      selected: p.str('contrast', 'Standard') == level,
+                      onSelected: (_) => s.setPref('contrast', level),
+                    ),
+                ],
               ),
-            ),
-          ],
-        ),
-      ),
-    ),
-    const SizedBox(height: 18),
-    Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(p.number('radius', 32)),
-      ),
-      padding: const EdgeInsets.fromLTRB(19, 18, 19, 19),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          header('Mode'),
-          choices('brightness', 'System', {
-            'System': Icons.brightness_auto,
-            'Light': Icons.light_mode_outlined,
-            'Dark': Icons.dark_mode_outlined,
-            'OLED': Icons.brightness_2,
-          }),
-          const SizedBox(height: 16),
-          header('Palette'),
-          Wrap(
-            spacing: 9,
-            runSpacing: 9,
-            children: [
-              for (final name in [...palettes.keys, 'Custom color'])
-                _swatch(c, s, name),
             ],
           ),
-          const SizedBox(height: 16),
-          header('Contrast'),
-          choices('contrast', 'Standard', {
-            'Standard': null,
-            'Medium': null,
-            'High': null,
-          }),
-        ],
-      ),
-    ),
-  ];
-});
+        ),
+      ];
+    });
 Widget _swatch(BuildContext c, Session s, String name) {
   final custom = name == 'Custom color',
       selected = s.prefs.str('palette', 'Salvia') == name;
@@ -489,62 +530,60 @@ Widget _swatch(BuildContext c, Session s, String name) {
     button: true,
     child: Tooltip(
       message: tr(c, name),
-      child: ClipOval(
-        child: SizedBox.square(
-          dimension: 48,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Column(
-                children: [
-                  Expanded(
-                    child: ColoredBox(
-                      color: custom ? customSeed(s.prefs) : palette.$1,
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-                  Expanded(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: ColoredBox(
-                            color: custom
-                                ? colors(c).secondaryContainer
-                                : palette.$3,
-                          ),
-                        ),
-                        Expanded(
-                          child: ColoredBox(
-                            color: custom ? colors(c).surface : palette.$2,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              if (custom || selected)
-                Center(
-                  child: CircleAvatar(
-                    radius: 12,
-                    backgroundColor: Colors.white,
-                    foregroundColor: Colors.black,
-                    child: Icon(
-                      custom ? Icons.colorize : Icons.check,
-                      size: 15,
-                    ),
+      child: FilledButton(
+        key: ValueKey('palette-$name'),
+        isSelected: selected,
+        clipBehavior: Clip.antiAlias,
+        style: FilledButton.styleFrom(
+          shapeVariant: ButtonShapeVariant.round,
+          fixedSize: const Size.square(48),
+          minimumSize: const Size.square(48),
+          padding: EdgeInsets.zero,
+        ),
+        onPressed: () =>
+            custom ? _customColor(c, s) : s.setPref('palette', name),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Column(
+              children: [
+                Expanded(
+                  child: ColoredBox(
+                    color: custom ? customSeed(s.prefs) : palette.$1,
+                    child: const SizedBox.expand(),
                   ),
                 ),
-              Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  onTap: () =>
-                      custom ? _customColor(c, s) : s.setPref('palette', name),
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: ColoredBox(
+                          color: custom
+                              ? colors(c).secondaryContainer
+                              : palette.$3,
+                        ),
+                      ),
+                      Expanded(
+                        child: ColoredBox(
+                          color: custom ? colors(c).surface : palette.$2,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (custom)
+              Center(
+                child: CircleAvatar(
+                  radius: 12,
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black,
+                  child: const Icon(Icons.colorize, size: 15),
                 ),
               ),
-            ],
-          ),
+          ],
         ),
       ),
     ),

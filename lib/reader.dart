@@ -187,18 +187,24 @@ void readerMenu(BuildContext c, Session s) {
     c,
     'Reading tools',
     (ctx) => [
-      SegmentedButton<String>(
-        segments: const [
-          ButtonSegment(value: 'width', label: Text('Fit width')),
-          ButtonSegment(value: 'page', label: Text('Fit page')),
-          ButtonSegment(value: 'spread', label: Text('Two pages')),
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final (id, title) in const [
+            ('width', 'Fit width'),
+            ('page', 'Fit page'),
+            ('spread', 'Two pages'),
+          ])
+            _choice(
+              label: Text(title),
+              selected: r.str('layout', 'width') == id,
+              onSelected: (_) {
+                s.send('layout', value: id);
+                Navigator.pop(ctx);
+              },
+            ),
         ],
-        showSelectedIcon: false,
-        selected: {r.str('layout', 'width')},
-        onSelectionChanged: (v) {
-          s.send('layout', value: v.first);
-          Navigator.pop(ctx);
-        },
       ),
       const SizedBox(height: 12),
       group(ctx, [
@@ -252,14 +258,21 @@ void appearance(BuildContext context, Session s) =>
       final font = r.str('readingFont', 'default');
       final size = r.integer('readingSize', 100);
       return [
-        SegmentedButton<String>(
-          segments: const [
-            ButtonSegment(value: 'default', label: Text('Auto')),
-            ButtonSegment(value: 'serif', label: Text('Serif')),
-            ButtonSegment(value: 'sans', label: Text('Sans')),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final (id, title) in const [
+              ('default', 'Auto'),
+              ('serif', 'Serif'),
+              ('sans', 'Sans'),
+            ])
+              _choice(
+                label: Text(title),
+                selected: font == id,
+                onSelected: (_) => s.send('appearance', value: id),
+              ),
           ],
-          selected: {font},
-          onSelectionChanged: (v) => s.send('appearance', value: v.first),
         ),
         const SizedBox(height: 12),
         group(c, [
@@ -290,16 +303,22 @@ void appearance(BuildContext context, Session s) =>
           toggle(s, 'night', 'Warm night colors'),
         ]),
         eyebrow('Line spacing'),
-        SegmentedButton<double>(
-          segments: const [
-            ButtonSegment(value: 1.4, label: Text('Tight')),
-            ButtonSegment(value: 1.65, label: Text('Normal')),
-            ButtonSegment(value: 1.9, label: Text('Wide')),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final (value, title) in const [
+              (1.4, 'Tight'),
+              (1.65, 'Normal'),
+              (1.9, 'Wide'),
+            ])
+              _choice(
+                label: Text(title),
+                selected: r.number('readingLeading', 1.65) == value,
+                onSelected: (_) =>
+                    s.send('appearance', id: 'line-spacing', value: value),
+              ),
           ],
-          showSelectedIcon: false,
-          selected: {r.number('readingLeading', 1.65)},
-          onSelectionChanged: (v) =>
-              s.send('appearance', id: 'line-spacing', value: v.first),
         ),
         eyebrow('Side margins'),
         Scrub(
@@ -370,7 +389,7 @@ Widget inkControls(BuildContext c, Session s) {
               isSelected: r['tool'] == tool,
               style: IconButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                shape: const StadiumBorder(),
+                shapeVariant: ButtonShapeVariant.round,
                 backgroundColor: r['tool'] == tool
                     ? colors(c).primaryContainer
                     : null,
@@ -416,7 +435,10 @@ Widget inkControls(BuildContext c, Session s) {
                       'eeeeee',
                     ])
                       IconButton.filled(
+                        isSelected: r['color'] == '#' + color,
+                        tooltip: '#' + color,
                         style: IconButton.styleFrom(
+                          shapeVariant: ButtonShapeVariant.round,
                           backgroundColor: Color(
                             int.parse('ff' + color, radix: 16),
                           ),
@@ -425,9 +447,7 @@ Widget inkControls(BuildContext c, Session s) {
                           s.send('ink', value: {'color': '#' + color});
                           Navigator.pop(ctx);
                         },
-                        icon: Icon(
-                          r['color'] == '#' + color ? Icons.check : null,
-                        ),
+                        icon: const SizedBox.square(dimension: 24),
                       ),
                   ],
                 ),

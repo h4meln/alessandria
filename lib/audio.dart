@@ -163,12 +163,25 @@ class _TransportState extends State<Transport> {
                           1.75,
                           2,
                         ])
-                          MenuItemButton(
-                            leadingIcon: rate == speed
-                                ? const Icon(Icons.check)
-                                : const SizedBox.square(dimension: 24),
-                            onPressed: () => s.send('speed', value: rate),
-                            child: Text('$rate×'),
+                          Semantics(
+                            selected: rate == speed,
+                            child: MenuItemButton(
+                              style: MenuItemButton.styleFrom(
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(
+                                    rate == speed ? 12 : 28,
+                                  ),
+                                ),
+                                backgroundColor: rate == speed
+                                    ? colors(c).secondaryContainer
+                                    : null,
+                                foregroundColor: rate == speed
+                                    ? colors(c).onSecondaryContainer
+                                    : null,
+                              ),
+                              onPressed: () => s.send('speed', value: rate),
+                              child: Text('$rate×'),
+                            ),
                           ),
                       ],
                       builder: (_, controller, _) => Tooltip(
@@ -427,7 +440,7 @@ class _TranscriptState extends State<Transcript> {
             Icons.chevron_left,
             chunk == 0 ? null : () => move(chunk - 1, false),
           ),
-          FilterChip(
+          _choice(
             label: const Text('Follow narration'),
             selected: follow,
             onSelected: (v) => move(v ? math.max(0, index) ~/ 32 : chunk, v),

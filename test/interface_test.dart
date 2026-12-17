@@ -69,6 +69,40 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets('Android navigation follows surface, system and OLED at 320 dp', (
+    t,
+  ) async {
+    t.view.padding = const FakeViewPadding(bottom: 48);
+    addTearDown(t.view.resetPadding);
+    final platform = t.binding.platformDispatcher;
+    addTearDown(platform.clearPlatformBrightnessTestValue);
+    platform.platformBrightnessTestValue = Brightness.light;
+    await load(t);
+    void verify(Color surface, Brightness icons) {
+      final inset = find.byKey(const ValueKey('navigation-surface'));
+      expect(t.getSize(inset), const Size(320, 48));
+      expect(t.widget<ColoredBox>(inset).color, surface);
+      final overlay = t
+          .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+            find.byKey(const ValueKey('system-bars')),
+          )
+          .value;
+      expect(overlay.systemNavigationBarIconBrightness, icons);
+      expect(overlay.systemNavigationBarContrastEnforced, false);
+    }
+
+    verify(palettes['Salvia']!.$2, Brightness.dark);
+    s.setPref('palette', 'Laguna');
+    await t.pumpAndSettle();
+    verify(palettes['Laguna']!.$2, Brightness.dark);
+    platform.platformBrightnessTestValue = Brightness.dark;
+    await t.pumpAndSettle();
+    verify(const Color(0xff0d1413), Brightness.light);
+    s.setPref('brightness', 'OLED');
+    platform.platformBrightnessTestValue = Brightness.light;
+    await t.pumpAndSettle();
+    verify(Colors.black, Brightness.light);
+  });
   testWidgets('book inspection and metadata editing fit a small screen', (
     t,
   ) async {
@@ -143,7 +177,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Themes'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Dark'));
+    await t.tap(find.byTooltip('Dark'));
     await t.pumpAndSettle();
     expect(sent.last['value'], {'brightness': 'Dark'});
     await t.pageBack();
@@ -184,7 +218,23 @@ void main() {
       await tap(find.text('Instrument Serif'));
       expect(s.prefs['bookFont'], 'Instrument Serif');
       await tap(find.text('Temi'));
+      expect(find.byTooltip('Sistema'), findsOneWidget);
+      expect(find.byTooltip('Chiaro'), findsOneWidget);
+      await tap(find.byTooltip('Scuro'));
+      expect(
+        t
+            .widget<IconButton>(find.byKey(const ValueKey('mode-Dark')))
+            .isSelected,
+        true,
+      );
       await tap(find.byTooltip('Laguna'));
+      expect(
+        t
+            .widget<FilledButton>(find.byKey(const ValueKey('palette-Laguna')))
+            .isSelected,
+        true,
+      );
+      expect(find.byIcon(Icons.check), findsNothing);
       await tap(find.text('OLED'));
       await tap(find.text('Alto'));
       expect(themeFor(s.prefs, true).scaffoldBackgroundColor, Colors.black);

@@ -115,10 +115,18 @@ class _LibraryState extends State<LibraryScreen> {
       eyebrow('Folders'),
       group(c, [
         for (final f in s.library.rows('folders'))
-          tile(Icons.folder_outlined, f.str('path'), () {
-            setState(() => folder = f.str('id'));
-            Navigator.pop(c);
-          }, end: folder == f['id'] ? const Icon(Icons.check) : null),
+          SizedBox(
+            width: double.infinity,
+            child: _choice(
+              icon: Icons.folder_outlined,
+              label: Text(f.str('path')),
+              selected: folder == f['id'],
+              onSelected: (_) {
+                setState(() => folder = f.str('id'));
+                Navigator.pop(c);
+              },
+            ),
+          ),
       ]),
       tile(
         Icons.settings_outlined,
@@ -283,7 +291,7 @@ class _LibraryState extends State<LibraryScreen> {
                                 ])
                                   Padding(
                                     padding: const EdgeInsets.only(right: 6),
-                                    child: ChoiceChip(
+                                    child: _choice(
                                       label: Text(k),
                                       selected: kind == k,
                                       onSelected: (_) =>

@@ -287,7 +287,9 @@ class _Spine extends StatelessWidget {
                         textScaler: TextScaler.noScaling,
                         style: TextStyle(
                           color: ink,
-                          letterSpacing: variant==2 || variant==4 ? .8 : null,
+                          letterSpacing: variant == 2 || variant == 4
+                              ? .8
+                              : null,
                           fontSize: variant == 2 || variant == 4
                               ? size * .73
                               : size,

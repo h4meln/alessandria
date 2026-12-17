@@ -1,6 +1,8 @@
 # Reader and library design
 
-## Android 0.6.2
+## Android 0.6.3
+
+System, Light and Dark use icon toggles with accessible names. OLED has a separate rounded card. Toggles and swatches follow the [Material 3 Expressive selection shapes](https://github.com/material-components/material-components-android/blob/master/docs/components/CommonButton.md). The selected control gets squarer corners while its peers remain round. Android draws the three system buttons over the active surface, with light or dark icons chosen for contrast. OLED uses a black surface. Fullscreen reading keeps the system bars hidden.
 
 The Android interface uses Flutter Material 3. Theme seeds, contrast and surface roles live in lib/design.dart. The settings routes in lib/preferences.dart use a shared group shape, selectable density and font previews. Standard Material sliders own gestures, semantics and the thumb. The audio slider paints a wave on its played track using the playback clock. Other progress indicators show work completion. A dotted underline marks estimated speech. Solid highlights indicate matched or corrected words.
 

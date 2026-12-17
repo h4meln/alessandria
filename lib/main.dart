@@ -77,9 +77,11 @@ class _AppState extends State<Alessandria> {
       });
   }
 
+  bool get immersive =>
+      s.reading && s.reader['kind'] != 'audio' && !s.reader.flag('chrome');
+
   void updateBars() {
-    final hide =
-        s.reading && s.reader['kind'] != 'audio' && !s.reader.flag('chrome');
+    final hide = immersive;
     if (hide == fullscreen || widget.canvas != null) return;
     fullscreen = hide;
     SystemChrome.setEnabledSystemUIMode(
@@ -166,6 +168,8 @@ class _AppState extends State<Alessandria> {
         debugShowCheckedModeBanner: false,
         navigatorKey: nav,
         scaffoldMessengerKey: messages,
+        builder: (context, child) =>
+            _SystemBars(immersive: immersive, child: child!),
         theme: light,
         darkTheme: dark,
         themeMode: mode == 'System'
