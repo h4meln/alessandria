@@ -1,0 +1,401 @@
+part of 'main.dart';
+
+class Speech {
+  Speech(this.s);
+  final NativeSession s;
+  Data? book;
+  Data data = {};
+  Timer? timer;
+  final elapsed = Stopwatch();
+  int cursor = 0, epoch = 0;
+  bool polling = false;
+  Future<void>? stopping;
+  double through = 0;
+  String? clip;
+  double? priority;
+  final queued = <double>[];
+  final attempted = <int>{};
+  void dispose() {
+    timer?.cancel();
+    epoch++;
+  }
+
+  Future<dynamic> call(String action, Data b, [Data args = const {}]) =>
+      s.platform('speech', {'action': action, 'id': b['id'], ...args});
+  Future<void> start(Data b) async {
+    if (stopping != null) await stopping;
+    if (book != null) {
+      if (book != b) s.notice('Pause the current transcription first.');
+      return;
+    }
+    final token = ++epoch;
+    final details = await s.stateOf(b);
+    if (token != epoch) return;
+    book = b;
+    elapsed
+      ..reset()
+      ..start();
+    data = details;
+    cursor = 0;
+    through = data.number('through');
+    queued.clear();
+    attempted.clear();
+    try {
+      final src = await s.source(b);
+      if (token != epoch) return;
+      if (await call('start', b, {'src': src, 'language': ''}) != true)
+        throw StateError('Speech engine busy. Try again shortly.');
+      b['transcriptionPaused'] = false;
+      b['pendingTranscription'] = 'device';
+      await s.store.save();
+      if (token != epoch) return;
+      update('Starting transcription', null);
+      timer = Timer.periodic(const Duration(milliseconds: 540), (_) => poll());
+      await poll();
+    } catch (e) {
+      if (token == epoch)
+        finish('Could not start transcription. $e', error: true);
+    }
+  }
+
+  void update(String status, num? progress, {bool done = false}) {
+    final b = book!;
+    s.reportJob(b.str('id'), b.str('title'), status, progress, done: done);
+    if (s.sound == b) {
+      final preview = data.items('continuousTranscript');
+      s.audioInfo({
+        'status': status,
+        'percent': progress,
+        'label': progress == null
+            ? ''
+            : progress <= 0
+            ? clock(elapsed.elapsedMilliseconds / 1000)
+            : progress < 1
+            ? progress < .1
+                  ? '<0.1%'
+                  : progress.toStringAsFixed(1) + '%'
+            : '${progress.floor()}%',
+        'busy': !done,
+        'revision': s.segments.length,
+        if (preview.isNotEmpty) 'preview': preview.last['text'],
+      });
+    }
+  }
+
+  void finish(String status, {bool error = false}) {
+    if (book == null) return;
+    dispose();
+    update(
+      status,
+      error || book!.flag('transcriptionPaused') ? null : 100,
+      done: true,
+    );
+    if (error) s.notice(status);
+    book = null;
+    data = {};
+    clip = null;
+    priority = null;
+  }
+
+  Future<void> stop() =>
+      stopping ??= _stop().whenComplete(() => stopping = null);
+  Future<void> _stop() async {
+    final b = book;
+    if (b == null) return;
+    dispose();
+    b['transcriptionPaused'] = true;
+    update('Pausing transcription', null);
+    await call('cancel', b);
+    await s.store.record(b, data);
+    await s.store.save();
+    finish('Transcription paused');
+  }
+
+  void prioritize(double time) {
+    if (book == null || book != s.sound) return;
+    queued.clear();
+    if (time > through + 2) queued.add(time + 6);
+    buffer();
+  }
+
+  void buffer() {
+    if (book == null || book != s.sound || !s.linked || s.timing == null)
+      return;
+    final t = book!.number('time'), length = book!.number('duration');
+    final index = s.timing!, d = s.doc!;
+    if (d.pages.isEmpty || length <= 0) return;
+    final p = s.reader.integer('page') + 3;
+    double until = t + 90;
+    if (p < d.pages.length) {
+      final next = d.pages[p], offset = index.bases[next.section] + next.start;
+      final i = floorIndex(
+        index.starts.length,
+        (i) => index.starts[i] <= offset,
+      );
+      if (i >= 0) until = (index.times[i] / 1000).clamp(t + 30, t + 90);
+    }
+    queued.removeWhere((x) => x < t - 12 || x > until + 12 || x < through);
+    // Continuous decoding owns its immediate frontier. Reserve the shared
+    // model for short gaps only when the listener is well ahead.
+    if (t < through + 8) return;
+    for (
+      double center = t + 7;
+      center < math.min(length + 7, until);
+      center += 20
+    ) {
+      if (queued.length >= 5) break;
+      if (!attempted.contains(center ~/ 16) &&
+          !queued.any((v) => (v - center).abs() < 15))
+        queued.add(center);
+    }
+  }
+
+  Future<void> refill(Data b, int token) async {
+    if (clip != null) {
+      final key = clip!;
+      final result = await call('result', b, {'clip': key});
+      if (token != epoch || result == null || result == '') return;
+      await call('release', b, {'clip': key});
+      if (token != epoch) return;
+      final r = jsonDecode(result) as Data;
+      if (r.items('segments').isNotEmpty) {
+        data['recognizedClips'] = [
+          ...data.items('recognizedClips').reversed.take(47).toList().reversed,
+          {'center': priority, 'segments': r['segments']},
+        ];
+        if (s.sound == b) s.align();
+      }
+      clip = null;
+    }
+    buffer();
+    while (queued.isNotEmpty && attempted.contains(queued.first ~/ 16)) {
+      queued.removeAt(0);
+    }
+    if (queued.isEmpty) return;
+    final center = queued.first, key = uniqueId();
+    if (await call('clip', b, {'clip': key, 'center': center}) == true &&
+        token == epoch) {
+      attempted.add(center ~/ 16);
+      queued.remove(center);
+      clip = key;
+      priority = center;
+    }
+  }
+
+  Future<void> poll() async {
+    final b = book, token = epoch;
+    if (polling || b == null) return;
+    polling = true;
+    try {
+      final raw = await call('poll', b, {'cursor': cursor}) as String;
+      if (epoch != token) return;
+      final result = await decodeJob(raw);
+      if (epoch != token) return;
+      if (result['state'] == 'done') {
+        final rows = result.items('segments');
+        if (rows.isEmpty) throw const FormatException('No speech detected.');
+        data['transcript'] = rows;
+        data.remove('continuousTranscript');
+        data.remove('through');
+        b['transcriptComplete'] = true;
+        b.remove('pendingTranscription');
+        await s.store.record(b, data);
+        await s.store.save();
+        await call('done', b);
+        if (epoch != token) return;
+        if (s.sound == b) s.align();
+        finish('Transcript ready');
+        return;
+      }
+      if (result['state'] != 'running') {
+        await call('discard', b);
+        if (epoch == token) {
+          b['transcriptionPaused'] = true;
+          await s.store.save();
+          finish(result.str('message', 'Transcription stopped'), error: true);
+        }
+        return;
+      }
+      through = result.number('through');
+      if (result.items('preview').isNotEmpty) {
+        final items = data.putIfAbsent('continuousTranscript', () => []);
+        if (cursor == 0) items.clear();
+        items.addAll(result.items('preview'));
+        cursor = result.integer('cursor');
+        data['through'] = through;
+        if (s.sound == b && !result.flag('more')) s.align();
+      }
+      final duration = b.number('duration');
+      final percent = math
+          .max(
+            result.number('progress'),
+            duration > 0 ? 100 * through / duration : 0.0,
+          )
+          .clamp(0, 99.9);
+      final paused = await call('paused', b);
+      if (token != epoch) return;
+      update(paused == true ? 'Waiting for power' : 'Transcribing', percent);
+      if (paused != true) await refill(b, token);
+    } catch (e) {
+      if (token == epoch) finish(e.toString(), error: true);
+    } finally {
+      polling = false;
+    }
+  }
+
+  Future<void> importAlignment(Data b) async {
+    if (book == b) {
+      s.notice('Pause transcription before importing timings.');
+      return;
+    }
+    final item = (await s.pick('*/*')).firstOrNull;
+    if (item == null) return;
+    final name = uniqueId() + '.alignment';
+    await s.platform('copy', {'src': item['uri'], 'id': name});
+    final file = s.store.file(name);
+    try {
+      final payload = await importPayload(file.path);
+      if (s.sound != b) return;
+      if (payload is Data) {
+        if (!s.linked || s.doc == null)
+          throw const FormatException('Link this audiobook to an ebook first.');
+        final verified = checkCues(
+          payload,
+          s.doc!.sections.map((s) => s.text).join('\n\n'),
+        );
+        final details = await s.stateOf(b);
+        final link = details['ebookLink'] as Data;
+        final windows = link.items('repairWindows');
+        link['repairWindows'] = [
+          ...windows,
+          {'cues': verified, 'ctc': true, 'refined': true},
+        ];
+        try {
+          await s.store.record(b, details);
+        } catch (_) {
+          link['repairWindows'] = windows;
+          rethrow;
+        }
+        s.align();
+        s.notice('Word timings imported.');
+        return;
+      }
+      final rows = payload as List<Data>;
+      if (rows.isEmpty) throw const FormatException('No timestamps found.');
+      if (s.sound != b ||
+          s.segments.isNotEmpty &&
+              !await s.confirmAction(
+                'Replace transcript?',
+                'Replace the current transcript with the selected timings?',
+                'Import',
+              ))
+        return;
+      final details = await s.stateOf(b);
+      details['transcript'] = rows;
+      b['transcriptComplete'] = true;
+      b.remove('pendingTranscription');
+      await s.store.record(b, details);
+      await s.store.save();
+      s.audioInfo({'revision': s.audio.value.integer('revision') + 1});
+      s.align();
+    } finally {
+      if (await file.exists()) await file.delete();
+    }
+  }
+}
+
+Future<Data> decodeJob(String raw) async => raw.length < 65536
+    ? jsonDecode(raw) as Data
+    : await Isolate.run(() => jsonDecode(raw) as Data);
+Future<List<Data>> parseAlignment(String file) async =>
+    await importPayload(file) as List<Data>;
+Future<Object> importPayload(String file) => Isolate.run(() {
+  final input = jsonDecode(File(file).readAsStringSync());
+  if (input is Data && input['format'] == 'alessandria-ctc-v1') return input;
+
+  final rows = input is List
+      ? input
+      : input['paragraphs'] is List
+      ? [for (final p in input['paragraphs']) ...(p['phrases'] ?? [])]
+      : input['segments'] ?? input['words'] ?? input['fragments'] ?? [];
+  final result = <Data>[];
+  double? seconds(dynamic value) {
+    final t = double.tryParse(value.toString());
+    return t != null && t.isFinite && t >= 0 ? t : null;
+  }
+
+  for (final row in rows) {
+    if (row is! Map) continue;
+    final words = <Data>[];
+    for (final word in row['words'] ?? (row['word'] != null ? [row] : [])) {
+      final a = seconds(word['start']), b = seconds(word['end']);
+      final text = (word['text'] ?? word['word'] ?? '').toString().trim();
+      if (a == null || b == null || b <= a || text.isEmpty) continue;
+      words.add({
+        'text': text,
+        'start': a,
+        'end': b,
+        if (word['estimated'] == true) 'estimated': true,
+      });
+    }
+    words.sort((a, b) => a.number('start').compareTo(b.number('start')));
+    final start = seconds(
+      row['start'] ?? row['begin'] ?? words.firstOrNull?['start'],
+    );
+    final end = seconds(row['end'] ?? words.lastOrNull?['end']);
+    if (start == null || end == null || end <= start) continue;
+    final text =
+        (row['text'] ??
+                row['lines']?.join(' ') ??
+                words.map((w) => w['text']).join(' '))
+            .toString()
+            .trim();
+    if (text.isEmpty) continue;
+    result.add({'start': start, 'end': end, 'text': text, 'words': words});
+  }
+  return result..sort((a, b) => a.number('start').compareTo(b.number('start')));
+});
+
+List<Data> checkCues(Data payload, String text) {
+  final ref = payload.str('reference'), cues = payload.rows('cues');
+  if (ref.trim().isEmpty ||
+      ref.length > 20000 ||
+      cues.length < 5 ||
+      cues.length > 2000)
+    throw const FormatException('Expected an aligned ebook excerpt.');
+  final offset = text.indexOf(ref);
+  if (offset < 0 || text.indexOf(ref, offset + 1) >= 0)
+    throw const FormatException(
+      'The excerpt must occur exactly once in this book.',
+    );
+  int last = 0;
+  double time = 0;
+  final verified = <Data>[];
+  for (final cue in cues) {
+    final a = cue.integer('offset', -1),
+        b = cue.integer('endOffset', -1),
+        confidence = cue.number('confidence');
+    if (cue['offset'] is! int ||
+        cue['endOffset'] is! int ||
+        a < last ||
+        b <= a ||
+        b > ref.length ||
+        cue.number('start', -1) < time ||
+        cue.number('end') <= cue.number('start') ||
+        confidence < .42 ||
+        confidence > 1)
+      throw const FormatException('Invalid or uncertain timing.');
+    final word = ref.substring(a, b);
+    if (wordExpression.firstMatch(word)?[0] != word)
+      throw const FormatException('A timing must match a word.');
+    last = b;
+    time = cue.number('end');
+    verified.add({
+      ...cue,
+      'offset': a + offset,
+      'endOffset': b + offset,
+      'word': word,
+    });
+  }
+  return verified;
+}

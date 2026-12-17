@@ -2,122 +2,168 @@ package it.alessandria.reader;
 
 import android.content.Intent;
 import android.net.Uri;
-import android.webkit.ValueCallback;
-import android.webkit.WebChromeClient;
-import android.webkit.WebView;
-import android.view.View;
-import android.view.ViewGroup;
+import android.provider.DocumentsContract;
 import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.FlutterEngine;
+import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
-import io.flutter.plugin.common.StandardMessageCodec;
-import io.flutter.plugin.platform.PlatformView;
-import io.flutter.plugin.platform.PlatformViewFactory;
-import org.json.JSONObject;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
 
 public final class MainActivity extends FlutterActivity {
-    private static final int PICK_FILES = 1;
-    private WebView reader;
-    private ValueCallback<Uri[]> picker;
-    private ReaderSession session;
+    private static final int EXPORT=41, FILES=42, TREE=43;
     private MethodChannel channel;
+    private ReaderSession session;
+    private FolderImport files;
+    private MethodChannel.Result picker;
+    private File root;
+    private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private final ExecutorService recognition=Executors.newSingleThreadExecutor();
 
-    @Override public void configureFlutterEngine(FlutterEngine engine) {
+    @Override public void configureFlutterEngine(FlutterEngine engine){
         super.configureFlutterEngine(engine);
-        session = ReaderSession.open(this);
-        reader = session.reader;
-        channel = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "alessandria/reader");
-        channel.setMethodCallHandler((call, reply) -> {
-            if (!"command".equals(call.method) || !(call.arguments instanceof String)) {
-                reply.notImplemented();
+        session=ReaderSession.open(this);
+        files=new FolderImport(getContentResolver());
+        root=new File(getFilesDir(),"reader-v1");
+        channel=new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),"alessandria/reader");
+        channel.setMethodCallHandler(this::handle);
+    }
+    void emit(String event,Object data){if(channel!=null)channel.invokeMethod(event,data);}
+
+    private void background(ExecutorService pool,MethodChannel.Result reply,Callable<Object> task){
+        pool.execute(()->{
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            try{
+                Object result=task.call();
+                runOnUiThread(()->reply.success(result));
+            }catch(Exception|LinkageError error){
+                runOnUiThread(()->reply.error("reader",error.toString(),null));
+            }
+        });
+    }
+    private static String arg(MethodCall c,String key){Object val=c.argument(key);return val==null?"":val.toString();}
+    private static Number number(MethodCall c,String key){Number n=c.argument(key);return n==null?0:n;}
+    private File local(String name)throws IOException{
+        if(!name.matches("[a-zA-Z0-9._-]+")||name.startsWith("."))throw new IOException("Invalid book path");
+        return new File(root,name);
+    }
+    private Uri source(String source)throws IOException{
+        return source.startsWith("content://")?Uri.parse(source):Uri.fromFile(local(source));
+    }
+    private void handle(MethodCall call,MethodChannel.Result reply){
+        String id=arg(call,"id"),src=arg(call,"src");
+        try{
+            switch(call.method){
+            case "bootstrap":
+                if(!root.exists() && new File(getApplicationInfo().dataDir,"app_webview").isDirectory()){
+                    if(picker!=null)throw new IOException("Another transfer is running");
+                    picker=reply;
+                    startActivityForResult(new Intent(this,LegacyExportActivity.class),EXPORT);return;
+                }
+                if(!root.isDirectory()&&!root.mkdir())throw new IOException("Cannot create library");
+                reply.success(root.getPath());return;
+            case "obtainium":
+                try{
+                    startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("obtainium://add/https://github.com/h4meln/alessandria")));
+                    reply.success(true);
+                }catch(android.content.ActivityNotFoundException e){reply.success(false);}
                 return;
+            case "pick":
+                if(picker!=null)throw new IOException("A picker is already open");
+                boolean tree=Boolean.TRUE.equals(call.argument("tree"));
+                Intent request=new Intent(tree?Intent.ACTION_OPEN_DOCUMENT_TREE:Intent.ACTION_OPEN_DOCUMENT)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                if(tree && !src.isEmpty())request.putExtra(DocumentsContract.EXTRA_INITIAL_URI,Uri.parse(src));
+                if(!tree)request.setType(arg(call,"type")).addCategory(Intent.CATEGORY_OPENABLE)
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,Boolean.TRUE.equals(call.argument("multiple")));
+                picker=reply;
+                startActivityForResult(request,tree?TREE:FILES);return;
+            case "scan":background(io,reply,()->files.scan(src));return;
+            case "copy":background(io,reply,()->{files.copy(source(src),local(id));return null;});return;
+            case "cache":background(io,reply,()->{
+                File temp=File.createTempFile("reader-source-",".cache",getCacheDir());
+                files.copy(source(src),temp);
+                return temp.getAbsolutePath();
+            });return;
+            case "document":reply.success(FolderImport.document(src,id).toString());return;
+            case "prepare":
+                session.prepare(id,arg(call,"title"),source(src),number(call,"time").longValue(),number(call,"rate").doubleValue());
+                reply.success(null);return;
+            case "media":
+                session.command(arg(call,"action"),number(call,"value").longValue(),number(call,"serial").longValue());
+                reply.success(null);return;
+            case "resetTime":getSharedPreferences("audio",0).edit().remove(id).apply();reply.success(null);return;
+            case "version":reply.success(BuildConfig.VERSION_NAME);return;
+            case "notify":
+                if(android.os.Build.VERSION.SDK_INT>=33 && !getSystemService(android.app.NotificationManager.class).areNotificationsEnabled())
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},31);
+                reply.success(null);return;
+            case "work":
+                if(Boolean.TRUE.equals(call.argument("active"))){
+                    LibraryWorkService.owner=session;LibraryWorkService.active=true;
+                    startForegroundService(new Intent(this,LibraryWorkService.class));
+                }else{LibraryWorkService.active=false;LibraryWorkService.owner=null;LibraryWorkService.stopWhenIdle();}
+                reply.success(null);return;
+            case "speech":background(recognition,reply,()->speech(call,id,src));return;
+            default:reply.notImplemented();
             }
-            String request = JSONObject.quote((String)call.arguments);
-            reader.evaluateJavascript("window.materialCommand?.(JSON.parse(" + request + "))", null);
-            reply.success(null);
-        });
-        engine.getPlatformViewsController().getRegistry().registerViewFactory("alessandria/page",
-            new PlatformViewFactory(StandardMessageCodec.INSTANCE) {
-                @Override public PlatformView create(android.content.Context context, int id, Object args) {
-                    if (reader.getParent() instanceof ViewGroup parent) parent.removeView(reader);
-                    session.loadIfNeeded();
-                    return new PlatformView() {
-                        @Override public View getView() { return reader; }
-                        @Override public void dispose() { /* ReaderSession owns the media and document lifecycle. */ }
-                    };
-                }
-            });
-        reader.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
-                    FileChooserParams params) {
-                if (picker != null) picker.onReceiveValue(null);
-                picker = callback;
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
-                    .addCategory(Intent.CATEGORY_OPENABLE)
-                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
-                try {
-                    startActivityForResult(intent, PICK_FILES);
-                } catch (android.content.ActivityNotFoundException unavailable) {
-                    picker.onReceiveValue(null);
-                    picker = null;
-                }
-                return true;
-            }
-        });
+        }catch(Exception error){if(picker==reply)picker=null;reply.error("reader",error.getMessage(),null);}
     }
-
-    void publish(String event, String json) {
-        if (channel != null) channel.invokeMethod(event, json);
+    private Object speech(MethodCall call,String id,String src)throws Exception{
+        WhisperBridge w=WhisperBridge.instance(this);
+        String clip=arg(call,"clip");
+        switch(arg(call,"action")){
+            case "start":
+                return w.hasWork(id)||w.startDocument(id,source(src),arg(call,"language"),"cpu");
+            case "paused":return w.batteryPaused();
+            case "poll":return w.status(id,number(call,"cursor").intValue());
+            case "clip":return w.requestPriorityClip(id,clip,number(call,"center").doubleValue(),"");
+            case "result":return w.priorityResult(id,clip);
+            case "release":w.releasePriorityClip(id,clip);break;
+            case "cancel":w.pauseAndDetach(id);break;
+            case "discard":w.discard(id);break;
+            case "done":w.acknowledge(id);break;
+            case "ctc":
+                File model=new File(getFilesDir(),"italian-ctc-94009e74.onnx");
+                if(!model.isFile() || w.batteryPaused())return null;
+                var pcm=WhisperEngine.extractCtcClip(this,source(src),number(call,"center").doubleValue());
+                var align=Class.forName("it.alessandria.reader.AcousticAlignment")
+                    .getMethod("align",File.class,File.class,byte[].class,double.class,String.class);
+                return align.invoke(null,model,getCacheDir(),pcm.pcm(),pcm.origin(),arg(call,"reference"));
+        }
+        return null;
     }
-
-    void applyChrome(boolean dark, boolean immersive) {
-        // Flutter owns the system bars and safe areas.
-    }
-
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request == FolderImport.PICK_FOLDER) {
-            session.folders.accept(result == RESULT_OK ? data : null);
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(picker==null || request<EXPORT || request>TREE)return;
+        MethodChannel.Result callback=picker;picker=null;
+        if(request==EXPORT){
+            if(root.isDirectory()&&new File(root,"library.json").exists())callback.success(root.getPath());
+            else callback.error("upgrade",data==null?"Library transfer interrupted.":data.getStringExtra("message"),null);
             return;
         }
-        if (request != PICK_FILES || picker == null) return;
-        Uri[] selection = WebChromeClient.FileChooserParams.parseResult(result, data);
-        if (result == RESULT_OK && data != null && data.getClipData() != null) {
-            selection = new Uri[data.getClipData().getItemCount()];
-            for (int index = 0; index < selection.length; index++) {
-                selection[index] = data.getClipData().getItemAt(index).getUri();
+        if(result!=RESULT_OK || data==null){callback.success(null);return;}
+        background(io,callback,()->{
+            if(request==TREE){
+                Uri uri=data.getData();
+                getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                return uri.toString();
             }
-        }
-        picker.onReceiveValue(selection);
-        picker = null;
+            List<Map<String,Object>> rows=new ArrayList<>();
+            if(data.getClipData()!=null){
+                for(int i=0;i<data.getClipData().getItemCount();i++)rows.add(files.describe(data.getClipData().getItemAt(i).getUri()));
+            }else if(data.getData()!=null)rows.add(files.describe(data.getData()));
+            return rows;
+        });
     }
-
-    @Override public void cleanUpFlutterEngine(FlutterEngine engine) {
-        if (channel != null) channel.setMethodCallHandler(null);
-        channel = null;
+    @Override protected void onStop(){if(session!=null)session.playbackCommand("save",0);super.onStop();}
+    @Override public void cleanUpFlutterEngine(FlutterEngine engine){
+        if(channel!=null)channel.setMethodCallHandler(null);
+        channel=null;
+        if(session!=null)session.detach(this);
+        io.shutdown();recognition.shutdown();
         super.cleanUpFlutterEngine(engine);
-    }
-
-    @Override protected void onStart() {
-        super.onStart();
-        session.setVisible(true);
-    }
-
-    @Override protected void onStop() {
-        session.setVisible(false);
-        super.onStop();
-    }
-
-    @Override protected void onDestroy() {
-        if (picker != null) {
-            picker.onReceiveValue(null);
-            picker = null;
-        }
-        if (reader != null) {
-            if (reader.getParent() instanceof ViewGroup root) root.removeView(reader);
-            session.detach(this);
-        }
-        super.onDestroy();
     }
 }
 

@@ -315,7 +315,7 @@ final class WhisperBridge {
         String result;
         try {
             result = WhisperEngine.priorityClip(handle, context, current.input, current.document, current.language,
-                Math.min(4, current.threads), ignored -> {
+                Math.min(threads(false), current.threads), ignored -> {
                     awaitPower(current);
                 }, clip.center, clip.pcm).toString();
         } catch (Exception failure) { result = "{}"; }
@@ -381,6 +381,19 @@ final class WhisperBridge {
         Job current = matching(id);
         if (current == null) return;
         current.cancelled = true;
+    }
+
+    // Called on the background method-channel executor. A resume queued
+    // behind this call must never attach to a cancelled recognition job.
+    synchronized void pauseAndDetach(String id) throws InterruptedException {
+        Job current=matching(id);
+        if(current==null || !current.running)return;
+        current.cancelled=true;
+        while(current.running)wait(250);
+        if(job==current){
+            current.cleanup();
+            job=null;
+        }
     }
 
     synchronized void cancelActive() {

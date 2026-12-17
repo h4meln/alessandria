@@ -1,11 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'dart:isolate';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart';
+import 'package:archive/archive_io.dart' show OutputFileStream;
+import 'package:koni_archive_core/io.dart' as arc;
+import 'package:koni_rar/koni_rar.dart' show RarFormat;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as path;
+import 'package:pdfrx_engine/pdfrx_engine.dart' as pdf;
+
+import 'documents.dart';
+import 'narration.dart' hide Row;
 
 part 'session.dart';
 part 'design.dart';
@@ -14,10 +26,14 @@ part 'organize.dart';
 part 'settings.dart';
 part 'reader.dart';
 part 'audio.dart';
+part 'native_session.dart';
+part 'catalog.dart';
+part 'book_view.dart';
+part 'speech.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 12 << 20;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 6 << 20;
   LicenseRegistry.addLicense(() async* {
     for (final font in ['DM Sans', 'Instrument Serif']) {
       yield LicenseEntryWithLineBreaks(
@@ -28,7 +44,7 @@ void main() {
       );
     }
   });
-  runApp(Alessandria(session: Session()));
+  runApp(Alessandria(session: NativeSession()));
 }
 
 class Alessandria extends StatefulWidget {
@@ -43,7 +59,6 @@ class _AppState extends State<Alessandria> {
   Session get s => widget.session;
   final nav = GlobalKey<NavigatorState>();
   final messages = GlobalKey<ScaffoldMessengerState>();
-  late final Widget canvas;
   bool? fullscreen;
   (String, String)? paletteKey;
   late ThemeData light, dark;
@@ -51,17 +66,13 @@ class _AppState extends State<Alessandria> {
   @override
   void initState() {
     super.initState();
-    canvas =
-        widget.canvas ??
-        AndroidView(
-          viewType: 'alessandria/page',
-          gestureRecognizers: {
-            Factory<EagerGestureRecognizer>(() => EagerGestureRecognizer()),
-          },
-        );
     s.onPrompt = handle;
     s.addListener(updateBars);
     updateBars();
+    if (s is NativeSession)
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) (s as NativeSession).start();
+      });
   }
 
   void updateBars() {
@@ -159,11 +170,27 @@ class _AppState extends State<Alessandria> {
             body: Stack(
               fit: StackFit.expand,
               children: [
-                ExcludeSemantics(
-                  excluding: !s.reading || s.reader['kind'] == 'audio',
-                  child: canvas,
-                ),
-                if (!s.ready)
+                if (s.reading && s.reader['kind'] != 'audio')
+                  widget.canvas ?? BookView(s as NativeSession),
+                if (!s.ready &&
+                    s is NativeSession &&
+                    (s as NativeSession).startupError != null)
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text((s as NativeSession).startupError!),
+                          FilledButton(
+                            onPressed: (s as NativeSession).start,
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (!s.ready)
                   const ColoredBox(
                     color: Color(0xff244d40),
                     child: Center(

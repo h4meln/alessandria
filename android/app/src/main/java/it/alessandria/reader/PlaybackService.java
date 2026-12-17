@@ -72,7 +72,7 @@ public final class PlaybackService extends Service {
                 | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                 | PlaybackState.ACTION_SKIP_TO_NEXT)
             .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                session.playbackPosition, playing ? 1f : 0f).build());
+                session.playbackPosition, playing ? session.speed : 0f).build());
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
         media.setSessionActivity(open);

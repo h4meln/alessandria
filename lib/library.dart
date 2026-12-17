@@ -196,17 +196,7 @@ class _LibraryState extends State<LibraryScreen> {
               ),
             ),
           ),
-          ValueListenableBuilder(
-            valueListenable: s.update,
-            builder: (c, u, _) => Badge(
-              isLabelVisible: u.flag('available'),
-              child: action(
-                'Settings',
-                Icons.tune_rounded,
-                () => settings(context, s),
-              ),
-            ),
-          ),
+          action('Settings', Icons.tune_rounded, () => settings(context, s)),
           const SizedBox(width: 8),
         ],
       ),

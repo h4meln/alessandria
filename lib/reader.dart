@@ -124,7 +124,14 @@ class ReaderOverlay extends StatelessWidget {
                                       child: TextButton(
                                         onPressed: () => pages(context, s),
                                         child: Text(
-                                          (page + 1).toString() + ' / $count',
+                                          s is NativeSession &&
+                                                  (s as NativeSession)
+                                                          .doc
+                                                          ?.measuring ==
+                                                      true
+                                              ? 'Measuring…'
+                                              : (page + 1).toString() +
+                                                    ' / $count',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                         ),
@@ -212,6 +219,15 @@ void readerMenu(BuildContext c, Session s) {
           }),
         ],
         if (r['linked'] != null) ...[
+          tile(Icons.file_open_outlined, 'Import word timings', () {
+            Navigator.pop(ctx);
+            s.send('alignment');
+          }),
+          if (!s.audio.value.flag('busy'))
+            tile(Icons.graphic_eq, 'Transcribe on device', () {
+              Navigator.pop(ctx);
+              s.send('transcribe');
+            }),
           tile(
             Icons.link,
             'Linked audiobook',

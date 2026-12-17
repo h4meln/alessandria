@@ -2,231 +2,176 @@ package it.alessandria.reader;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.MutableContextWrapper;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
-import android.webkit.JavascriptInterface;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.util.Collections;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.Map;
-import java.util.Set;
 
+// One prepared decoder. All commands (including notification controls) use
+// the same media clock, independent of Flutter layout and speech recognition.
 final class ReaderSession {
-    private static final String HOST = "alessandria.local";
-    private static ReaderSession detached;
-    private final Context context;
-    private final MutableContextWrapper wrapper;
-    private final Handler main = new Handler(Looper.getMainLooper());
-    private final Set<String> work = new HashSet<>();
-    final WebView reader;
-    final FolderImport folders;
-    private MainActivity owner;
-    private volatile boolean visible;
-    private boolean playbackRetained;
-    private boolean dark;
-    private boolean immersive;
-    private String playbackState = "stopped";
-    String playbackTitle = "";
-    long playbackPosition, playbackDuration;
-
-    static ReaderSession open(MainActivity owner) {
-        ReaderSession session = detached;
-        detached = null;
-        if (session == null) session = new ReaderSession(owner);
-        session.owner = owner;
-        session.wrapper.setBaseContext(owner);
-        session.folders.attach(owner);
-        owner.applyChrome(session.dark, session.immersive);
-        return session;
+    private static ReaderSession shared;
+    private final Context app;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final Handler worker;
+    private volatile MainActivity owner;
+    volatile long playbackPosition, playbackDuration;
+    volatile String playbackTitle="";
+    volatile float speed=1;
+    private volatile boolean running;
+    private MediaPlayer player;
+    private String id="";
+    private boolean ready, wantPlay, retained, seeking;
+    private long positionToSeek=-1, lastSaved, serial;
+    private final Runnable tick=new Runnable(){
+        public void run(){
+            if(!ready || !running)return;
+            if(!seeking) playbackPosition=player.getCurrentPosition();
+            if(Math.abs(playbackPosition-lastSaved)>3000)save();
+            signal();
+            worker.postDelayed(this,owner==null?1000:160);
+        }
+    };
+    private ReaderSession(Context app){
+        this.app=app;
+        HandlerThread thread=new HandlerThread("audiobook-clock");
+        thread.start();
+        worker=new Handler(thread.getLooper());
     }
-
-    private ReaderSession(MainActivity owner) {
-        context = owner.getApplicationContext();
-        wrapper = new MutableContextWrapper(owner);
-        reader = new WebView(wrapper);
-        reader.setBackgroundColor(0xff171c19);
-        folders = new FolderImport(owner, reader);
-        reader.getSettings().setJavaScriptEnabled(true);
-        reader.getSettings().setDomStorageEnabled(true);
-        reader.getSettings().setAllowFileAccess(false);
-        reader.getSettings().setMediaPlaybackRequiresUserGesture(false);
-        reader.addJavascriptInterface(this, "AndroidPlayback");
-        reader.addJavascriptInterface(WhisperBridge.instance(context), "AndroidWhisper");
-        reader.addJavascriptInterface(folders, "AndroidFolders");
-        reader.addJavascriptInterface(this, "AndroidLibraryWork");
-        reader.addJavascriptInterface(new Object() {
-            @JavascriptInterface public void event(String name, String json) {
-                if (json == null || name == null) return;
-                main.post(() -> {
-                    MainActivity current = ReaderSession.this.owner;
-                    if (current != null) current.publish(name, json);
+    static synchronized ReaderSession open(MainActivity activity){
+        if(shared==null)shared=new ReaderSession(activity.getApplicationContext());
+        shared.owner=activity;
+        return shared;
+    }
+    void detach(MainActivity activity){
+        if(owner==activity)owner=null;
+        worker.post(()->{save();if(!running && owner==null)release();});
+    }
+    void stopLibraryWork(){if(owner!=null)owner.emit("stopWork",null);}
+    void releasePlayback(){worker.post(()->{retained=false;if(owner==null&&!running)release();});}
+    boolean playing(){return running;}
+    private void save(){
+        if(!ready || id.isEmpty())return;
+        lastSaved=playbackPosition;
+        app.getSharedPreferences("audio",0).edit().putLong(id,playbackPosition).apply();
+    }
+    private void signal(){
+        if(owner==null)return;
+        Map<String,Object> value=new HashMap<>();
+        value.put("id",id);value.put("ms",playbackPosition);value.put("length",playbackDuration);
+        value.put("paused",!running);value.put("ready",ready);value.put("rate",(double)speed);
+        value.put("seeking",seeking);value.put("serial",serial);
+        main.post(()->{MainActivity a=owner;if(a!=null)a.emit("clock",value);});
+    }
+    private void notifyPlayer(){
+        main.post(()->{
+            if(running && !retained){
+                retained=true;
+                PlaybackService.owner=this;
+                try{app.startForegroundService(new Intent(app,PlaybackService.class));}
+                catch(RuntimeException blocked){retained=false;PlaybackService.owner=null;}
+            }else if(PlaybackService.current!=null)PlaybackService.current.refresh();
+        });
+        signal();
+    }
+    private void release(){
+        save();
+        worker.removeCallbacks(tick);
+        if(player!=null)player.release();
+        player=null;
+        id="";
+        ready=running=wantPlay=seeking=false;
+        positionToSeek=-1;
+        playbackDuration=playbackPosition=serial=0;
+        if(retained)app.stopService(new Intent(app,PlaybackService.class));
+        retained=false;
+    }
+    private void failure(String message){
+        release();signal();
+        main.post(()->{if(owner!=null)owner.emit("error",message);});
+    }
+    void prepare(String key, String title, Uri uri,long initial,double rate){
+        worker.post(()->{
+            if(key.equals(id)&&player!=null){serial=0;signal();return;}
+            release();
+            id=key;playbackTitle=title;speed=(float)rate;
+            playbackPosition=app.getSharedPreferences("audio",0).getLong(id,initial);
+            try{
+                MediaPlayer p=player=new MediaPlayer();
+                p.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+                p.setOnErrorListener((mp,what,extra)->{if(player==mp)failure("Could not decode this audiobook.");return true;});
+                p.setOnPreparedListener(mp->{
+                    if(mp!=player)return;
+                    ready=true;
+                    playbackDuration=mp.getDuration();
+                    if(playbackPosition>=playbackDuration)playbackPosition=0;
+                    if(playbackPosition>0)seek(playbackPosition);
+                    if(wantPlay)play();
+                    signal();
                 });
-            }
-        }, "AndroidMaterial");
-        reader.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return true;
-            }
-
-            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                Uri url = request.getUrl();
-                if (!HOST.equals(url.getHost()) || !"https".equals(url.getScheme())) return null;
-                if ("GET".equals(request.getMethod())) {
-                    WebResourceResponse folder = folders.serve(url, request.getRequestHeaders());
-                    if (folder != null) return folder;
+                p.setOnSeekCompleteListener(mp->{
+                    if(mp!=player)return;
+                    seeking=false;
+                    if(positionToSeek>=0){
+                        long next=positionToSeek;positionToSeek=-1;seek(next);return;
+                    }
+                    playbackPosition=mp.getCurrentPosition();save();notifyPlayer();
+                });
+                p.setOnCompletionListener(mp->{
+                    if(mp!=player || seeking)return;
+                    running=wantPlay=false;playbackPosition=playbackDuration;save();notifyPlayer();
+                });
+                p.setDataSource(app,uri);
+                p.prepareAsync();
+                signal();
+            }catch(Exception e){failure("Could not open audiobook. Check file access.");}
+        });
+    }
+    private void seek(long value){
+        playbackPosition=Math.max(0,ready?Math.min(value,playbackDuration):value);
+        if(!ready)return;
+        if(seeking){positionToSeek=playbackPosition;return;}
+        seeking=true;
+        player.seekTo(playbackPosition,MediaPlayer.SEEK_CLOSEST);
+    }
+    private void play(){
+        wantPlay=true;
+        if(!ready)return;
+        if(playbackPosition>=playbackDuration)seek(0);
+        player.start();
+        if(speed!=1)player.setPlaybackParams(player.getPlaybackParams().setSpeed(speed));
+        running=true;
+        worker.removeCallbacks(tick);worker.post(tick);
+    }
+    void playbackCommand(String command,long value){command(command,value,0);}
+    void command(String cmd,long value,long sequence){
+        worker.post(()->{
+            if(player==null)return;
+            if(sequence>0)serial=sequence;
+            try{
+                switch(cmd.equals("toggle")?(wantPlay?"pause":"play"):cmd){
+                    case "play":play();break;
+                    case "pause":
+                        wantPlay=false;
+                        if(ready){player.pause();if(!seeking)playbackPosition=player.getCurrentPosition();}
+                        running=false;save();break;
+                    case "seek":seek(value);break;
+                    case "word":seek(value);play();break;
+                    case "back":seek(playbackPosition-15000);break;
+                    case "forward":seek(playbackPosition+15000);break;
+                    case "speed":
+                        speed=Math.min(2f,Math.max(.5f,value/1000f));
+                        if(running)player.setPlaybackParams(player.getPlaybackParams().setSpeed(speed));break;
+                    case "stop":release();signal();return;
+                    case "save":save();return;
                 }
-                String path = url.getPath();
-                if (path == null || path.equals("/")) path = "/index.html";
-                String mime = path.endsWith(".js") || path.endsWith(".mjs") ? "text/javascript"
-                    : path.endsWith(".css") ? "text/css"
-                    : path.endsWith(".wasm") ? "application/wasm"
-                    : path.endsWith(".bcmap") || path.endsWith(".pfb") || path.endsWith(".ttf")
-                        ? "application/octet-stream" : "text/html";
-                try {
-                    Map<String, String> headers = path.endsWith(".html") ? Collections.singletonMap(
-                        "Content-Security-Policy",
-                        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
-                            + "img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; "
-                            + "connect-src 'self' https:; frame-src 'none'; object-src 'none'; base-uri 'none'")
-                        : Collections.emptyMap();
-                    return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, context.getAssets().open(path.substring(1)));
-                } catch (IOException missing) {
-                    return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
-                        Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
-                }
-            }
+                notifyPlayer();
+            }catch(IllegalStateException e){failure("Audio is unavailable. Reopen this book.");}
         });
-    }
-
-    void loadIfNeeded() {
-        if (reader.getUrl() == null) reader.loadUrl("https://" + HOST + "/");
-        else reader.evaluateJavascript("window.materialCommand?.({op:'sync'})", null);
-    }
-
-    @JavascriptInterface public String appVersion() { return BuildConfig.VERSION_NAME; }
-
-    @JavascriptInterface public boolean openUpdate(String version) {
-        // The WebView can request only an Alessandria release, never an arbitrary URL or intent.
-        if (!visible || version == null || !version.matches("[0-9]{1,8}\\.[0-9]{1,8}\\.[0-9]{1,8}")) return false;
-        Uri apk = Uri.parse("https://github.com/h4meln/alessandria/releases/download/v" + version
-            + "/Alessandria-" + version + ".apk");
-        try {
-            context.startActivity(new Intent(Intent.ACTION_VIEW, apk)
-                .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            return true;
-        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
-            return false;
-        }
-    }
-
-    @JavascriptInterface public synchronized void keepRunning(String key, boolean active) {
-        if (!"folder".equals(key) && !"server".equals(key)) return;
-        if (active) {
-            if (work.isEmpty()) {
-                LibraryWorkService.active = true;
-                LibraryWorkService.owner = this;
-                try {
-                    context.startForegroundService(new Intent(context, LibraryWorkService.class));
-                } catch (RuntimeException blocked) {
-                    LibraryWorkService.active = false;
-                    LibraryWorkService.owner = null;
-                    return;
-                }
-            }
-            work.add(key);
-        } else if (work.remove(key) && work.isEmpty()) {
-            LibraryWorkService.active = false;
-            main.post(() -> {
-                LibraryWorkService.stopWhenIdle();
-                if (owner == null && detached == this && !isWorking()) {
-                    detached = null;
-                    reader.destroy();
-                }
-            });
-        }
-    }
-
-    @JavascriptInterface public void setChromeTheme(boolean dark) {
-        main.post(() -> {
-            this.dark = dark;
-            if (owner != null) owner.applyChrome(this.dark, immersive);
-        });
-    }
-
-    @JavascriptInterface public void setImmersive(boolean immersive) {
-        main.post(() -> {
-            this.immersive = immersive;
-            if (owner != null) owner.applyChrome(dark, this.immersive);
-        });
-    }
-
-    void stopLibraryWork() { reader.evaluateJavascript("window.stopBackgroundOperations?.()", null); }
-
-    void setVisible(boolean visible) { this.visible = visible; }
-
-    @JavascriptInterface public boolean isVisible() { return visible; }
-
-    @JavascriptInterface public void updatePlayback(String state, String title, long position, long duration) {
-        main.post(() -> {
-            playbackState = state;
-            playbackTitle = title;
-            playbackPosition = position;
-            playbackDuration = duration;
-            if ("stopped".equals(state)) {
-                if (PlaybackService.owner == this) context.stopService(new Intent(context, PlaybackService.class));
-                return;
-            }
-            if (!playbackRetained) {
-                if (!playing()) return;
-                PlaybackService.owner = this;
-                playbackRetained = true;
-                try { context.startForegroundService(new Intent(context, PlaybackService.class)); }
-                catch (RuntimeException blocked) { PlaybackService.owner = null; releasePlayback(); }
-            } else if (PlaybackService.current != null) PlaybackService.current.refresh();
-        });
-    }
-
-    boolean playing() { return "playing".equals(playbackState); }
-
-    void playbackCommand(String command, long position) {
-        reader.evaluateJavascript("window.playbackCommand?.('" + command + "'," + position + ")", null);
-    }
-
-    void releasePlayback() {
-        playbackRetained = false;
-        if (owner == null && detached == this && !isWorking()) {
-            detached = null;
-            reader.destroy();
-        }
-    }
-
-    @JavascriptInterface public boolean notificationsAllowed() {
-        return context.getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
-    }
-
-    @JavascriptInterface public void requestNotifications() {
-        main.post(() -> {
-            if (owner != null && android.os.Build.VERSION.SDK_INT >= 33)
-                owner.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 30);
-        });
-    }
-
-    private synchronized boolean isWorking() { return playbackRetained || !work.isEmpty(); }
-
-    void detach(MainActivity activity) {
-        if (owner != activity) return;
-        owner = null;
-        folders.attach(null);
-        reader.setWebChromeClient(null);
-        wrapper.setBaseContext(context);
-        if (isWorking()) detached = this;
-        else reader.destroy();
     }
 }

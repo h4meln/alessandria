@@ -1,0 +1,749 @@
+part of 'main.dart';
+
+class NativeSession extends Session with WidgetsBindingObserver {
+  NativeSession({super.channel}) {
+    WidgetsBinding.instance.addObserver(this);
+  }
+  late Store store;
+  late final Speech speech = Speech(this);
+  String? startupError, importJob;
+  bool importing = false, cancelImport = false;
+  final confirms = <String, Completer<bool>>{};
+  Data? current, sound;
+  Data state = {}, soundState = {};
+  int generation = 0, serial = 0;
+  ReaderDocument? doc;
+  Narration? timing;
+  final highlight = ValueNotifier<int>(-1);
+  final paintRevision = ValueNotifier<int>(0);
+  final elapsed = Stopwatch();
+  Timer? ticker, savePage;
+  bool visible = true, following = true;
+  int sample = 0;
+  int pinned = -1, pinnedAt = 0;
+  Data? selection;
+  Future<void> Function(String)? editor;
+
+  Future<dynamic> platform(String op, [Data args = const {}]) =>
+      channel.invokeMethod(op, args);
+  void announce() => notifyListeners();
+  void notice(String message) => onPrompt?.call('notice', {'value': message});
+  Future<bool> confirmAction(String title, String message, String action) {
+    final key = uniqueId(), reply = Completer<bool>();
+    confirms[key] = reply;
+    onPrompt?.call('confirm', {
+      'title': title,
+      'message': message,
+      'action': action,
+      'key': key,
+    });
+    return reply.future;
+  }
+
+  Future<Data> stateOf(Data b) async {
+    if (sound == b) return soundState;
+    if (current == b) return state;
+    if (speech.book == b) return speech.data;
+    return store.details(b);
+  }
+
+  void reportJob(
+    String id,
+    String title,
+    String status,
+    num? percent, {
+    bool done = false,
+  }) {
+    jobs.value = [
+      {
+        'id': id,
+        'title': title,
+        'status': status,
+        'percent': percent,
+        'active': !done,
+      },
+      ...jobs.value.where((j) => j['id'] != id).take(39),
+    ];
+    if (done) saveHistory();
+  }
+
+  void saveHistory() {
+    store.index['history'] = jobs.value
+        .where((j) => !j.flag('active'))
+        .toList();
+    store.save();
+  }
+
+  @override
+  void setPref(String key, dynamic value) {
+    prefs[key] = value;
+    changed();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
+    visible = lifecycle == AppLifecycleState.resumed;
+    if (!visible && ready) {
+      store.save();
+      if (sound != null) media('save');
+    }
+    animate();
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    PaintingBinding.instance.imageCache.clear();
+  }
+
+  @override
+  void dispose() {
+    generation++;
+    WidgetsBinding.instance.removeObserver(this);
+    ticker?.cancel();
+    savePage?.cancel();
+    speech.dispose();
+    doc?.dispose();
+    highlight.dispose();
+    paintRevision.dispose();
+    super.dispose();
+  }
+
+  List get segments => soundState.items('transcript').isNotEmpty
+      ? soundState.items('transcript')
+      : soundState.items('continuousTranscript');
+  bool get linked =>
+      reader['linked'] != null && reader['linked'] == sound?['id'];
+  void audioInfo([Data values = const {}]) {
+    final b = sound;
+    if (b == null) return;
+    final rows = segments;
+    final t = b.number('time');
+    final index = floorIndex(rows.length, (i) => rows[i]['start'] <= t);
+    audio.value = {
+      ...audio.value,
+      'id': b['id'],
+      'title': b['title'],
+      'time': t,
+      'duration': b['duration'],
+      'workPaused': b.flag('transcriptionPaused'),
+      'busy': speech.book == b,
+      'segments': rows.length,
+      'index': index,
+      ...values,
+    };
+  }
+
+  @override
+  Future<void> receive(MethodCall event) async {
+    switch (event.method) {
+      case 'error':
+        notice(event.arguments.toString());
+        ticker?.cancel();
+        ticker = null;
+        audioInfo({'paused': true});
+      case 'stopWork':
+        cancelImport = true;
+      case 'clock':
+        final m = Map<String, dynamic>.from(event.arguments);
+        final b = sound;
+        if (b == null || m['id'] != b['id'] || m.integer('serial') < serial)
+          return;
+        sample = m.integer('ms');
+        b['time'] = sample / 1000;
+        final duration = m.number('length') / 1000;
+        if (duration > 0 && b['duration'] != duration) {
+          b['duration'] = duration;
+          if (linked) align();
+        }
+        elapsed
+          ..reset()
+          ..start();
+        audioInfo({
+          'paused': m['paused'],
+          'rate': m['rate'],
+          'seeking': m['seeking'],
+        });
+        if (!m.flag('seeking')) syncTime();
+        animate();
+    }
+  }
+
+  void animate() {
+    if (!visible ||
+        !linked ||
+        audio.value.flag('paused') ||
+        audio.value.flag('seeking') ||
+        timing == null) {
+      ticker?.cancel();
+      ticker = null;
+      return;
+    }
+    ticker ??= Timer.periodic(
+      const Duration(milliseconds: 32),
+      (_) => syncTime(),
+    );
+  }
+
+  void syncTime() {
+    final track = timing;
+    if (track == null || !linked || !following) return;
+    final extra = audio.value.flag('paused')
+        ? 0
+        : (elapsed.elapsedMilliseconds.clamp(0, 320) *
+                  audio.value.number('rate', 1))
+              .round();
+    final i = track.following(
+      sample + extra,
+      selected: pinned,
+      selectedAt: pinnedAt,
+    );
+    if (highlight.value == i) return;
+    highlight.value = i;
+    if (i >= 0 && doc!.pages.isNotEmpty) {
+      final section = track.section(i),
+          offset = track.starts[i] - track.bases[section];
+      final page = doc!.pageAt(section, offset);
+      if (page != reader['page'] &&
+          !(reader['layout'] == 'spread' &&
+              reader.integer('page') + 1 == page)) {
+        jump(page, position: offset, automatic: true);
+      }
+    }
+  }
+
+  Future<void> media(String action, [num value = 0]) async {
+    if (sound == null) return;
+    if (['seek', 'back', 'forward', 'stop'].contains(action)) pinned = -1;
+    if (['word', 'seek', 'back', 'forward', 'play'].contains(action) ||
+        action == 'toggle' && audio.value.flag('paused')) {
+      if (!following && action != 'word') highlight.value = -1;
+      following = true;
+    }
+    if (['word', 'seek'].contains(action)) {
+      serial++;
+      sample = value.round();
+      elapsed.reset();
+      sound!['time'] = sample / 1000;
+      audioInfo({'seeking': true, if (action == 'word') 'paused': false});
+      animate();
+    }
+    await platform('media', {
+      'action': action,
+      'value': value.round(),
+      'serial': serial,
+    });
+    if (action == 'stop') {
+      sound = null;
+      soundState = {};
+      audio.value = {};
+      animate();
+    }
+  }
+
+  void seekWord(int section, int position) {
+    final track = timing;
+    if (track == null || !linked) return;
+    final i = track.word(section, position);
+    if (i < 0) return;
+    selection = null;
+    pinned = i;
+    pinnedAt = track.times[i];
+    highlight.value = i;
+    media('word', track.times[i]);
+    if (reader.flag('chrome')) {
+      reader['chrome'] = false;
+      announce();
+    }
+    speech.prioritize(track.times[i] / 1000);
+  }
+
+  bool aligning = false, again = false;
+  Future<void> align() async {
+    if (aligning) {
+      again = true;
+      return;
+    }
+    if (!linked || doc == null || doc!.sections.isEmpty) return;
+    aligning = true;
+    final token = generation;
+    try {
+      final index = await buildNarration(
+        doc!.sections.map((s) => s.text).toList(),
+        (sound!.number('duration') * 1000).round(),
+        segments,
+        soundState['ebookLink'] ?? <String, dynamic>{},
+        soundState.items('recognizedClips'),
+      );
+      if (token != generation || !linked) return;
+      timing = index;
+      if (!audio.value.flag('seeking')) {
+        highlight.value = -1;
+        syncTime();
+      }
+      paintRevision.value++;
+      animate();
+    } catch (e) {
+      if (token == generation) notice('Could not align this recording. $e');
+    } finally {
+      aligning = false;
+      if (again) {
+        again = false;
+        align();
+      }
+    }
+  }
+
+  Future<void> open(Data selected) async {
+    final token = ++generation;
+    final a = selected['kind'] == 'audio'
+        ? selected
+        : books.where((b) => b['link'] == selected['id']).firstOrNull;
+    final b = byId[selected['link']] ?? selected;
+    final linkedBook = a != null && b != a;
+    clearDocument();
+    reader = {
+      'id': b['id'],
+      'title': b['title'],
+      'kind': b['kind'],
+      'ready': false,
+      'chrome': true,
+    };
+    announce();
+    try {
+      final details = await stateOf(b);
+      final narration = a == null
+          ? null
+          : a == b
+          ? details
+          : await stateOf(a);
+      if (token != generation) return;
+      state = details;
+      current = b;
+      if (a != null) {
+        sound = a;
+        soundState = narration!;
+        serial = 0;
+        sample = (a.number('time') * 1000).round();
+        audio.value = {
+          'paused': true,
+          'rate': a.number('narrationSpeed', 1),
+          'label': a.flag('transcriptComplete') || segments.isNotEmpty
+              ? 'Ready'
+              : 'Waiting',
+        };
+        audioInfo();
+        final src = await source(a);
+        if (token != generation) return;
+        await platform('prepare', {
+          'id': a['id'],
+          'src': src,
+          'time': sample,
+          'title': a['title'],
+          'rate': a.number('narrationSpeed', 1),
+        });
+      }
+      if (token != generation) return;
+      final loaded = b['kind'] == 'audio'
+          ? null
+          : await loadDocument(this, b, details);
+      if (token != generation) {
+        loaded?.dispose();
+        return;
+      }
+      doc = loaded;
+      b['opened'] = DateTime.now().millisecondsSinceEpoch;
+      b.remove('readingHidden');
+      store.index['last'] = b['id'];
+      reader = {
+        ...b,
+        'tool': 'read',
+        'width': 4.0,
+        'color': '#b64f34',
+        'ready': true,
+        'chrome': true,
+        'page': 0,
+        'count': 0,
+        if (linkedBook) 'linked': a['id'],
+        'rtl': b['kind'] == 'manga' && prefs.flag('rtl'),
+        'layout': b.str('readerLayout', 'width'),
+        'text': loaded?.flow ?? false,
+      };
+      if (linkedBook) {
+        following =
+            !audio.value.flag('paused') ||
+            sample > 0 ||
+            (b.integer('page') == 0 && b.integer('pageOffset') == 0);
+        align();
+      }
+      await changed();
+      if (token != generation) return;
+      if (a != null &&
+          !a.flag('transcriptionPaused') &&
+          !a.flag('transcriptComplete') &&
+          (a['pendingTranscription'] == 'device' ||
+              linkedBook && soundState.items('transcript').isEmpty)) {
+        await speech.start(a);
+      }
+    } catch (e) {
+      if (token == generation) {
+        close();
+        notice('Could not open this book. $e');
+      }
+    }
+  }
+
+  void clearDocument() {
+    pinned = -1;
+    ticker?.cancel();
+    ticker = null;
+    savePage?.cancel();
+    doc?.dispose();
+    doc = null;
+    timing = null;
+    current = null;
+    state = {};
+    selection = null;
+    highlight.value = -1;
+  }
+
+  void close() {
+    generation++;
+    clearDocument();
+    reader = {};
+    changed();
+  }
+
+  String? markOn(int page) {
+    return (state['marks'] as Data).keys
+        .where((k) => markPage(k) == page)
+        .firstOrNull;
+  }
+
+  int markPage(String key) {
+    final parts = key.split(':');
+    final n = int.tryParse(parts.first) ?? 0;
+    return doc?.pageAt(
+          n,
+          parts.length == 1 ? 0 : int.tryParse(parts.last) ?? 0,
+        ) ??
+        n;
+  }
+
+  void jump(
+    int page, {
+    int? position,
+    bool automatic = false,
+    bool silent = false,
+  }) {
+    final d = doc;
+    if (d == null || d.pages.isEmpty) return;
+    final i = page.clamp(0, d.pages.length - 1);
+    if (!automatic) {
+      following = false;
+      selection = null;
+    }
+    final p = d.pages[i];
+    current!.addAll({
+      'page': p.section,
+      'pageOffset': position ?? p.start,
+      'displayPosition': {'count': d.pages.length, 'index': i},
+    });
+    reader = {
+      ...reader,
+      'page': i,
+      'count': d.pages.length,
+      'marked': markOn(i) != null,
+    };
+    if (!silent) announce();
+    savePage?.cancel();
+    if (!d.measuring)
+      savePage = Timer(const Duration(milliseconds: 380), store.save);
+    if (linked && automatic) speech.buffer();
+  }
+
+  Future<void> persist() async {
+    if (current != null) await store.record(current!, state);
+  }
+
+  @override
+  Future<void> send(String op, {String? id, dynamic value}) async {
+    await ask(op, id: id, value: value);
+  }
+
+  @override
+  Future<dynamic> ask(String op, {String? id, dynamic value}) async {
+    try {
+      return await dispatch(op, id, value);
+    } catch (e) {
+      notice(e.toString());
+      return false;
+    }
+  }
+
+  Future<dynamic> dispatch(String op, String? id, dynamic value) async {
+    final a = sound, b = current;
+    switch (op) {
+      case 'confirm':
+        confirms.remove(id)?.complete(value == true);
+      case 'obtainium':
+        if (await platform(op) != true) {
+          await Clipboard.setData(const ClipboardData(text: sourcesUrl));
+          notice('Repository copied. Add it in Obtainium.');
+        }
+      case 'open':
+        await open(byId[id]!);
+      case 'close':
+        close();
+      case 'media':
+        await media(value);
+      case 'seek':
+        await media('seek', value * 1000);
+      case 'speed':
+        a!['narrationSpeed'] = value;
+        await media('speed', value * 1000);
+        await store.save();
+      case 'pauseWork':
+        if (a == null) return;
+        if (speech.book == a && !a.flag('transcriptionPaused')) {
+          await speech.stop();
+        } else {
+          await speech.start(a);
+        }
+      case 'transcribe':
+        if (a == null || speech.book == a) return;
+        if (segments.isNotEmpty &&
+            !await confirmAction(
+              'Replace transcript?',
+              'The current timings will stay in use until recognition finishes.',
+              'Transcribe',
+            ))
+          return;
+        await speech.start(a);
+      case 'alignment':
+        if (a != null) await speech.importAlignment(a);
+      case 'segments':
+        final start = value as int;
+        return [
+          for (int i = start; i < math.min(segments.length, start + 32); i++)
+            if (soundState['edits']?['segment-$i'] != null)
+              {
+                ...segments[i] as Data,
+                'text': soundState['edits']['segment-$i'],
+                'words': [],
+              }
+            else
+              segments[i],
+        ];
+      case 'editSegment':
+        final key = 'segment-$value';
+        editor = (text) async {
+          soundState['edits'][key] = text;
+          await store.record(a!, soundState);
+          audioInfo({'revision': audio.value.integer('revision') + 1});
+        };
+        onPrompt?.call('edit', {
+          'value': soundState['edits'][key] ?? segments[value]['text'],
+        });
+      case 'editPage':
+        final d = doc!, section = d.pages[reader.integer('page')].section;
+        final before = d.sections[section].text;
+        editor = (text) async {
+          if (doc != d || text == before) return;
+          int begin = 0, suffix = 0;
+          final limit = math.min(before.length, text.length);
+          while (begin < limit && before[begin] == text[begin]) {
+            begin++;
+          }
+          while (suffix < limit - begin &&
+              before[before.length - 1 - suffix] ==
+                  text[text.length - 1 - suffix]) {
+            suffix++;
+          }
+          int shift(int n) => n <= begin
+              ? n
+              : n < before.length - suffix
+              ? math.min(n, text.length - suffix)
+              : n + text.length - before.length;
+          state['edits']['$section'] = text;
+          b!['pageOffset'] = shift(b.integer('pageOffset'));
+          final marks = state['marks'] as Data;
+          for (final k in marks.keys.toList()) {
+            if (k.startsWith('$section:')) {
+              final n = shift(int.parse(k.split(':').last));
+              marks.remove(k);
+              marks['$section:$n'] = true;
+            }
+          }
+          for (final stroke in state['ink']['$section'] ?? []) {
+            if (stroke['anchor'] is int)
+              stroke['anchor'] = shift(stroke['anchor']);
+            for (final k in ['ranges', 'erasedRanges']) {
+              if (stroke[k] != null)
+                stroke[k] = [
+                  for (final pair in stroke[k])
+                    [shift(pair[0]), shift(pair[1])],
+                ];
+            }
+          }
+          d.sections[section] = Section(text);
+          d.revision++;
+          selection = null;
+          announce();
+          align();
+          await persist();
+        };
+        onPrompt?.call('edit', {'value': before});
+      case 'edit':
+        final commit = editor;
+        editor = null;
+        if (value != null) await commit?.call(value);
+      case 'stopJob':
+        if (id == importJob) {
+          cancelImport = true;
+        } else if (id == speech.book?['id']) {
+          await speech.stop();
+        }
+      case 'dismiss':
+      case 'clearJobs':
+        jobs.value = jobs.value
+            .where((j) => j.flag('active') || op == 'dismiss' && j['id'] != id)
+            .toList();
+        saveHistory();
+      case 'page':
+        jump(value);
+      case 'chrome':
+        reader['chrome'] = value;
+        announce();
+      case 'layout':
+        reader['layout'] = b!['readerLayout'] = value;
+        announce();
+        await store.save();
+      case 'tool':
+        reader['tool'] = value;
+        announce();
+      case 'ink':
+        reader.addAll(Map<String, dynamic>.from(value));
+        announce();
+      case 'undo':
+        final n = doc!.pages[reader.integer('page')].section;
+        final strokes = state['ink']['$n'] as List?;
+        if (strokes != null && strokes.isNotEmpty) {
+          strokes.removeLast();
+          paintRevision.value++;
+          await persist();
+        }
+      case 'marks':
+        return (state['marks'] as Data).keys.map(markPage).toList()..sort();
+      case 'bookmark':
+        final audioOnly = b!['kind'] == 'audio';
+        final n = audioOnly ? b.number('time').floor() : reader.integer('page');
+        final key = markOn(n), p = audioOnly ? null : doc!.pages[n];
+        if (key == null) {
+          final mark = p == null
+              ? '$n'
+              : p.start == 0
+              ? p.section.toString()
+              : '${p.section}:${p.start}';
+          state['marks'][mark] = true;
+        } else {
+          state['marks'].remove(key);
+        }
+        reader['marked'] = key == null;
+        announce();
+        await persist();
+      case 'search':
+      case 'highlights':
+        return matches(op == 'highlights', value?.toString().trim() ?? '');
+      case 'match':
+        jump(
+          doc!.pageAt(value['page'], value['start']),
+          position: value['start'],
+        );
+        selection = value;
+        paintRevision.value++;
+        reader['chrome'] = false;
+        announce();
+      case 'appearance':
+        final key = switch (id) {
+          'line-spacing' => 'readingLeading',
+          'reading-margin-x' => 'readingMarginX',
+          'reading-margin-y' => 'readingMarginY',
+          _ =>
+            value.toString().startsWith('text-')
+                ? 'readingSize'
+                : 'readingFont',
+        };
+        reader[key] = b![key] = key == 'readingSize'
+            ? (b.integer(key, 100) + (value == 'text-larger' ? 10 : -10)).clamp(
+                80,
+                180,
+              )
+            : value;
+        announce();
+        await store.save();
+      default:
+        await editCatalog(op, id, value);
+    }
+    return true;
+  }
+
+  int searchNumber = 0;
+  Future<List<Data>> matches(bool ink, String query) async {
+    final request = ++searchNumber;
+    final d = doc!, hits = <Data>[];
+    if (!ink && query.isEmpty) return hits;
+    final pattern = RegExp(RegExp.escape(query), caseSensitive: false);
+    for (int i = 0; i < d.sections.length && hits.length < 300; i++) {
+      if (d.pdfFile != null &&
+          d.sections[i].text.isEmpty &&
+          (!ink || state['ink']?['$i'] != null)) {
+        final content = await d.pdfFile!.pages[i].loadText();
+        if (d.closed || request != searchNumber) return [];
+        d.sections[i] = Section(content?.fullText ?? '');
+      }
+      final text = d.sections[i].text;
+      void add(int start, int end) {
+        if (start < 0 ||
+            end > text.length ||
+            end <= start ||
+            hits.length >= 300)
+          return;
+        final match = text.substring(start, end);
+        if (ink && query.isNotEmpty && !pattern.hasMatch(match)) return;
+        hits.add({
+          'page': i,
+          'displayPage': d.pageAt(i, start),
+          'start': start,
+          'end': end,
+          'before': text.substring(math.max(0, start - 28), start),
+          'match': match,
+          'after': text.substring(end, math.min(text.length, end + 32)),
+        });
+      }
+
+      if (ink) {
+        for (final stroke in state['ink']['$i'] ?? []) {
+          for (final range in stroke['ranges'] ?? []) {
+            add(range[0], range[1]);
+          }
+        }
+      } else {
+        for (final m in pattern.allMatches(text)) {
+          add(m.start, m.end);
+          if (hits.length >= 300) break;
+        }
+      }
+    }
+    return hits;
+  }
+}
+
+Future<Narration> buildNarration(
+  List<String> sections,
+  int duration,
+  List segments,
+  Data link,
+  List clips,
+) => Isolate.run(
+  () => Narration.build(sections, duration, segments, link, clips),
+);

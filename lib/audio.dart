@@ -78,7 +78,7 @@ class _TransportState extends State<Transport> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (linked)
+              if (linked && (a.flag('busy') || a.flag('workPaused')))
                 action(
                   a.flag('workPaused')
                       ? 'Resume transcription'
@@ -262,7 +262,7 @@ class AudioScreen extends StatelessWidget {
               children: [
                 Expanded(
                   child: a.integer('segments') > 0
-                      ? Transcript(s, a, key: ValueKey(a['revision']))
+                      ? Transcript(s, a, key: ValueKey(a['id']))
                       : a.str('preview').isNotEmpty
                       ? SingleChildScrollView(
                           padding: const EdgeInsets.all(24),
@@ -315,6 +315,7 @@ class _TranscriptState extends State<Transcript> {
   @override
   void didUpdateWidget(Transcript old) {
     super.didUpdateWidget(old);
+    if (old.a['revision'] != widget.a['revision']) data = load();
     if (follow && index >= 0 && old.a['index'] != index) {
       if (index ~/ 32 != chunk) {
         chunk = index ~/ 32;

@@ -1,5 +1,7 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.INTERNET" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- A bundled runtime declares network access. Recognition is local. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -16,6 +18,8 @@
                 android:value="Importing selected folders and processing requested audiobook transcripts" />
         </service>
         <service android:name=".PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <activity android:name=".LegacyExportActivity" android:exported="false" android:process=":legacy_export"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"/>
         <meta-data android:name="flutterEmbedding" android:value="2" />
         <activity android:name=".MainActivity" android:exported="true"
             android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize"

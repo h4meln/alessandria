@@ -13,8 +13,8 @@ android {
         applicationId 'it.alessandria.reader'
         minSdk 29
         targetSdk 35
-        versionCode 187
-        versionName '0.5.0'
+        versionCode 188
+        versionName '0.6.0'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         if (!prebuiltWhisper) {
             externalNativeBuild.cmake.arguments '-DANDROID_STL=c++_static'
@@ -49,8 +49,13 @@ android {
     }
     androidResources { noCompress 'bin' }
     packaging.jniLibs.excludes += ['lib/armeabi-v7a/**', 'lib/x86/**']
-    sourceSets.main.assets.srcDirs = ['../../reader/dist', '../.whisper/assets']
+    sourceSets.main.assets.srcDirs = ["$buildDir/upgradeAssets", '../.whisper/assets']
 }
+tasks.register('copyUpgradeScript', Copy) {
+    from '../../reader/dist/upgrade.js'
+    into "$buildDir/upgradeAssets"
+}
+tasks.named('preBuild') { dependsOn 'copyUpgradeScript' }
 // A WSL-only NDK cannot run its ELF strip utility as a Windows executable.
 // Strip only the staged copies, never the originals in the Flutter SDK.
 if (prebuiltWhisper && providers.gradleProperty('wslStrip').isPresent()) {

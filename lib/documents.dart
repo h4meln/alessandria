@@ -1,0 +1,584 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive_io.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html;
+import 'package:path/path.dart' as p;
+import 'package:xml/xml.dart';
+
+typedef Json = Map<String, dynamic>;
+const textFormats = [
+  'txt',
+  'md',
+  'html',
+  'htm',
+  'doc',
+  'docx',
+  'ppt',
+  'pptx',
+  'odt',
+  'fb2',
+  'fb3',
+  'azw3',
+  'azw',
+  'kf8',
+  'mobi',
+];
+const audioFormats = [
+  'mp3',
+  'm4a',
+  'm4b',
+  'aac',
+  'flac',
+  'ogg',
+  'opus',
+  'wav',
+  'mp4',
+  '3gp',
+  'webm',
+];
+const images = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'];
+String ext(String name) =>
+    p.extension(name).toLowerCase().replaceFirst('.', '');
+String? fileKind(String name) {
+  final e = ext(name);
+  if (e == 'pdf' || e == 'epub') return e;
+  if (textFormats.contains(e)) return 'text';
+  if (audioFormats.contains(e)) return 'audio';
+  if (images.contains(e) || ['cbz', 'cbr'].contains(e)) return 'manga';
+  if (['zip', 'rar'].contains(e)) return 'archive';
+  return null;
+}
+
+class Section {
+  final String text;
+  final List<Json> styles;
+  final String? image;
+  Section(this.text, {this.styles = const [], this.image});
+}
+
+List<Section> plain(String value) {
+  final result = RegExp(
+    r'[\s\S]{1,3500}(?:\s|$)|[\s\S]{1,3500}',
+    unicode: true,
+  ).allMatches(value).map((m) => Section(m[0]!)).toList();
+  return result.isEmpty ? [Section('')] : result;
+}
+
+int natural(String a, String b) {
+  String norm(String input) => input.toLowerCase().replaceAllMapped(
+    RegExp(r'\d+'),
+    (m) => m[0]!.padLeft(12, '0'),
+  );
+  return norm(a).compareTo(norm(b));
+}
+
+T withZip<T>(String file, T Function(Archive) work) {
+  final stream = InputFileStream(file);
+  try {
+    final archive = ZipDecoder().decodeStream(stream);
+    try {
+      return work(archive);
+    } finally {
+      archive.clearSync();
+    }
+  } finally {
+    stream.closeSync();
+  }
+}
+
+Uint8List entry(Archive zip, String name, {int max = 16 << 20}) {
+  final file = zip.findFile(name);
+  if (file == null || file.size > max)
+    throw FormatException('Missing or oversized entry $name');
+  return file.content;
+}
+
+String _resolve(String base, String href) {
+  final ref = Uri.tryParse(href);
+  if (ref == null || ref.hasScheme || ref.hasAuthority) return '';
+  if (ref.path.isEmpty) return base;
+  return p.posix
+      .normalize(
+        p.posix.join(p.posix.dirname(base), Uri.decodeComponent(ref.path)),
+      )
+      .replaceFirst(RegExp('^/'), '');
+}
+
+String _read(Archive zip, String name) =>
+    utf8.decode(entry(zip, name), allowMalformed: true);
+Iterable<XmlElement> nodes(XmlDocument doc, String name) => doc.descendants
+    .whereType<XmlElement>()
+    .where((node) => node.name.local == name);
+
+class EpubPackage {
+  final Archive archive;
+  late String opf;
+  late XmlDocument package;
+  late Map<String, String> items;
+  EpubPackage(this.archive) {
+    final doc = XmlDocument.parse(_read(archive, 'META-INF/container.xml'));
+    opf = nodes(doc, 'rootfile').first.getAttribute('full-path')!;
+    package = XmlDocument.parse(_read(archive, opf));
+    items = {
+      for (final n in nodes(package, 'item'))
+        n.getAttribute('id')!: _resolve(opf, n.getAttribute('href')!),
+    };
+  }
+  Json metadata(String coverPath) {
+    final result = <String, dynamic>{};
+    for (final pair in {
+      'title': 'title',
+      'creator': 'author',
+      'publisher': 'publisher',
+      'date': 'year',
+    }.entries) {
+      final v = nodes(package, pair.key).firstOrNull?.innerText.trim();
+      if (v != null && v.isNotEmpty)
+        result[pair.value] = pair.key == 'date' ? v.split('-').first : v;
+    }
+    String? name;
+    for (final n in nodes(package, 'meta')) {
+      if (n.getAttribute('name') == 'cover')
+        name = items[n.getAttribute('content')];
+    }
+    for (final n in nodes(package, 'item')) {
+      if ((n.getAttribute('properties') ?? '').contains('cover-image'))
+        name = items[n.getAttribute('id')];
+    }
+    if (name != null &&
+        archive.findFile(name) != null &&
+        archive.findFile(name)!.size <= 4 << 20) {
+      File(coverPath).writeAsBytesSync(entry(archive, name));
+      result['cover'] = 1;
+    }
+    return result;
+  }
+
+  List<Section> chapters({bool legacy = false}) {
+    final result = <Section>[];
+    for (final n in nodes(package, 'itemref')) {
+      final name = items[n.getAttribute('idref')];
+      if (name == null) continue;
+      final doc = html.parse(_read(archive, name));
+      final css = doc.querySelectorAll('style').map((e) => e.text).toList();
+      for (final link in doc.querySelectorAll('link[rel=stylesheet]')) {
+        final key = _resolve(name, link.attributes['href'] ?? '');
+        if (archive.findFile(key) != null) css.add(_read(archive, key));
+      }
+      final notes = <String, dom.Document>{name: doc};
+      String? note(dom.Element anchor) {
+        final href = anchor.attributes['href'] ?? '';
+        if (!href.contains('#')) return null;
+        final file = _resolve(name, href);
+        if (file.isEmpty || archive.findFile(file) == null) return null;
+        final fragment = Uri.decodeComponent(href.split('#').last);
+        final explicit =
+            anchor.outerHtml.contains('noteref') ||
+            anchor.parent?.localName == 'sup' ||
+            anchor.querySelector('sup') != null ||
+            RegExp(
+              r'^(fn|nt|note|nota|footnote|endnote)',
+              caseSensitive: false,
+            ).hasMatch(fragment);
+        if (!explicit && file != name) return null;
+        final source = notes.putIfAbsent(
+          file,
+          () => html.parse(_read(archive, file)),
+        );
+        var target = source.getElementById(fragment);
+        if (target == null) return null;
+        while (target!.parent != null &&
+            ['span', 'a', 'sup'].contains(target.localName)) {
+          target = target.parent;
+        }
+        if (!explicit &&
+            !['li', 'aside'].contains(target.localName) &&
+            !target.outerHtml.contains('footnote'))
+          return null;
+        final copy = target.clone(true);
+        for (final el in copy.querySelectorAll(
+          'script,style,[role=doc-backlink],a[href]',
+        )) {
+          if (el.localName != 'a' || el.outerHtml.contains('backlink'))
+            el.remove();
+        }
+        final paragraphs = copy.querySelectorAll('p');
+        return (paragraphs.isEmpty
+                ? copy.text
+                : paragraphs.map((e) => e.text).join('\n'))
+            .trim();
+      }
+
+      result.addAll(
+        chapter(doc, css.join('\n'), note, (href) {
+          final file = _resolve(name, href);
+          return archive.findFile(file) != null ? file : null;
+        }, legacy: legacy),
+      );
+    }
+    return result;
+  }
+}
+
+List<Section> chapter(
+  dom.Document doc,
+  String css,
+  String? Function(dom.Element) lookup,
+  String? Function(String) image, {
+  bool legacy = false,
+}) {
+  const blocks = {
+    'address',
+    'article',
+    'aside',
+    'blockquote',
+    'body',
+    'caption',
+    'dd',
+    'div',
+    'dl',
+    'dt',
+    'figcaption',
+    'figure',
+    'footer',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'header',
+    'li',
+    'main',
+    'ol',
+    'p',
+    'pre',
+    'section',
+    'td',
+    'th',
+    'table',
+    'tbody',
+    'thead',
+    'tfoot',
+    'tr',
+    'ul',
+    'verse',
+    'stanza',
+    'v',
+  };
+  final output = <Section>[];
+  final styled = <dom.Element>{};
+  for (final rule in RegExp(
+    r'([^{}]+)\{[^{}]*display\s*:\s*block\b[^{}]*\}',
+    caseSensitive: false,
+  ).allMatches(css)) {
+    try {
+      styled.addAll(doc.querySelectorAll(rule[1]!.trim()));
+    } catch (_) {}
+  }
+  for (final e in doc.querySelectorAll('script,style,nav,template')) {
+    e.remove();
+  }
+  final section = StringBuffer(), run = StringBuffer();
+  int raw = 0;
+  var styles = <Json>[], inline = <Json>[];
+  void flush() {
+    if (section.isNotEmpty)
+      output.add(Section(section.toString(), styles: styles));
+    section.clear();
+    styles = [];
+    raw = 0;
+  }
+
+  void paragraph() {
+    final all = run.toString(), value = all.trim();
+    if (value.isNotEmpty) {
+      if (section.isNotEmpty) section.write('\n\n');
+      final start = section.length;
+      final shift = start - (all.length - all.trimLeft().length);
+      for (final s in inline) {
+        final a = (s['start'] as int) + shift, b = (s['end'] as int) + shift;
+        if (b <= start || a >= start + value.length) continue;
+        styles.add({
+          ...s,
+          'start': a.clamp(start, start + value.length),
+          'end': b.clamp(start, start + value.length),
+        });
+      }
+      section.write(value);
+      raw += all.length;
+      if (raw >= 3500) flush();
+    }
+    run.clear();
+    inline = [];
+  }
+
+  void walk(dom.Node node, Json style) {
+    if (node is dom.Text) {
+      final start = run.length;
+      run.write(node.data);
+      if (style.isNotEmpty)
+        inline.add({...style, 'start': start, 'end': run.length});
+      return;
+    }
+    if (node is! dom.Element) return;
+    final tag = node.localName;
+    if (tag == 'br') {
+      if (!legacy) run.write('\n');
+      return;
+    }
+    if (tag == 'img' || tag == 'image') {
+      paragraph();
+      final source = image(
+        node.attributes['src'] ??
+            node.attributes['href'] ??
+            node.attributes['xlink:href'] ??
+            '',
+      );
+      if (source != null) {
+        flush();
+        output.add(Section('', image: source));
+      }
+      return;
+    }
+    final block =
+        !legacy &&
+        (blocks.contains(tag) ||
+            styled.contains(node) ||
+            node.classes.contains('line') ||
+            RegExp(r'display\s*:\s*block')
+                .hasMatch(node.attributes['style'] ?? ''));
+    if (block) paragraph();
+    final note = tag == 'a' ? lookup(node) : null;
+    final next = <String, dynamic>{
+      ...style,
+      if ([
+            'i',
+            'em',
+            'blockquote',
+            'cite',
+            'v',
+            'verse',
+            'stanza',
+          ].contains(tag) ||
+          RegExp('poem|verse|poesia|stanza|poetry').hasMatch(node.className))
+        'italic': true,
+      if (['b', 'strong', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].contains(tag))
+        'bold': true,
+      if (['pre', 'code'].contains(tag)) 'code': true,
+      if (note != null && note.isNotEmpty) 'note': note,
+    };
+    for (final child in node.nodes) {
+      walk(child, next);
+    }
+    if (block) paragraph();
+  }
+
+  if (legacy) {
+    for (final element in doc.querySelectorAll(
+      'p,h1,h2,h3,h4,li,pre,img,image',
+    )) {
+      walk(element, {});
+      paragraph();
+    }
+  } else if (doc.body != null) {
+    walk(doc.body!, {});
+  }
+  paragraph();
+  flush();
+  return output.isEmpty ? [Section(doc.body?.text.trim() ?? '')] : output;
+}
+
+List<Section> readDocument(String file, String name, bool legacy) {
+  final e = ext(name);
+  if (e == 'epub')
+    return withZip(file, (zip) => EpubPackage(zip).chapters(legacy: legacy));
+  if (['docx', 'odt', 'pptx', 'fb3'].contains(e)) {
+    return withZip(file, (zip) {
+      final names =
+          zip.files
+              .map((f) => f.name)
+              .where(
+                (n) =>
+                    [
+                      'word/document.xml',
+                      'content.xml',
+                      'fb3/body.xml',
+                    ].contains(n) ||
+                    RegExp(r'^ppt/slides/slide\d+\.xml$').hasMatch(n),
+              )
+              .toList()
+            ..sort(natural);
+      final result = <Section>[];
+      for (final n in names) {
+        final doc = XmlDocument.parse(_read(zip, n));
+        final text = doc.descendants
+            .whereType<XmlElement>()
+            .where((x) => ['p', 'h', 'v'].contains(x.name.local))
+            .map((x) => x.innerText.trim())
+            .where((t) => t.isNotEmpty)
+            .join('\n\n');
+        if (e == 'pptx') {
+          result.add(Section(text));
+        } else {
+          result.addAll(plain(text));
+        }
+      }
+      return result;
+    });
+  }
+  final input = File(file);
+  if (input.lengthSync() > 96 << 20)
+    throw const FormatException('Text document is too large to load safely');
+  if (['mobi', 'azw', 'azw3', 'kf8'].contains(e))
+    return kindle(input.readAsBytesSync());
+  if (['doc', 'ppt'].contains(e)) return office(input.readAsBytesSync(), e);
+  final text = utf8.decode(input.readAsBytesSync(), allowMalformed: true);
+  if (e == 'fb2') {
+    final doc = XmlDocument.parse(text);
+    return plain(
+      doc.descendants
+          .whereType<XmlElement>()
+          .where(
+            (x) => ['p', 'v', 'subtitle', 'text-author'].contains(x.name.local),
+          )
+          .map((x) => x.innerText.trim())
+          .where((t) => t.isNotEmpty)
+          .join('\n\n'),
+    );
+  }
+  if (e == 'htm' || e == 'html') {
+    return plain(
+      chapter(
+        html.parse(text),
+        '',
+        (_) => null,
+        (_) => null,
+      ).map((s) => s.text).join('\n\n'),
+    );
+  }
+  return plain(text);
+}
+
+List<Section> kindle(Uint8List bytes) {
+  final data = ByteData.sublistView(bytes);
+  int u16(int at) => data.getUint16(at);
+  int u32(int at) => data.getUint32(at);
+  int record(int i) => u32(78 + i * 8);
+  final base = record(0), mode = u16(base), count = u16(base + 8);
+  if (u16(base + 12) != 0 || !{1, 2}.contains(mode))
+    throw const FormatException('Encrypted or unsupported Kindle compression');
+  final text = BytesBuilder(copy: false);
+  for (int i = 1; i <= count; i++) {
+    final data = bytes.sublist(
+      record(i),
+      i + 1 < u16(76) ? record(i + 1) : bytes.length,
+    );
+    if (mode == 1) {
+      text.add(data);
+      continue;
+    }
+    final out = <int>[];
+    for (int j = 0; j < data.length; j++) {
+      final n = data[j];
+      if (n >= 1 && n <= 8) {
+        for (int k = 0; k < n && j + 1 < data.length; k++) {
+          out.add(data[++j]);
+        }
+      } else if (n < 128) {
+        out.add(n);
+      } else if (n >= 192) {
+        out.add(32);
+        out.add(n ^ 128);
+      } else if (j + 1 < data.length) {
+        final pair = ((n & 63) << 8) | data[++j], distance = pair >> 3;
+        if (distance > 0 && out.length >= distance) {
+          for (int k = 0; k < (pair & 7) + 3; k++) {
+            out.add(out[out.length - distance]);
+          }
+        }
+      }
+      if (out.length > 65536)
+        throw const FormatException('Invalid PalmDOC record');
+    }
+    text.add(out);
+  }
+  final content = text.takeBytes();
+  final markup = utf8.decode(
+    content.sublist(0, u32(base + 4).clamp(0, content.length)),
+    allowMalformed: true,
+  );
+  return chapter(html.parse(markup), '', (_) => null, (_) => null);
+}
+
+List<Section> office(Uint8List data, String kind) {
+  // OLE compound streams. Only the Word and PowerPoint text streams are used.
+  final h = ByteData.sublistView(data);
+  final size = 1 << h.getUint16(30, Endian.little);
+  if (![512, 4096].contains(size))
+    throw const FormatException('Invalid compound document');
+  int get(int p) => h.getUint32(p, Endian.little);
+  final fat = <int>[];
+  for (int i = 0; i < 109 && i < get(44); i++) {
+    final pos = (get(76 + 4 * i) + 1) * size;
+    for (int k = 0; k < size; k += 4) {
+      fat.add(get(pos + k));
+    }
+  }
+  Uint8List chain(int sector, int length) {
+    final result = BytesBuilder(copy: false);
+    final seen = <int>{};
+    while (sector < fat.length && seen.add(sector) && result.length < length) {
+      final p = (sector + 1) * size;
+      result.add(Uint8List.sublistView(data, p, p + size));
+      sector = fat[sector];
+    }
+    final bytes = result.takeBytes();
+    return Uint8List.sublistView(bytes, 0, length.clamp(0, bytes.length));
+  }
+
+  String wide(Uint8List b) => String.fromCharCodes([
+    for (int p = 0; p + 1 < b.length; p += 2) b[p] | (b[p + 1] << 8),
+  ]);
+  final dirs = chain(get(48), data.length), d = ByteData.sublistView(dirs);
+  for (int i = 0; i + 128 <= dirs.length; i += 128) {
+    final name = wide(dirs.sublist(i, i + 64)).split('\u0000').first;
+    if (name != (kind == 'doc' ? 'WordDocument' : 'PowerPoint Document'))
+      continue;
+    final bytes = chain(
+      d.getUint32(i + 116, Endian.little),
+      d.getUint32(i + 120, Endian.little),
+    );
+    final v = ByteData.sublistView(bytes);
+    if (kind == 'doc') {
+      final start = v.getUint32(24, Endian.little),
+          end = v.getUint32(28, Endian.little);
+      final raw = bytes.sublist(start, end.clamp(start, bytes.length));
+      final text = raw.take(128).where((c) => c == 0).length > 20
+          ? wide(raw)
+          : latin1.decode(raw);
+      return plain(
+        text
+            .replaceAll(RegExp(r'[\x00-\x08\x0e-\x1f]'), '')
+            .replaceAll('\r', '\n'),
+      );
+    }
+    final slides = <Section>[];
+    for (int j = 0; j + 8 <= bytes.length; j++) {
+      final type = v.getUint16(j + 2, Endian.little),
+          n = v.getUint32(j + 4, Endian.little);
+      if ((type == 4000 || type == 4008) &&
+          n > 0 &&
+          j + 8 + n <= bytes.length) {
+        final part = bytes.sublist(j + 8, j + 8 + n);
+        slides.add(Section(type == 4000 ? wide(part) : latin1.decode(part)));
+        j += 7 + n;
+      }
+    }
+    if (slides.isNotEmpty) return slides;
+  }
+  throw const FormatException('No readable Office text stream');
+}

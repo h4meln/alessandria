@@ -175,33 +175,13 @@ String clock(num seconds) {
       two(t.inSeconds % 60);
 }
 
-class Cover extends StatefulWidget {
+class Cover extends StatelessWidget {
   const Cover(this.s, this.book, {super.key});
   final Session s;
   final Data book;
   @override
-  State<Cover> createState() => _CoverState();
-}
-
-class _CoverState extends State<Cover> {
-  Future<Uint8List?> load() async {
-    if (widget.book['cover'] == null) return null;
-    final bytes = await widget.s.ask('cover', id: widget.book.str('id'));
-    return bytes is String ? base64Decode(bytes) : null;
-  }
-
-  late Future<Uint8List?> data = load();
-  @override
-  void didUpdateWidget(Cover old) {
-    super.didUpdateWidget(old);
-    if (old.book['cover'] != widget.book['cover'] ||
-        old.book['id'] != widget.book['id'])
-      data = load();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final b = widget.book;
+    final b = book;
     final fallback = ColoredBox(
       color: binding(b),
       child: Center(
@@ -235,17 +215,15 @@ class _CoverState extends State<Cover> {
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
-      child: FutureBuilder<Uint8List?>(
-        future: data,
-        builder: (c, snapshot) => snapshot.hasData
-            ? Image.memory(
-                snapshot.data!,
-                cacheWidth: 300,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => fallback,
-              )
-            : fallback,
-      ),
+      child: b['cover'] != null && s is NativeSession
+          ? Image.file(
+              (s as NativeSession).store.file(b.str('id') + '.cover'),
+              key: ValueKey((b['id'], b['cover'])),
+              cacheWidth: 216,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => fallback,
+            )
+          : fallback,
     );
   }
 }

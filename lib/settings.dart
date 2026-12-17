@@ -70,6 +70,12 @@ void settings(BuildContext context, Session s) => sheet(context, 'Settings', (
     ]),
     eyebrow('Library'),
     group(c, [
+      toggle(
+        s,
+        'copyFolderBooks',
+        'Keep local copies of new folder books',
+        info: 'Leave off to save space and read from the original folder.',
+      ),
       tile(
         Icons.folder_copy_outlined,
         'Folders and tags',
@@ -116,41 +122,24 @@ void settings(BuildContext context, Session s) => sheet(context, 'Settings', (
           ),
       ],
     ),
-    eyebrow('App updates'),
-    ValueListenableBuilder(
-      valueListenable: s.update,
-      builder: (c, u, _) => group(c, [
-        toggle(
-          s,
-          'automaticUpdates',
-          'Check automatically',
-          info: 'Check GitHub once a day while the app is open. Downloads start only when you choose.',
-        ),
-        tile(
-          Icons.system_update,
-          u.str('version', 'Alessandria'),
-          null,
-          info: u.str('status'),
-        ),
-        Padding(
-          padding: const EdgeInsets.all(10),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(
-                onPressed: u.flag('checking') ? null : () => s.send('check'),
-                child: const Text('Check now'),
-              ),
-              if (u.flag('available'))
-                FilledButton(
-                  onPressed: () => s.send('download'),
-                  child: const Text('Download APK'),
-                ),
-            ],
-          ),
-        ),
-      ]),
-    ),
+    eyebrow('Updates'),
+    group(c, [
+      tile(
+        Icons.system_update_alt,
+        'Manage in Obtainium',
+        () => s.send('obtainium'),
+        info: 'Choose stable releases or include prereleases in Obtainium. Alessandria does not download updates.',
+      ),
+      tile(Icons.copy_outlined, 'Copy repository link', () async {
+        await Clipboard.setData(
+          const ClipboardData(text: 'https://github.com/h4meln/alessandria'),
+        );
+        if (c.mounted)
+          ScaffoldMessenger.of(c).showSnackBar(
+            const SnackBar(content: Text('Repository link copied')),
+          );
+      }, info: 'Alessandria ' + s.update.value.str('version')),
+    ]),
     TextButton(
       onPressed: () => showLicensePage(
         context: c,

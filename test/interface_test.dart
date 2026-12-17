@@ -20,7 +20,7 @@ void main() {
       sent.add(jsonDecode(call.arguments));
       return null;
     });
-    s = Session();
+    s = FixtureSession();
   });
   Future<void> load(WidgetTester t, {bool empty = false}) async {
     t.view.physicalSize = const Size(320, 640);
@@ -161,4 +161,30 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('READING HISTORY'), findsOneWidget);
   });
+}
+
+class FixtureSession extends Session {
+  @override
+  Future<void> receive(MethodCall event) async {
+    final data = jsonDecode(event.arguments);
+    switch (event.method) {
+      case 'library':
+        library = data;
+        prefs = library['settings'];
+        byId = {for (final b in books) b.str('id'): b};
+        ready = true;
+      case 'audio':
+        audio.value = data;
+        return;
+      case 'reader':
+        reader = data ?? <String, dynamic>{};
+    }
+    notifyListeners();
+  }
+
+  @override
+  Future<void> send(String op, {String? id, dynamic value}) => channel
+      .invokeMethod('event', jsonEncode({'op': op, 'id': id, 'value': value}));
+  @override
+  Future<dynamic> ask(String op, {String? id, dynamic value}) async => null;
 }
