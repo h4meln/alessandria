@@ -1,6 +1,8 @@
 plugins {
-    id 'com.android.application' version '8.13.0'
+    id 'com.android.application'
+    id 'dev.flutter.flutter-gradle-plugin'
 }
+flutter { source = '../..' }
 def prebuiltWhisper = providers.gradleProperty('prebuiltWhisper').isPresent()
 android {
     namespace 'it.alessandria.reader'
@@ -11,14 +13,22 @@ android {
         applicationId 'it.alessandria.reader'
         minSdk 29
         targetSdk 35
-        versionCode 186
-        versionName '0.4.168'
+        versionCode 187
+        versionName '0.5.0'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         if (!prebuiltWhisper) {
             externalNativeBuild.cmake.arguments '-DANDROID_STL=c++_static'
         }
     }
     buildFeatures { buildConfig true }
+    buildTypes {
+        release {
+            if (providers.gradleProperty('wslStrip').isPresent()) ndk.debugSymbolLevel 'none'
+            signingConfig signingConfigs.debug
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -26,6 +36,9 @@ android {
     if (prebuiltWhisper) {
         sourceSets.main.jniLibs.srcDirs = ['../.whisper/jniLibs']
         packaging.jniLibs.keepDebugSymbols += ['**/libalessandria_whisper.so']
+        if (providers.gradleProperty('wslStrip').isPresent()) {
+            packaging.jniLibs.keepDebugSymbols += ['**/*.so']
+        }
     } else {
         externalNativeBuild {
             cmake {
@@ -35,7 +48,32 @@ android {
         }
     }
     androidResources { noCompress 'bin' }
+    packaging.jniLibs.excludes += ['lib/armeabi-v7a/**', 'lib/x86/**']
     sourceSets.main.assets.srcDirs = ['../../reader/dist', '../.whisper/assets']
+}
+// A WSL-only NDK cannot run its ELF strip utility as a Windows executable.
+// Strip only the staged copies, never the originals in the Flutter SDK.
+if (prebuiltWhisper && providers.gradleProperty('wslStrip').isPresent()) {
+    def asLinux = { File f ->
+        def path = f.canonicalPath.replace('\\','/')
+        if (!(path ==~ /[A-Za-z]:\/.+/)) throw new GradleException("Expected a Windows path: $path")
+        "/mnt/${path[0].toLowerCase()}${path.substring(2)}"
+    }
+    def stripTool = asLinux(new File(System.getenv('ANDROID_HOME'),
+        'ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'))
+    tasks.configureEach { t ->
+        if (t.name == 'stripReleaseDebugSymbols') {
+            t.inputs.property('usingWslStrip', true)
+            t.doLast {
+                def libraries = t.outputs.files.asFileTree.matching { include '**/libflutter.so' }.files
+                if (!libraries) throw new GradleException('No staged Flutter libraries')
+                def args = ['wsl.exe', '--exec', stripTool, '--strip-unneeded'] + libraries.collect(asLinux)
+                if (new ProcessBuilder(args.collect { it.toString() }).inheritIO().start().waitFor() != 0) {
+                    throw new GradleException('WSL failed to strip the Flutter libraries')
+                }
+            }
+        }
+    }
 }
 tasks.named('preBuild') {
     doFirst {

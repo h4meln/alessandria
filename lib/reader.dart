@@ -1,0 +1,589 @@
+part of 'main.dart';
+
+class ReaderOverlay extends StatelessWidget {
+  const ReaderOverlay(this.s, {super.key});
+  final Session s;
+  @override
+  Widget build(BuildContext context) {
+    final r = s.reader;
+    final ready = r.flag('ready');
+    final count = r.integer('count');
+    final page = r.integer('page');
+    final showing = r.flag('chrome');
+    final drawing = r.str('tool', 'read') != 'read';
+    final linked = r['linked'] != null;
+    final bar = colors(context).surfaceContainer;
+    final height = MediaQuery.sizeOf(context).height;
+    return Stack(
+      children: [
+        if (!showing && count > 1)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              child: LinearProgressIndicator(
+                minHeight: 2,
+                value: ((page + 1) / count).clamp(0, 1),
+              ),
+            ),
+          ),
+        if (showing) ...[
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            child: Material(
+              color: bar,
+              child: SafeArea(
+                bottom: false,
+                child: Row(
+                  children: [
+                    action('Library', Icons.arrow_back, () => s.send('close')),
+                    Expanded(
+                      child: Text(
+                        r.str('title'),
+                        style: serif(24),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (ready && r.flag('text'))
+                      action(
+                        'Appearance',
+                        Icons.text_fields_rounded,
+                        () => appearance(context, s),
+                      ),
+                    if (ready)
+                      action(
+                        r.flag('marked') ? 'Remove bookmark' : 'Add bookmark',
+                        r.flag('marked')
+                            ? Icons.bookmark
+                            : Icons.bookmark_outline,
+                        () => s.send('bookmark'),
+                      ),
+                    action(
+                      'Hide controls',
+                      Icons.close,
+                      () => s.send('chrome', value: false),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (ready)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Material(
+                color: bar,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(26),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: height * .66),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3,
+                      ),
+                      child: drawing
+                          ? inkControls(context, s)
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (linked)
+                                  ValueListenableBuilder(
+                                    valueListenable: s.audio,
+                                    builder: (c, a, _) => a['id'] == r['linked']
+                                        ? Transport(s, a, linked: true)
+                                        : const LinearProgressIndicator(),
+                                  ),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceEvenly,
+                                  children: [
+                                    action(
+                                      'Previous page',
+                                      Icons.chevron_left,
+                                      () => s.send(
+                                        'page',
+                                        value:
+                                            page +
+                                            (r.flag('rtl') ? 1 : -1) *
+                                                (r['layout'] == 'spread'
+                                                    ? 2
+                                                    : 1),
+                                      ),
+                                    ),
+                                    Flexible(
+                                      child: TextButton(
+                                        onPressed: () => pages(context, s),
+                                        child: Text(
+                                          (page + 1).toString() + ' / $count',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ),
+                                    action(
+                                      'Next page',
+                                      Icons.chevron_right,
+                                      () => s.send(
+                                        'page',
+                                        value:
+                                            page +
+                                            (r.flag('rtl') ? -1 : 1) *
+                                                (r['layout'] == 'spread'
+                                                    ? 2
+                                                    : 1),
+                                      ),
+                                    ),
+                                    if (r.flag('text'))
+                                      action(
+                                        'Find in book',
+                                        Icons.search,
+                                        () => findInBook(context, s),
+                                      ),
+                                    action(
+                                      'Drawing tools',
+                                      Icons.draw_outlined,
+                                      () => s.send('tool', value: 'pen'),
+                                    ),
+                                    action(
+                                      'Reading tools',
+                                      Icons.more_horiz,
+                                      () => readerMenu(context, s),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+void readerMenu(BuildContext c, Session s) {
+  final r = s.reader;
+  sheet(
+    c,
+    'Reading tools',
+    (ctx) => [
+      SegmentedButton<String>(
+        segments: const [
+          ButtonSegment(value: 'width', label: Text('Fit width')),
+          ButtonSegment(value: 'page', label: Text('Fit page')),
+          ButtonSegment(value: 'spread', label: Text('Two pages')),
+        ],
+        showSelectedIcon: false,
+        selected: {r.str('layout', 'width')},
+        onSelectionChanged: (v) {
+          s.send('layout', value: v.first);
+          Navigator.pop(ctx);
+        },
+      ),
+      const SizedBox(height: 12),
+      group(ctx, [
+        tile(
+          Icons.bookmarks_outlined,
+          'Bookmarks and pages',
+          () => pages(ctx, s),
+        ),
+        if (r.flag('text')) ...[
+          tile(
+            Icons.format_color_fill_outlined,
+            'Highlighted phrases',
+            () => findInBook(ctx, s, highlights: true),
+          ),
+          tile(Icons.edit_note, 'Edit page text', () {
+            Navigator.pop(ctx);
+            s.send('editPage');
+          }),
+        ],
+        if (r['linked'] != null) ...[
+          tile(
+            Icons.link,
+            'Linked audiobook',
+            () => linkBook(ctx, s, s.byId[r['linked']]!),
+          ),
+          const Padding(
+            padding: EdgeInsets.all(14),
+            child: Text(
+              'Double-tap a word to play from there. Tap once to show or hide controls.',
+            ),
+          ),
+        ],
+        tile(Icons.tune, 'Settings', () => settings(ctx, s)),
+      ]),
+    ],
+  );
+}
+
+void appearance(BuildContext context, Session s) =>
+    sheet(context, 'Page appearance', (c) {
+      final r = s.reader;
+      final font = r.str('readingFont', 'serif');
+      final size = r.integer('readingSize', 100);
+      return [
+        SegmentedButton<String>(
+          segments: const [
+            ButtonSegment(value: 'serif', label: Text('Serif')),
+            ButtonSegment(value: 'sans', label: Text('Sans')),
+          ],
+          selected: {font},
+          onSelectionChanged: (v) => s.send('appearance', value: v.first),
+        ),
+        const SizedBox(height: 12),
+        group(c, [
+          ListTile(
+            title: const Text('Text size'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                action(
+                  'Smaller',
+                  Icons.remove,
+                  size <= 80
+                      ? null
+                      : () => s.send('appearance', value: 'text-smaller'),
+                ),
+                Text('$size%'),
+                action(
+                  'Larger',
+                  Icons.add,
+                  size >= 150
+                      ? null
+                      : () => s.send('appearance', value: 'text-larger'),
+                ),
+              ],
+            ),
+          ),
+          toggle(s, 'whitePage', 'White reading pages'),
+          toggle(s, 'night', 'Warm night colors'),
+        ]),
+        eyebrow('Line spacing'),
+        SegmentedButton<double>(
+          segments: const [
+            ButtonSegment(value: 1.4, label: Text('Tight')),
+            ButtonSegment(value: 1.65, label: Text('Normal')),
+            ButtonSegment(value: 1.9, label: Text('Wide')),
+          ],
+          showSelectedIcon: false,
+          selected: {r.number('readingLeading', 1.65)},
+          onSelectionChanged: (v) =>
+              s.send('appearance', id: 'line-spacing', value: v.first),
+        ),
+        eyebrow('Side margins'),
+        Scrub(
+          r.number('readingMarginX', 20),
+          16,
+          64,
+          12,
+          (v) => s.send('appearance', id: 'reading-margin-x', value: v),
+        ),
+        eyebrow('Top and bottom margins'),
+        Scrub(
+          r.number('readingMarginY', 36),
+          0,
+          80,
+          20,
+          (v) => s.send('appearance', id: 'reading-margin-y', value: v),
+        ),
+      ];
+    }, listen: s);
+
+class Scrub extends StatefulWidget {
+  const Scrub(
+    this.value,
+    this.min,
+    this.max,
+    this.divisions,
+    this.change, {
+    super.key,
+  });
+  final double value, min, max;
+  final int? divisions;
+  final ValueChanged<double> change;
+  @override
+  State<Scrub> createState() => _ScrubState();
+}
+
+class _ScrubState extends State<Scrub> {
+  double? dragging;
+  @override
+  Widget build(BuildContext c) {
+    final v = (dragging ?? widget.value).clamp(widget.min, widget.max);
+    return Slider(
+      value: v,
+      min: widget.min,
+      max: widget.max,
+      divisions: widget.divisions,
+      label: v.round().toString(),
+      onChanged: (v) => setState(() => dragging = v),
+      onChangeEnd: (v) {
+        setState(() => dragging = null);
+        widget.change(v);
+      },
+    );
+  }
+}
+
+Widget inkControls(BuildContext c, Session s) {
+  final r = s.reader;
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          for (final option in {
+            'pen': Icons.edit,
+            'pencil': Icons.draw_outlined,
+            'marker': Icons.border_color,
+            'eraser': Icons.auto_fix_normal,
+          }.entries)
+            IconButton(
+              tooltip: option.key,
+              isSelected: r['tool'] == option.key,
+              style: IconButton.styleFrom(
+                backgroundColor: r['tool'] == option.key
+                    ? colors(c).primaryContainer
+                    : null,
+              ),
+              icon: Icon(option.value),
+              onPressed: () => s.send('tool', value: option.key),
+            ),
+          action('Undo stroke', Icons.undo, () => s.send('undo')),
+          action(
+            'Finish drawing',
+            Icons.check,
+            () => s.send('tool', value: 'read'),
+          ),
+        ],
+      ),
+      Row(
+        children: [
+          action(
+            'Ink color',
+            Icons.palette_outlined,
+            () => sheet(
+              c,
+              'Ink color',
+              (ctx) => [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final color in [
+                      'b64f34',
+                      'ecbc40',
+                      '89b35d',
+                      '3d8969',
+                      '4874ad',
+                      '944f95',
+                      'e6799a',
+                      '181818',
+                      'eeeeee',
+                    ])
+                      IconButton.filled(
+                        style: IconButton.styleFrom(
+                          backgroundColor: Color(
+                            int.parse('ff' + color, radix: 16),
+                          ),
+                        ),
+                        onPressed: () {
+                          s.send('ink', value: {'color': '#' + color});
+                          Navigator.pop(ctx);
+                        },
+                        icon: Icon(
+                          r['color'] == '#' + color ? Icons.check : null,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  initialValue: r.str('color').replaceAll('#', ''),
+                  decoration: const InputDecoration(
+                    labelText: 'Custom color',
+                    prefixText: '#',
+                  ),
+                  onFieldSubmitted: (v) {
+                    if (RegExp(r'^[a-fA-F0-9]{6}$').hasMatch(v)) {
+                      s.send('ink', value: {'color': '#' + v});
+                      Navigator.pop(ctx);
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Scrub(
+              r.number('width', 4),
+              2,
+              32,
+              30,
+              (v) => s.send('ink', value: {'width': v}),
+            ),
+          ),
+          Text(r.integer('width').toString() + ' px'),
+          const SizedBox(width: 16),
+        ],
+      ),
+    ],
+  );
+}
+
+Future<void> pages(BuildContext c, Session s) async {
+  final marks = await s.list('marks');
+  if (!c.mounted) return;
+  final audio = s.reader['kind'] == 'audio';
+  final page = s.reader.integer('page'), count = s.reader.integer('count');
+  sheet(c, audio ? 'Audio bookmarks' : 'Go to page', (ctx) {
+    void jump(int p) {
+      if (audio) {
+        s.send('seek', value: p);
+      } else {
+        s.send('page', value: p);
+      }
+      Navigator.popUntil(ctx, (route) => route.isFirst);
+    }
+
+    return [
+      if (!audio) ...[
+        TextFormField(
+          initialValue: (page + 1).toString(),
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            labelText: 'Page',
+            suffixText: 'of $count',
+          ),
+          onFieldSubmitted: (v) {
+            final p = int.tryParse(v);
+            if (p != null && p > 0 && p <= count) jump(p - 1);
+          },
+        ),
+        if (count > 1)
+          Scrub(
+            page + 1,
+            1,
+            count.toDouble(),
+            count - 1,
+            (v) => jump(v.round() - 1),
+          ),
+        eyebrow('Bookmarks'),
+      ],
+      if (marks.isEmpty) const Text('No bookmarks yet.'),
+      for (final m in marks)
+        tile(
+          Icons.bookmark_border,
+          audio ? clock(m) : 'Page ' + (m + 1).toString(),
+          () => jump(m),
+        ),
+    ];
+  });
+}
+
+void findInBook(BuildContext c, Session s, {bool highlights = false}) {
+  String term = '';
+  List<Data>? hits;
+  int serial = 0;
+  showModalBottomSheet(
+    context: c,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => StatefulBuilder(
+      builder: (c, set) {
+        void search(String value) async {
+          final request = ++serial;
+          final result = await s.list(
+            highlights ? 'highlights' : 'search',
+            value,
+          );
+          if (c.mounted && request == serial)
+            set(() => hits = result.cast<Data>());
+        }
+
+        if (highlights && serial == 0) search('');
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            18,
+            0,
+            18,
+            MediaQuery.viewInsetsOf(c).bottom,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                highlights ? 'Highlighted phrases' : 'Find in book',
+                style: serif(32),
+              ),
+              const SizedBox(height: 12),
+              if (!highlights)
+                TextField(
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (v) => term = v,
+                  onSubmitted: search,
+                  decoration: InputDecoration(
+                    hintText: 'Word or phrase',
+                    suffixIcon: action(
+                      'Search',
+                      Icons.search,
+                      () => search(term),
+                    ),
+                  ),
+                ),
+              if (hits != null) eyebrow(hits!.length.toString() + ' results'),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: hits?.length ?? 0,
+                  itemBuilder: (context, i) {
+                    final m = hits![i];
+                    return ListTile(
+                      title: Text(
+                        'Page ' + (m.integer('displayPage') + 1).toString(),
+                      ),
+                      subtitle: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: m.str('before')),
+                            TextSpan(
+                              text: m.str('match'),
+                              style: TextStyle(
+                                color: colors(c).primary,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            TextSpan(text: m.str('after')),
+                          ],
+                        ),
+                      ),
+                      onTap: () {
+                        s.send('match', value: m);
+                        Navigator.popUntil(ctx, (route) => route.isFirst);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+}

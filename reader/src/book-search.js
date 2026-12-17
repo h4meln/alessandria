@@ -4,7 +4,7 @@ const highlightName = 'alessandria-book-match';
 const escapePattern = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const compactText = value => value.replace(/\s+/gu, ' ');
 
-function findMatches(query, pageCount, pageText, resultPage) {
+export function findMatches(query, pageCount, pageText, resultPage) {
   const pattern = new RegExp(query.split(/\s+/u).map(escapePattern).join('\\s+'), 'giu');
   const matches = [];
   const seen = new Set();

@@ -1,0 +1,164 @@
+import 'dart:convert';
+
+import 'package:alessandria/main.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('alessandria/reader');
+  late Session s;
+  final sent = <Data>[];
+  Future<void> event(String type, dynamic v) =>
+      s.receive(MethodCall(type, jsonEncode(v)));
+  setUp(() {
+    sent.clear();
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      sent.add(jsonDecode(call.arguments));
+      return null;
+    });
+    s = Session();
+  });
+  Future<void> load(WidgetTester t, {bool empty = false}) async {
+    t.view.physicalSize = const Size(320, 640);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(
+      Alessandria(session: s, canvas: const SizedBox.expand()),
+    );
+    await event('library', {
+      'settings': {
+        'formats': ['epub'],
+        'sort': 'recent',
+        'automaticUpdates': true,
+      },
+      'books': empty
+          ? []
+          : [
+              {
+                'id': 'b',
+                'kind': 'epub',
+                'title': 'Canti',
+                'author': 'Poet',
+                'opened': 123,
+                'position': 'Page 1 of 90',
+                'pages': 90,
+                'tags': ['verse'],
+              },
+              {
+                'id': 'a',
+                'kind': 'audio',
+                'title': 'Recording',
+                'link': 'b',
+                'tags': [],
+              },
+            ],
+      'folders': [],
+      'tags': [],
+      'sorts': [
+        ['recent', 'Recent'],
+      ],
+      'formats': [
+        ['epub', 'book', 'EPUB'],
+      ],
+    });
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('book inspection and metadata editing fit a small screen', (
+    t,
+  ) async {
+    await load(t);
+    await t.tap(find.text('Canti').last);
+    await t.pumpAndSettle();
+    expect(find.text('Book details'), findsOneWidget);
+    await t.drag(find.byType(BookInspection), const Offset(50, 0));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Edit details'));
+    await t.pumpAndSettle();
+    expect(find.text('Publisher'), findsOneWidget);
+  });
+  testWidgets('empty library opens Android picker', (t) async {
+    await load(t, empty: true);
+    await t.tap(find.text('Add books'));
+    await t.pump();
+    expect(sent.last['op'], 'files');
+  });
+  testWidgets('library, settings and theme stay usable at 320 dp', (t) async {
+    await load(t);
+    expect(find.text('Canti'), findsWidgets);
+    await t.tap(find.byTooltip('Settings'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Dark'));
+    await t.pumpAndSettle();
+    expect(sent.last['value'], {'brightness': 'Dark'});
+    await t.tap(find.text('Open last book at launch'));
+    await t.pumpAndSettle();
+    expect(sent.last['value'], {'resume': true});
+  });
+  testWidgets('linked play sends one immediate toggle and page stays mounted', (
+    t,
+  ) async {
+    await load(t);
+    await event('reader', {
+      'id': 'b',
+      'title': 'Canti',
+      'kind': 'epub',
+      'ready': true,
+      'chrome': true,
+      'linked': 'a',
+      'count': 90,
+      'text': true,
+      'tool': 'read',
+    });
+    await event('audio', {
+      'id': 'a',
+      'time': 2,
+      'duration': 190,
+      'paused': true,
+      'rate': 1,
+      'label': '12%',
+    });
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Play'));
+    await t.pump();
+    expect(sent.single['value'], 'toggle');
+    await t.tap(find.byTooltip('Next page'));
+    await t.pump();
+    expect(sent.last['value'], 1);
+    await t.tap(find.byTooltip('Appearance'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Sans'));
+    await t.pumpAndSettle();
+    expect(sent.last['value'], 'sans');
+  });
+  testWidgets('activity and standalone audio player render', (t) async {
+    await load(t);
+    await event('reader', {
+      'id': 'a',
+      'kind': 'audio',
+      'ready': true,
+      'title': 'Recording',
+    });
+    await event('audio', {
+      'id': 'a',
+      'time': 2,
+      'duration': 190,
+      'paused': true,
+      'rate': 1,
+    });
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Play'));
+    await t.pump();
+    expect(sent.last['value'], 'toggle');
+    await event('reader', null);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Activity'));
+    await t.pumpAndSettle();
+    expect(find.text('READING HISTORY'), findsOneWidget);
+  });
+}

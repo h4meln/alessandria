@@ -15,8 +15,18 @@ transcription/.venv/
 transcription/__pycache__/
 build/Alessandria-debug.apk
 build/Alessandria-debug.apk.idsig
+build/Alessandria-*.apk
 
 android/.whisper/
 android/app/.cxx/
+.dart_tool/
+.flutter-plugins-dependencies
+android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+android/.kotlin/
+build/flutter/
+build/native_assets/
+build/test_cache/
+build/unit_test_assets/
+build/flutter_assets/
 
 examples/*.mp3

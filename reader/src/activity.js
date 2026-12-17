@@ -106,6 +106,10 @@ export function createActivityPanel(reading) {
   }
   document.getElementById('clear-jobs').onclick = () => { history = []; persist(); renderJobs(); };
   function renderJobs() {
+    if (window.AndroidMaterial) {
+      window.AndroidMaterial.event('jobs', JSON.stringify(snapshot()));
+      return;
+    }
     document.getElementById('clear-jobs').disabled = !history.length;
     label.textContent = live.size ? String(live.size) : '';
     button.setAttribute('aria-label', live.size ? `Jobs, ${live.size} active` : 'Jobs');
@@ -218,7 +222,17 @@ export function createActivityPanel(reading) {
       persist();
       renderJobs();
   }
+  function snapshot() {
+    return [...live.values(), ...history].map(({id, title, status, percent, stopping}) =>
+      ({ id, title, status, percent, stopping, active: live.has(id) }));
+  }
   return {
+    snapshot,
+    dismiss(id) {
+      history = history.filter(entry => entry.id !== id);
+      persist();
+      renderJobs();
+    },
     start(id, title, status) {
       const controller = new AbortController();
       live.set(id, { id, title, status, controller });

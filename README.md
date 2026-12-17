@@ -1,6 +1,6 @@
 # Alessandria
 
-Alessandria combines a local bookshelf, a manga and ebook reader, and an audiobook player with synchronized text. The Android app and desktop browser share the reader in `reader/`. The original Wails and Go audiobook player remains in the repository.
+Alessandria combines a local bookshelf, a manga and ebook reader, and an audiobook player with synchronized text. The Android interface uses Flutter and Material 3 in `lib/`. The Android platform view and desktop browser share the document renderer, book database, and playback engine in `reader/`. Android retains Java and JNI for folder access, background audio and transcription. The original Wails and Go audiobook player remains in the repository.
 
 ## Android
 
@@ -8,14 +8,16 @@ Use a recent Android System WebView on a 64-bit Android 10 or later device. The 
 
 Get the Android APK from [GitHub Releases](https://github.com/h4meln/alessandria/releases/latest). Install it over the existing app to keep your library. In **Settings → App updates**, **Check automatically** is on by default and checks GitHub once a day while the app is open. Turn it off to use **Check now** only. The check requests public release information without sending book or playback data. **Download APK** opens the matching release asset in Android. Installation is always manual.
 
-For a Windows build, install Android SDK Platform 36, Build Tools 36.1.0, NDK 28.2.13676358, and CMake 3.22.1. Set `ANDROID_HOME` and `JAVA_HOME`, and use Gradle 8.13 with JDK 17 or later. With Node.js 20 or later and npm installed, run from the project root:
+For a Windows build, install Flutter 3.50.3 with Dart 3.14, Android SDK Platform 36, Build Tools 36.1.0, NDK 28.2.13676358 and CMake 3.22.1. Set `ANDROID_HOME`, `FLUTTER_ROOT` and `JAVA_HOME` (JDK 17 or later). The included wrapper uses Gradle 9.5. With Node.js 20 or later and npm installed, run from the project root.
 
 ```powershell
 npm --prefix reader ci
 ./android/build-debug.ps1
 ```
 
-The first build downloads and checks the pinned whisper.cpp source and model. The script writes `build/Alessandria-debug.apk`. Pass `-Gradle C:/path/to/gradle.bat` if Gradle is installed outside PATH. To build from Android Studio, first run `./android/prepare-whisper.ps1` and `npm --prefix reader run build`, then open `android/`. Use the debug APK for sideloading and testing. Distribution requires a release build and your own signing key.
+The first build downloads and checks the pinned whisper.cpp source and model. The script writes `build/Alessandria-debug.apk`. To build from Android Studio, first run `flutter pub get`, `./android/prepare-whisper.ps1` and `npm.cmd --prefix reader run build`, then open `android/`. The project uses the existing development signing identity for sideloaded upgrades. Use your own signing configuration for a separate distribution.
+
+Run `flutter test`, `dart analyze lib test` and `node --test reader/tests/*.test.mjs` for component and engine tests. After building reader assets, run `node reader/tests/material-epub.mjs` and `node reader/tests/linked-playback.mjs` with Playwright and Chromium installed. Both use generated books.
 
 If the SDK has Linux NDK and CMake binaries accessible through WSL, run `./android/prepare-whisper.ps1`, then `wsl -- bash ./android/build-whisper-wsl.sh /mnt/c/path/to/Android/Sdk`. Build with `./android/build-debug.ps1 -PrebuiltWhisper` so Windows Gradle packages the native libraries built in WSL. The WSL build enables Vulkan for ARM64 by default. Set `ALESSANDRIA_VULKAN=0` in WSL for a CPU-only build.
 

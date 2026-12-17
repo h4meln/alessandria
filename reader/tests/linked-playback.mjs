@@ -188,6 +188,57 @@ try {
   await page.waitForFunction(() => window.runs === 2, undefined, {timeout: 5000});
   assert.equal(await progress.textContent(), '12.5%');
   assert.equal(await page.locator('#linked-preparation .transcribe-label span').textContent(), 'Transcribing');
+  // Leave two holes in the next pages. A busy worker must not block playback
+  // or make a failed request count as a completed window.
+  await page.evaluate(async () => {
+    const db = await new Promise(resolve => {
+      indexedDB.open('alessandria',1).onsuccess = e=>resolve(e.target.result);
+    });
+    const tx=db.transaction('books','readwrite');
+    const store=tx.objectStore('books');
+    store.getAll().onsuccess=e=>{
+      const b=e.target.result.find(item=>item.kind==='audio');
+      b.transcript=b.transcript.filter((_,i)=>!(i>=2&&i<6 || i>=10&&i<15));
+      b.time=1;
+      store.put(b);
+    };
+    await new Promise(resolve=>tx.oncomplete=resolve);
+    db.close();
+  });
+  // Repeat through the Android channel, where the browser's controls are hidden.
+  await page.addInitScript(() => {
+    window.nativeState = {};
+    window.AndroidMaterial = {event:(key,json)=>window.nativeState[key]=JSON.parse(json)};
+  });
+  await page.reload();
+  await page.waitForFunction(()=>window.nativeState.reader?.ready && document.querySelector('.reflow-page .page-text') && window.nativeState.audio?.duration);
+  const command = (op,value)=>page.evaluate(([op,value])=>window.materialCommand({op,value}),[op,value]);
+  await page.evaluate(()=>{
+    window.windowsRequested=[];
+    window.AndroidWhisper.requestPriorityClip=(_,id,center)=>{
+      if(document.querySelector('#audio').paused)return false;
+      window.windowsRequested.push(center);
+      return window.windowsRequested.length>1;
+    };
+    window.AndroidWhisper.priorityResult=()=>JSON.stringify({segments:[]});
+    window.AndroidWhisper.releasePriorityClip=()=>{};
+  });
+  await command('seek',4);
+  await page.waitForFunction(()=>Math.abs(window.nativeState.audio.time-4)<.05);
+  await command('media','toggle');
+  await page.waitForFunction(()=>!window.nativeState.audio.paused);
+  await page.waitForFunction(()=>window.windowsRequested.length>=3,undefined,{timeout:8500});
+  const requested=await page.evaluate(()=>window.windowsRequested);
+  assert.ok(requested.some(center=>center>10 && center<90),'No look-ahead window');
+  assert.ok(Math.max(...requested)-Math.min(...requested)>5,'Refill stalled on one clip');
+  console.log('Simulated busy worker, repeated page refill and Flutter media commands passed.');
+  await command('media','toggle');
+  await page.waitForFunction(()=>window.nativeState.audio.paused);
+  await command('layout','spread');
+  assert.equal(await page.evaluate(()=>window.nativeState.reader.layout),'spread');
+  await command('close');
+  await page.waitForFunction(()=>!window.nativeState.reader);
+  assert.ok(await page.evaluate(()=>window.nativeState.library.books.every(b=>!b.transcript&&!b.ink)));
   assert.deepEqual(errors, []);
   console.log('Single taps toggled controls. Double taps and mouse double-click sought once with immediate highlights. Play resumed without seeking.');
   console.log('Fractional progress, decoded time and rapid transcription restart passed.');

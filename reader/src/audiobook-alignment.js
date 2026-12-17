@@ -871,6 +871,31 @@ export function preparationComplete(total, missing) {
   return total > 0 && missing === 0;
 }
 
+// Keep only a short history of real probes. A rejected request must not
+// consume a buffer slot while the native worker is staging the audiobook.
+export function narrationBuffer() {
+  const recent = [];
+  return {
+    clear() { recent.length = 0; },
+    attempts(now) {
+      while (recent.length && recent[0].until <= now) recent.shift();
+      return recent.map(item => item.center);
+    },
+    record(center, now) {
+      recent.push({center, until:now + 45000});
+      if (recent.length > 12) recent.shift();
+    },
+    next(position, duration, horizon, allowed) {
+      if (!(duration > position)) return;
+      const end = Math.min(duration, position + Math.max(12, Math.min(120, horizon)));
+      for (let t = position; t < end; t += 12) {
+        const center = Math.min(duration - .01, t + 6);
+        if (center >= position && allowed(center)) return center;
+      }
+    },
+  };
+}
+
 // Compare independent readings only inside a gap bounded by measured ebook
 // neighbors. The acoustic decoder supplies the interval, never interpolation.
 export function scoredNarrationVariants(reference, known, forced, acoustic, clips) {

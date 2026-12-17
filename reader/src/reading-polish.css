@@ -31,6 +31,10 @@
 .epub-heading { font-size: 1.12em; line-height: .9; }
 .epub-emphasis { font-style: italic; }
 .epub-code { font-family: ui-monospace, monospace; }
+.page-text .epub-verse { white-space: pre-wrap; font-style: italic; }
+#reader-body .epub-note { display:inline; font:inherit; color:var(--accent); background:transparent;
+  padding:0; border:0; border-radius:0; min-height:0; text-decoration:underline; cursor:pointer; }
+.book-note p {white-space:pre-wrap; overflow-wrap:anywhere; max-height:60dvh; overflow:auto;}
 #reader-body.reflow-reader { position: relative; }
 #reader-body:has(.reflow-page) { overflow: hidden; touch-action: none; }
 #reader-body .reflow-page { width: min(100%, var(--reading-width)); overflow: hidden; }
@@ -151,4 +155,11 @@
 
 @media (max-height: 440px) {
   #reader #ink-tools .instrument { height: 5.15rem; }
+}
+
+/* Flutter owns the Android controls. The canvas retains its exact pagination
+   box even when a Material toolbar, sheet or audio player is displayed. */
+html[data-material] :is(#library, #reader-top-overlay, .reader-tools, .linked-reader-transport,
+  #linked-preparation, #pages-left, #reader-progress, #notice, #reader[data-kind="audio"]) {
+  display: none !important;
 }

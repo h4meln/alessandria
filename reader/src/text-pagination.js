@@ -17,7 +17,15 @@ export function renderText(element, value, styles, start = 0, end = value.length
     const to = Math.min(end, run.end);
     if (to <= from) continue;
     if (cursor < from) element.append(value.slice(cursor, from));
-    const span = document.createElement('span');
+    const span = document.createElement(run.note ? 'button' : 'span');
+    if (run.note) {
+      span.type = 'button';
+      span.setAttribute('aria-label', 'Read note ' + value.slice(from, to));
+      span.onclick = event => {
+        event.stopPropagation();
+        element.dispatchEvent(new CustomEvent('book-note', {bubbles:true, detail:run.note}));
+      };
+    }
     span.className = run.className;
     span.textContent = value.slice(from, to);
     element.append(span);
@@ -68,7 +76,11 @@ function splitSection(element, value, styles, section, height) {
   return pages;
 }
 
-export async function paginateText(body, sectionCount, getText, getStyles, signal) {
+// Reopening an unchanged local book should not measure every line again.
+// Retain just one bounded list of numeric page boundaries. Files served by
+// a folder provider can change outside the app and always get measured.
+let lastLayout;
+export async function paginateText(body, sectionCount, getText, getStyles, signal, book) {
   const bodyStyle = getComputedStyle(body);
   const height = Math.max(1, body.clientHeight - parseFloat(bodyStyle.paddingTop) - parseFloat(bodyStyle.paddingBottom));
   const columns = body.dataset.layout === 'spread' ? 2 : 1;
@@ -84,6 +96,16 @@ export async function paginateText(body, sectionCount, getText, getStyles, signa
   const pages = [];
   let deadline = performance.now() + 16;
   try {
+    let key;
+    if (book && !book.folderFile && !Object.keys(book.edits).length && document.fonts.status === 'loaded') {
+      const style = getComputedStyle(text);
+      key = [book.id, sectionCount, width, height, body.dataset.layout, body.dataset.typeface,
+        style.width, style.fontFamily, style.fontSize, style.lineHeight, style.letterSpacing,
+        style.padding, style.whiteSpace, devicePixelRatio].join('|');
+      if (lastLayout?.key === key && lastLayout.book.deref() === book) {
+        return { pages:lastLayout.pages, height };
+      }
+    }
     for (let section = 0; section < sectionCount; section++) {
       signal.throwIfAborted();
       const value = getText(section);
@@ -93,6 +115,9 @@ export async function paginateText(body, sectionCount, getText, getStyles, signa
         await frame();
         deadline = performance.now() + 16;
       }
+    }
+    if (key && pages.length <= 4096 && typeof WeakRef === 'function') {
+      lastLayout = {key, pages, book:new WeakRef(book)};
     }
     return { pages, height };
   } finally {

@@ -61,6 +61,15 @@ final class ReaderSession {
         reader.addJavascriptInterface(WhisperBridge.instance(context), "AndroidWhisper");
         reader.addJavascriptInterface(folders, "AndroidFolders");
         reader.addJavascriptInterface(this, "AndroidLibraryWork");
+        reader.addJavascriptInterface(new Object() {
+            @JavascriptInterface public void event(String name, String json) {
+                if (json == null || name == null) return;
+                main.post(() -> {
+                    MainActivity current = ReaderSession.this.owner;
+                    if (current != null) current.publish(name, json);
+                });
+            }
+        }, "AndroidMaterial");
         reader.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return true;
@@ -98,6 +107,7 @@ final class ReaderSession {
 
     void loadIfNeeded() {
         if (reader.getUrl() == null) reader.loadUrl("https://" + HOST + "/");
+        else reader.evaluateJavascript("window.materialCommand?.({op:'sync'})", null);
     }
 
     @JavascriptInterface public String appVersion() { return BuildConfig.VERSION_NAME; }
