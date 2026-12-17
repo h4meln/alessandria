@@ -249,11 +249,12 @@ void readerMenu(BuildContext c, Session s) {
 void appearance(BuildContext context, Session s) =>
     sheet(context, 'Page appearance', (c) {
       final r = s.reader;
-      final font = r.str('readingFont', 'serif');
+      final font = r.str('readingFont', 'default');
       final size = r.integer('readingSize', 100);
       return [
         SegmentedButton<String>(
           segments: const [
+            ButtonSegment(value: 'default', label: Text('Auto')),
             ButtonSegment(value: 'serif', label: Text('Serif')),
             ButtonSegment(value: 'sans', label: Text('Sans')),
           ],
@@ -363,22 +364,24 @@ Widget inkControls(BuildContext c, Session s) {
       Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
-          for (final option in {
-            'pen': Icons.edit,
-            'pencil': Icons.draw_outlined,
-            'marker': Icons.border_color,
-            'eraser': Icons.auto_fix_normal,
-          }.entries)
+          for (final tool in const ['pen', 'pencil', 'marker', 'eraser'])
             IconButton(
-              tooltip: option.key,
-              isSelected: r['tool'] == option.key,
+              tooltip: tool,
+              isSelected: r['tool'] == tool,
               style: IconButton.styleFrom(
-                backgroundColor: r['tool'] == option.key
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                shape: const StadiumBorder(),
+                backgroundColor: r['tool'] == tool
                     ? colors(c).primaryContainer
                     : null,
               ),
-              icon: Icon(option.value),
-              onPressed: () => s.send('tool', value: option.key),
+              icon: Image.asset(
+                'assets/tools/$tool.png',
+                width: 24,
+                height: 60,
+                cacheHeight: 180,
+              ),
+              onPressed: () => s.send('tool', value: tool),
             ),
           action('Undo stroke', Icons.undo, () => s.send('undo')),
           action(

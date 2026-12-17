@@ -20,6 +20,10 @@ public final class MainActivity extends FlutterActivity {
     private File root;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final ExecutorService recognition=Executors.newSingleThreadExecutor();
+    private final ExecutorService updates=Executors.newSingleThreadExecutor();
+    volatile boolean autoInstall;
+    @Override protected void onResume(){super.onResume();AppUpdates.active(this);}
+    @Override protected void onPause(){AppUpdates.inactive(this);super.onPause();}
 
     @Override public void configureFlutterEngine(FlutterEngine engine){
         super.configureFlutterEngine(engine);
@@ -63,12 +67,42 @@ public final class MainActivity extends FlutterActivity {
                 }
                 if(!root.isDirectory()&&!root.mkdir())throw new IOException("Cannot create library");
                 reply.success(root.getPath());return;
-            case "obtainium":
-                try{
-                    startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("obtainium://add/https://github.com/h4meln/alessandria")));
-                    reply.success(true);
-                }catch(android.content.ActivityNotFoundException e){reply.success(false);}
-                return;
+            case "external":
+                if(!src.startsWith("https://github.com/h4meln/alessandria"))throw new IOException("Unexpected link");
+                startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(src)));
+                reply.success(null);return;
+            case "share":
+                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,src),null));
+                reply.success(null);return;
+            case "cleanCache":background(io,reply,()->LibraryStorage.cleanCache(this));return;
+            case "checkpoints":background(io,reply,()->LibraryStorage.checkpoints(this));return;
+            case "retainSource":
+                background(io,reply,()->{
+                    Uri document=Uri.parse(src);
+                    if(!"content".equals(document.getScheme()))return false;
+                    getContentResolver().takePersistableUriPermission(document,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try(var fd=getContentResolver().openAssetFileDescriptor(document,"r")){
+                        if(fd==null)return false;
+                        if(id.isEmpty())return true;
+                        File copy=local(id);
+                        if(!copy.isFile() || (fd.getLength()>=0 && copy.length()!=fd.getLength()))return false;
+                        try(InputStream original=new BufferedInputStream(fd.createInputStream());
+                            InputStream input=new BufferedInputStream(new FileInputStream(copy))){
+                            byte[] a=new byte[65536],b=new byte[65536];
+                            for(int n;(n=input.read(a))!=-1;){
+                                int k=0;
+                                while(k<n){
+                                    int r=original.read(b,k,n-k);
+                                    if(r<=0)return false;
+                                    k+=r;
+                                }
+                                if(!Arrays.equals(a,b))return false;
+                            }
+                            return original.read()==-1;
+                        }
+                    }
+                });return;
+            case "removeCheckpoint":background(recognition,reply,()->WhisperBridge.instance(this).removeCheckpoint(id));return;
             case "pick":
                 if(picker!=null)throw new IOException("A picker is already open");
                 boolean tree=Boolean.TRUE.equals(call.argument("tree"));
@@ -95,6 +129,13 @@ public final class MainActivity extends FlutterActivity {
                 reply.success(null);return;
             case "resetTime":getSharedPreferences("audio",0).edit().remove(id).apply();reply.success(null);return;
             case "version":reply.success(BuildConfig.VERSION_NAME);return;
+            case "updatePermission":
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));
+                reply.success(null);return;
+            case "cancelUpdate":autoInstall=false;reply.success(null);return;
+            case "checkUpdate":
+                autoInstall=true;
+                background(updates,reply,()->AppUpdates.check(this,Boolean.TRUE.equals(call.argument("previews")),Boolean.TRUE.equals(call.argument("manual"))));return;
             case "storage":background(io, reply, () -> LibraryStorage.measure(this));return;
             case "openingPauses":
                 background(io, reply, () -> WhisperEngine.openingPauses(this,source(src)));return;
@@ -122,6 +163,7 @@ public final class MainActivity extends FlutterActivity {
             case "paused":return w.batteryPaused();
             case "poll":return w.status(id,number(call,"cursor").intValue());
             case "clip":return w.requestPriorityClip(id,clip,number(call,"center").doubleValue(),"");
+            case "retarget":return w.retarget(id,clip,number(call,"center").doubleValue());
             case "result":return w.priorityResult(id,clip);
             case "release":w.releasePriorityClip(id,clip);break;
             case "cancel":w.pauseAndDetach(id);break;
@@ -165,7 +207,7 @@ public final class MainActivity extends FlutterActivity {
         if(channel!=null)channel.setMethodCallHandler(null);
         channel=null;
         if(session!=null)session.detach(this);
-        io.shutdown();recognition.shutdown();
+        autoInstall=false;updates.shutdown();io.shutdown();recognition.shutdown();
         super.cleanUpFlutterEngine(engine);
     }
 }

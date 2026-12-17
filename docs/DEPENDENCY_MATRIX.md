@@ -1,9 +1,12 @@
 # Direct dependency inventory
+The current Android reader resolves Flutter and Dart packages in pubspec.lock. Material UI and Flutter localizations supply controls and locale resources. The document layer uses archive, html, xml, koni_archive_core, koni_rar and pdfrx_engine with PDFium. Android also supplies its own MediaPlayer and the existing JNI recognition libraries. See Settings → About → Open-source licenses in the installed app.
+
+## Browser and legacy dependencies
 Versions and license identifiers for the web reader come from reader/package-lock.json. Before distributing an APK, verify the packaged notices for the resolved build and its transitive components.
 
 | Component | Use and target | License evidence and release action |
 |---|---|---|
-| Material Web 2.5.0, pdfjs-dist 4.10.38 | Android WebView controls and PDF rendering | Apache-2.0 in lockfile. Review licenses and applicable NOTICE files. |
+| Material Web 2.5.0, pdfjs-dist 4.10.38 | Browser controls and PDF rendering | Apache-2.0 in lockfile. Review licenses and applicable NOTICE files. |
 | zip.js 2.25.0 | ZIP and EPUB | BSD-3-Clause in lockfile. Retain notice. |
 | node-unrar-js 2.0.2 | RAR worker | Wrapper MIT. Review separate decoder terms in reader/public/licenses/unrar.txt. |
 | Vite 5.4.21 | Web build | MIT in lockfile. Build tool only. |

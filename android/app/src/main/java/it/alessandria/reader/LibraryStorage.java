@@ -9,6 +9,28 @@ import java.util.Map;
 
 /** Private file sizes only. Neither external folders nor file contents are read. */
 final class LibraryStorage {
+    static Map<String,Long> checkpoints(Context context) {
+        Map<String,Long> result=new LinkedHashMap<>();
+        File[] files=context.getFilesDir().listFiles();
+        if(files!=null)for(File file:files){
+            String name=file.getName();
+            if(name.matches("whisper-checkpoint-[a-f0-9-]{36}\\.jsonl"))
+                result.put(name.substring("whisper-checkpoint-".length(),name.length()-6),file.length());
+        }
+        return result;
+    }
+
+    static long cleanCache(Context context) {
+        long bytes=0;
+        File[] files=context.getCacheDir().listFiles();
+        if(files!=null)for(File file:files){
+            String name=file.getName();
+            if(!name.startsWith("reader-source-") || !name.endsWith(".cache"))continue;
+            long length=file.length();
+            if(file.delete())bytes+=length;
+        }
+        return bytes;
+    }
     private final Map<String,Long> totals = new LinkedHashMap<>();
     private boolean incomplete;
 

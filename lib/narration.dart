@@ -6,13 +6,18 @@ final wordExpression = RegExp(
   r"[\p{L}\p{N}\p{M}]+(?:['’-][\p{L}\p{N}\p{M}]+)*",
   unicode: true,
 );
-String _key(String s) => s.toLowerCase().replaceAll('’', "'");
+final _fold = RegExp(r"[àáâäèéêëìíîïòóôöùúûü'’\-\u0300-\u036f]");
+String _key(String s) => s.toLowerCase().replaceAllMapped(_fold, (m) {
+  const accents = 'àáâäèéêëìíîïòóôöùúûü';
+  final i = accents.indexOf(m[0]!);
+  return i < 0 ? '' : 'aeiou'[i ~/ 4];
+});
 
 // Long-form EPUBs can place illustrated plates, legal notices and a
 // dedication in front of chapter one. Require several separate short
 // leaves and a clear change in length before looking for a spoken break.
 int? openingSection(List<String> sections) {
-  if (sections.length < 6) return null;
+  if (sections.length < 4) return null;
   int plates = 0, short = 0, words = 0;
   for (int i = 0; i < math.min(14, sections.length); i++) {
     final size = wordExpression.allMatches(sections[i]).take(200).length;
@@ -25,6 +30,9 @@ int? openingSection(List<String> sections) {
     if (size == 0) {
       plates++;
     } else {
+      // Reflowable illustrations are represented by a text placeholder.
+      // Count them just like the original standalone front plates.
+      plates += '\uFFFC'.allMatches(sections[i]).length;
       short++;
       words += size;
     }
@@ -54,6 +62,7 @@ class Narration {
   final Int32List bases, starts, ends, times;
   final Uint8List rank;
   int at(int ms) => floorIndex(times.length, (i) => times[i] <= ms);
+  int openingWord = -1;
   Int32List evidence = Int32List(0);
 
   // Some linked files are excerpts. A short silent tail must not scroll
@@ -65,6 +74,11 @@ class Narration {
         ms >= selectedAt - 40 &&
         ms < selectedAt + 100)
       return selected;
+    if (selected < 0 &&
+        openingWord >= 0 &&
+        ms < times[openingWord] &&
+        (evidence.isEmpty || evidence.first >= openingWord))
+      return -1;
     var i = at(ms);
     if (i >= 0 && rank[i] >= 2) return i;
     final k = floorIndex(evidence.length, (j) => times[evidence[j]] <= ms);
@@ -86,6 +100,10 @@ class Narration {
       }
     }
     if (i < 0) return -1;
+    if (openingWord > origin && ms >= times[openingWord]) {
+      origin = openingWord;
+      start = times[origin];
+    }
     if (i < origin) return origin;
     if ((i - origin) * 105 > ms - start) return origin + (ms - start) ~/ 340;
     return i;
@@ -216,38 +234,49 @@ class Narration {
       // Use surrounding words to reattach after omissions, prefaces and
       // recognition errors. Common words alone never relocate the cursor.
       int cursor = -1, lastTime = 0;
-      for (final row in rows) {
-        if (row is! Map || row['start'] is! num) continue;
-        final words = row['words'] as List?;
-        final parts = words == null || words.isEmpty ? [row] : words;
-        final tokens = <(int, int, int, int)>[];
-        for (final word in parts) {
-          final matches = wordExpression
-              .allMatches((word['text'] ?? word['word'] ?? '').toString())
-              .toList();
-          final t = _ms(word['start'] ?? row['start']),
-              end = _ms(word['end'] ?? row['end']);
-          for (int j = 0; j < matches.length; j++) {
-            tokens.add((
-              _key(matches[j][0]!).hashCode,
-              t + math.max(0, end - t) * j ~/ matches.length,
-              word == row ||
-                      word['estimated'] == true ||
-                      word['start'] == null ||
-                      matches.length != 1
-                  ? 1
-                  : strength,
-              matches.length == 1 ? end : 0,
-            ));
+      // Only carry six words into the next decoder segment. Keeping the
+      // complete token list duplicates a large audiobook in memory.
+      final tokens = <(int, int, int, int)>[];
+      for (int ri = 0; ri <= rows.length; ri++) {
+        if (ri < rows.length) {
+          final row = rows[ri];
+          if (row is! Map || row['start'] is! num) continue;
+          final words = row['words'] as List?;
+          final parts = words == null || words.isEmpty ? [row] : words;
+          for (final word in parts) {
+            final matches = wordExpression
+                .allMatches((word['text'] ?? word['word'] ?? '').toString())
+                .toList();
+            final t = _ms(word['start'] ?? row['start']),
+                end = _ms(word['end'] ?? row['end']);
+            for (int j = 0; j < matches.length; j++) {
+              tokens.add((
+                _key(matches[j][0]!).hashCode,
+                t + math.max(0, end - t) * j ~/ matches.length,
+                word == row ||
+                        word['estimated'] == true ||
+                        word['start'] == null ||
+                        matches.length != 1
+                    ? 1
+                    : strength,
+                matches.length == 1 ? end : 0,
+              ));
+            }
           }
         }
-        for (int j = 0; j < tokens.length; j++) {
+        final ready = ri == rows.length
+            ? tokens.length
+            : math.max(0, tokens.length - 6);
+        for (int j = 0; j < ready; j++) {
           final (key, t, priority, end) = tokens[j];
           // A title, publisher credit or recognition error is not evidence
           // for a jump across chapters. Anchor each clip near the audio
           // clock, then follow its accepted words in reading order.
           final projected = duration > 0 ? t * count ~/ duration : t ~/ 370;
-          final target = cursor < 0 ? math.min(projected, t ~/ 130) : cursor;
+          final gap = math.max(0, t - lastTime);
+          final target = cursor < 0
+              ? math.min(projected, t ~/ 130)
+              : math.min(count - 1, cursor + (gap > 6000 ? gap ~/ 400 : 0));
           final span = cursor < 0
               ? math.max(1200, target ~/ 6)
               : math.max(128, math.max(0, t - lastTime) ~/ 120 + 64);
@@ -266,6 +295,7 @@ class Narration {
               h <= 6 && j + h < tokens.length && pos + h < count;
               h++
             ) {
+              if (tokens[j + h].$2 - tokens[j + h - 1].$2 > 3500) break;
               if (keys[pos + h] == tokens[j + h].$1) {
                 v++;
                 if (run == h) run++;
@@ -297,7 +327,7 @@ class Narration {
               consider(cursor + h);
             }
           }
-          if (score < 6) {
+          if (score < 8) {
             // Frequent words may occur thousands of times. Searching from
             // the end of the book alone misses their early occurrences.
             if (hi - lo < 3000) {
@@ -315,6 +345,7 @@ class Narration {
           cursor = best + 1;
           lastTime = t;
         }
+        if (ready > 0) tokens.removeRange(0, ready);
       }
     }
 
@@ -434,7 +465,9 @@ class Narration {
       prev = next;
     }
     if (spokenStart >= 0 && opening != null) {
+      index.openingWord = spokenStart;
       index._paceOpening(spokenStart, opening);
+      index._matchPauses(text, spokenStart, opening);
     }
     // Drop silent spans from the local interpolation clock. Never change
     // measured words, including when a decoder window overlaps another.
@@ -483,6 +516,67 @@ class Narration {
         if (rank[accepted[j]] >= 2) accepted[j],
     ]);
     return index;
+  }
+
+  // Match sentence and stanza boundaries to nearby sustained silences.
+  // This is a timing estimate, never a new recognized word. Redistribute
+  // only the interval since the last anchor and taper into the next cue.
+  void _matchPauses(String text, int first, List pauses) {
+    final breaks = <(int, int)>[];
+    for (final pair in pauses) {
+      if (pair is! List || pair.length != 2) continue;
+      final a = _ms(pair.first), b = _ms(pair.last);
+      if (b - a >= 650 && a >= times[first]) breaks.add((a, b));
+    }
+    if (breaks.length < 3) return;
+    final terminal = RegExp(r'[.!?…]');
+    int origin = first, offset = 0;
+    void adjust(int last, int shift) {
+      final span = times[last] - times[origin];
+      if (span <= 0) return;
+      for (int k = origin + 1; k < last; k++) {
+        times[k] +=
+            offset + ((shift - offset) * (times[k] - times[origin]) ~/ span);
+      }
+      times[origin] += offset;
+      origin = last;
+      offset = shift;
+    }
+
+    for (int i = first + 1; i < times.length; i++) {
+      if (rank[i] > 0 ||
+          times[i] > breaks.last.$2 + 180000 ||
+          i == times.length - 1) {
+        adjust(i, 0);
+        if (times[i] >= breaks.last.$2) break;
+        continue;
+      }
+      final gap = text.substring(ends[i - 1], starts[i]);
+      final paragraph = gap.contains('\n');
+      if (!paragraph && !terminal.hasMatch(gap)) continue;
+      final prediction = times[i] + offset;
+      final tolerance = math.min(2800, (times[i] - times[origin]) * .45);
+      int? best;
+      double cost = double.infinity;
+      for (final (start, end) in breaks) {
+        final delta = (end - prediction).abs();
+        if (start <= times[origin] + offset || delta > tolerance) continue;
+        final penalty =
+            delta - (end - start).clamp(0, 2000) * (paragraph ? .95 : .32);
+        if (penalty < cost) {
+          best = end;
+          cost = penalty;
+        }
+      }
+      if (best == null) continue;
+      int next = i + 1;
+      while (next < times.length - 1 &&
+          rank[next] == 0 &&
+          times[next] - times[i] < 10000)
+        next++;
+      if (times[next] <= best + 70 * (next - i)) continue;
+      adjust(i, best - times[i]);
+    }
   }
 
   // The narration can pause for several seconds between a part title,

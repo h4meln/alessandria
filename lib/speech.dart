@@ -23,6 +23,7 @@ class Speech {
   Future<dynamic> call(String action, Data b, [Data args = const {}]) =>
       s.platform('speech', {'action': action, 'id': b['id'], ...args});
   Future<void> start(Data b) async {
+    s.cancelUpdate();
     if (stopping != null) await stopping;
     if (book != null) {
       if (book != b) s.notice('Pause the current transcription first.');
@@ -43,7 +44,35 @@ class Speech {
     try {
       final src = await s.source(b);
       if (token != epoch) return;
-      if (await call('start', b, {'src': src, 'language': ''}) != true)
+      final lang = s.byId[b['link']]
+          ?.str('language')
+          .toLowerCase()
+          .split(RegExp('[-_]'))
+          .first;
+      final language =
+          const {
+            'it',
+            'fr',
+            'en',
+            'de',
+            'es',
+            'hi',
+            'pt',
+            'nl',
+            'ru',
+            'ja',
+            'zh',
+            'ko',
+            'pl',
+          }.contains(lang)
+          ? lang
+          : '';
+      if (await call('start', b, {
+            'src': src,
+            'language': language,
+            'center': s.sound == b ? b.number('time') : 0.0,
+          }) !=
+          true)
         throw StateError('Speech engine busy. Try again shortly.');
       b['transcriptionPaused'] = false;
       b['pendingTranscription'] = 'device';
@@ -153,6 +182,18 @@ class Speech {
   Future<void> refill(Data b, int token) async {
     if (clip != null) {
       final key = clip!;
+      if (priority != null &&
+          (priority! - b.number('time')).abs() > 14 &&
+          b.number('time') > through + 8) {
+        final current = b.number('time') + 6;
+        if (await call('retarget', b, {'clip': key, 'center': current}) ==
+                true &&
+            token == epoch) {
+          attempted.remove(priority! ~/ 16);
+          priority = current;
+          attempted.add(current ~/ 16);
+        }
+      }
       final result = await call('result', b, {'clip': key});
       if (token != epoch || result == null || result == '') return;
       await call('release', b, {'clip': key});
@@ -222,9 +263,17 @@ class Speech {
       }
       through = result.number('through');
       if (result.items('preview').isNotEmpty) {
-        final items = data.putIfAbsent('continuousTranscript', () => []);
-        if (cursor == 0) items.clear();
-        items.addAll(result.items('preview'));
+        final items =
+            data.putIfAbsent('continuousTranscript', () => []) as List;
+        // A resumed job replays its saved segments in multiple batches.
+        // Overwrite by cursor while keeping later evidence visible.
+        final incoming = result.items('preview');
+        final start = cursor.clamp(0, items.length);
+        items.replaceRange(
+          start,
+          math.min<int>(items.length, start + incoming.length),
+          incoming,
+        );
         cursor = result.integer('cursor');
         data['through'] = through;
         if (s.sound == b && !result.flag('more')) s.align();

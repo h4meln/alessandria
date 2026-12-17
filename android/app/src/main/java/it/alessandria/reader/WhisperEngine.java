@@ -229,7 +229,7 @@ final class WhisperEngine {
                 // Run at most one nearby repair per sequential chunk, using the
                 // same loaded model. The main decoder retains its exact position.
                 long consumed = window.processed - window.replay;
-                if (window.priority != null && consumed >= FIRST_WINDOW_SAMPLES && consumed >= window.nextPriority && window.priority.run(window.handle))
+                if (window.priority != null && consumed >= window.nextPriority && window.priority.run(window.handle))
                     window.nextPriority = consumed + WINDOW_SAMPLES;
                 if (!inputEnded) {
                     int index = decoder.dequeueInputBuffer(10000);

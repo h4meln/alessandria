@@ -219,82 +219,160 @@ class _Spine extends StatelessWidget {
   final double thickness;
   @override
   Widget build(BuildContext c) {
-    final id = b.str('id');
-    final style =
-        (int.tryParse(id.substring(math.max(0, id.length - 2)), radix: 16) ??
-            0) %
-        4;
-    final color = binding(b);
-    final size = math.min(15.0, thickness * .63);
+    final id = b.str('series').isEmpty ? b.str('id') : b.str('series');
+    // Keep a series together and use the same binding on both shelves.
+    final variant =
+        id.codeUnits.fold<int>(0, (n, x) => (n * 31 + x) & 0x7fffffff) % 6;
+    final color = binding(b), gilt = variant == 0 || variant == 3;
+    final size = math.min(17.0, thickness * .58);
+    final dark = Color.lerp(color, Colors.black, .56)!;
+    final paper = Color.lerp(color, const Color(0xfffff3d9), .91)!;
+    final ground = switch (variant) {
+      1 || 4 => paper,
+      2 => dark,
+      _ => color,
+    };
+    final ink = switch (variant) {
+      1 || 4 => dark,
+      _ =>
+        ground.computeLuminance() > .42
+            ? Colors.black87
+            : gilt
+            ? const Color(0xffffdfa1)
+            : Colors.white,
+    };
+    final title = b.str('title');
+    final byline = b.str('author', b.str('series'));
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: [
-            Color.lerp(Colors.black, color, .36)!,
-            Color.lerp(Colors.white, color, .74)!,
-            color,
-            Color.lerp(Colors.black, color, .45)!,
+            dark,
+            Color.lerp(ground, Colors.white, .24)!,
+            ground,
+            ground,
+            Color.lerp(ground, Colors.black, .34)!,
+            dark,
           ],
-          stops: const [0, .16, .4, 1],
+          stops: const [0, .12, .27, .68, .94, 1],
         ),
       ),
       child: RotatedBox(
         quarterTurns: flat ? 1 : 3,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            for (final x in [
-              9.0,
-              _bookHeight - 10,
-              if (style.isOdd) ...[14.0, _bookHeight - 15],
-            ])
-              Positioned(
-                left: x,
-                top: 0,
-                bottom: 0,
-                width: 1.2,
-                child: const ColoredBox(color: Color(0x99edd3a3)),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 17),
-              child: Row(
-                children: [
+        child: CustomPaint(
+          painter: _BindingTrim(variant, ink, color),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: variant == 4 ? 23 : 16),
+            child: Row(
+              children: [
+                if (variant != 3 || b.flag('favorite')) ...[
                   Icon(
                     b.flag('favorite')
                         ? Icons.star_rounded
                         : symbols[b['kind']] ?? Icons.menu_book_outlined,
-                    color: Colors.white70,
-                    size: size,
+                    color: ink,
+                    size: size * .85,
                   ),
                   const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      [
-                        b.str('series'),
-                        b.str('title'),
-                      ].where((v) => v.isNotEmpty).join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      textScaler: TextScaler.noScaling,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: size,
-                        fontFamily: style.isEven
-                            ? 'Instrument Serif'
-                            : 'DM Sans',
-                        height: 1.08,
-                      ),
-                    ),
-                  ),
                 ],
-              ),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        textScaler: TextScaler.noScaling,
+                        style: TextStyle(
+                          color: ink,
+                          letterSpacing: variant==2 || variant==4 ? .8 : null,
+                          fontSize: variant == 2 || variant == 4
+                              ? size * .73
+                              : size,
+                          fontFamily: variant == 1 || gilt
+                              ? 'Instrument Serif'
+                              : 'DM Sans',
+                          fontWeight: variant == 2 || variant == 5
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          fontStyle: variant == 1
+                              ? FontStyle.italic
+                              : FontStyle.normal,
+                          height: 1.04,
+                        ),
+                      ),
+                      if (thickness >= 35 && byline.isNotEmpty)
+                        Text(
+                          byline,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textScaler: TextScaler.noScaling,
+                          style: TextStyle(
+                            color: ink.withValues(alpha: .82),
+                            fontSize: 9,
+                            height: 1.16,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
+}
+
+class _BindingTrim extends CustomPainter {
+  const _BindingTrim(this.variant, this.ink, this.base);
+  final int variant;
+  final Color ink, base;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final h = size.height, w = size.width;
+    final paint = Paint()
+      ..color = ink.withValues(alpha: .69)
+      ..strokeWidth = 1;
+    for (final x in [9.0, w - 9]) {
+      if (variant == 4 || variant == 1) {
+        canvas.drawRect(
+          Rect.fromLTWH(x < 10 ? 0 : w - 12, 0, 12, h),
+          Paint()..color = base,
+        );
+      }
+      if (variant == 0 || variant == 3 || variant == 2) {
+        canvas.drawLine(Offset(x, 0), Offset(x, h), paint);
+        final inner = x + (x < 10 ? 3 : -3);
+        canvas.drawLine(Offset(inner, 0), Offset(inner, h), paint);
+      }
+      if (variant == 5) {
+        for (int i = 0; i < 4; i++)
+          canvas.drawCircle(Offset(x, h * (i + 1) / 5), 1.25, paint);
+      }
+    }
+    if (variant == 3) {
+      paint.style = PaintingStyle.stroke;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(14, 2, w - 28, h - 4),
+          const Radius.circular(4),
+        ),
+        paint,
+      );
+    }
+    if (variant == 4) {
+      for (final x in [17.0, w - 17])
+        canvas.drawCircle(Offset(x, h / 2), 2.6, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BindingTrim old) =>
+      old.variant != variant || ink != old.ink || base != old.base;
 }
 
 typedef ShelfSlot = ({Data book, Rect bounds, bool flat, bool lean});

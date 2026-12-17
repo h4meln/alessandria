@@ -38,7 +38,7 @@ final class ReaderSession {
     };
     private ReaderSession(Context app){
         this.app=app;
-        HandlerThread thread=new HandlerThread("audiobook-clock");
+        HandlerThread thread=new HandlerThread("audiobook-clock",android.os.Process.THREAD_PRIORITY_DISPLAY);
         thread.start();
         worker=new Handler(thread.getLooper());
     }
@@ -68,6 +68,8 @@ final class ReaderSession {
         main.post(()->{MainActivity a=owner;if(a!=null)a.emit("clock",value);});
     }
     private void notifyPlayer(){
+        // Unblock the reader before issuing any notification binder calls.
+        signal();
         main.post(()->{
             if(running && !retained){
                 retained=true;
@@ -76,7 +78,6 @@ final class ReaderSession {
                 catch(RuntimeException blocked){retained=false;PlaybackService.owner=null;}
             }else if(PlaybackService.current!=null)PlaybackService.current.refresh();
         });
-        signal();
     }
     private void release(){
         save();
@@ -161,7 +162,13 @@ final class ReaderSession {
                         if(ready){player.pause();if(!seeking)playbackPosition=player.getCurrentPosition();}
                         running=false;save();break;
                     case "seek":seek(value);break;
-                    case "word":seek(value);play();break;
+                    case "word":
+                        seek(value);
+                        if(!running)play();
+                        // The completion callback publishes the new position
+                        // to Android. Avoid two notification rebuilds per seek.
+                        if(seeking && retained){signal();return;}
+                        break;
                     case "back":seek(playbackPosition-15000);break;
                     case "forward":seek(playbackPosition+15000);break;
                     case "speed":

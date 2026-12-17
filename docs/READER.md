@@ -1,0 +1,29 @@
+# Alessandria on Android
+
+## Add a book or audiobook
+
+Choose **Add books**. A connected folder lets Alessandria open books in place. Keep the originals in that folder and keep its Android permission. **Settings → Data and storage** controls whether new folder imports are copied. For files picked individually, enable **Link individual files** to keep their originals in place too. Archives and image sets can require local copies.
+
+Open a title to read. Tap the left or right edge, or swipe, to turn a page. Manga can reverse the direction. Tap the middle for controls. Use the text icon for size, line spacing and margins. **Auto** uses the reading font in **Settings → Customize**. Tap a footnote reference to open the note. For annotations, each drawing tool remembers its own size.
+
+## Listen and read
+
+Link the audiobook and ebook from the book details. Double-tap a word to seek and play. The solid highlight uses recognized, imported or corrected timing. A lighter highlight with a dotted underline is an estimate. Different editions and omitted passages can cause drift. Manually turning a page suspends following. Double-tap a word to start following again.
+
+**Automatic transcription** controls whether linked work starts or resumes automatically. Use the player or activity list to pause work already running. A long recording can stay below 0.1% for some time. The elapsed time shows while the recognizer starts. Recognition runs on the device and can be slower than playback.
+
+## Free up storage
+
+**Settings → Data and storage → Storage on this device** shows app files separately from the APK. Linked originals live outside this total. Imported audio often accounts for the largest part of app data.
+
+* **Imports** shows copies and linked titles. For a single local copy, pick its identical original file and confirm the change. The original must remain accessible. Alessandria keeps the existing title, annotations and resume position.
+* **Clear temporary files** clears unused working copies of linked books. It leaves recordings, annotations, completed transcripts and the previous library intact.
+* **Checkpoints** lists partial recognition work. Pause a running job before removing its checkpoint. Removing one discards partial progress for that title. The next transcription starts from the beginning.
+
+Avoid clearing Android app data or uninstalling to free space. Either action can erase private books and annotations.
+
+## Appearance and updates
+
+Open **Settings → Customize → Themes** to choose system, light, dark or OLED, a palette and contrast. The palette with the eyedropper accepts a six-digit RGB color. The language selector sets the app locale. Some reader commands and messages are still in English.
+
+Install this APK once over an older version. **Settings → Updates** can check GitHub on launch or resume when the library is idle. Automatic checks run at most daily. Disable prereleases to follow stable releases. **Check now** checks and installs an available upgrade. Grant Android permission to install updates from Alessandria if prompted. Android may still ask for confirmation. There is no separate download to manage. If installation fails, keep the current app installed and check free space, connectivity and Android permissions.

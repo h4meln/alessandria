@@ -7,157 +7,434 @@ Widget toggle(Session s, String key, String title, {String? info}) =>
       value: s.prefs.flag(key),
       onChanged: (v) => s.setPref(key, v),
     );
-void settings(BuildContext context, Session s) => sheet(context, 'Settings', (
-  c,
-) {
-  final p = s.prefs;
-  final depth = p.integer('depth', 3);
-  final selected = p.items('formats');
-  return [
-    eyebrow('Appearance'),
-    SegmentedButton<String>(
-      showSelectedIcon: false,
-      segments: [
-        for (final option in {
-          'Light': Icons.light_mode_outlined,
-          'Dark': Icons.dark_mode_outlined,
-          'OLED': Icons.brightness_1_outlined,
-          'System': Icons.phone_android,
-        }.entries)
-          ButtonSegment(
-            value: option.key,
-            label: FittedBox(child: Text(option.key)),
-            tooltip: option.key,
-          ),
-      ],
-      selected: {p.str('brightness', 'System')},
-      onSelectionChanged: (v) => s.setPref('brightness', v.first),
-    ),
-    const SizedBox(height: 12),
-    Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        for (final entry in palettes.entries)
-          Tooltip(
-            message: entry.key,
-            child: IconButton.filled(
-              style: IconButton.styleFrom(
-                backgroundColor: entry.value.$1,
-                foregroundColor: Colors.white,
-                minimumSize: const Size(44, 44),
-              ),
-              icon: Icon(
-                entry.key == p.str('palette', 'Salvia')
-                    ? Icons.check_rounded
-                    : Icons.circle,
-                size: 18,
-                color: entry.value.$3,
-              ),
-              onPressed: () => s.setPref('palette', entry.key),
-            ),
-          ),
-      ],
-    ),
-    eyebrow('Reading'),
-    group(c, [
-      toggle(s, 'whitePage', 'White reading pages'),
-      toggle(s, 'night', 'Warm night colors'),
-      toggle(s, 'resume', 'Open last book at launch'),
-      toggle(s, 'rtl', 'Read manga right to left'),
-      toggle(s, 'stylus', 'Draw with stylus only'),
-    ]),
-    eyebrow('Library'),
-    group(c, [
-      if (s is NativeSession)
-        tile(
-          Icons.storage_outlined,
-          'Storage on this device',
-          () => storageSheet(c, s),
-          info: 'See local files, saved transcripts and old library data.',
-          end: const Icon(Icons.chevron_right),
-        ),
-      toggle(
+void settings(BuildContext context, Session s) => _page(
+  context,
+  s,
+  'Settings',
+  (c) => [
+    _cluster(s, [
+      _row(
+        c,
         s,
-        'copyFolderBooks',
-        'Keep local copies of new folder books',
-        info: 'Leave off to save space and read from the original folder.',
+        Icons.palette_outlined,
+        'Customize',
+        () => customize(c, s),
+        primary: true,
+        info:
+            _paletteName(c, s) +
+            ' · ' +
+            tr(c, s.prefs.str('brightness', 'System')),
       ),
-      tile(
+    ], pill: true),
+    _cluster(s, [
+      _row(
+        c,
+        s,
+        Icons.language,
+        'Language',
+        () => languages(c, s),
+        info: _languages[s.prefs['locale']]?.$1 ?? 'System language',
+      ),
+      _row(c, s, Icons.data_usage, 'Data and storage', () => _data(c, s)),
+      _row(
+        c,
+        s,
+        Icons.system_update_rounded,
+        'Updates',
+        () => _updates(c, s),
+        info: 'Alessandria ' + s.update.value.str('version'),
+      ),
+    ]),
+    _cluster(s, [
+      _switch(c, s, Icons.history, 'resume', 'Open last book at launch'),
+      _switch(
+        c,
+        s,
+        Icons.light_mode_outlined,
+        'whitePage',
+        'White reading pages',
+      ),
+      _switch(c, s, Icons.nightlight_outlined, 'night', 'Warm night colors'),
+      _switch(c, s, Icons.menu_book, 'rtl', 'Read manga right to left'),
+      _switch(c, s, Icons.draw_outlined, 'stylus', 'Draw with stylus only'),
+    ]),
+    _cluster(s, [
+      _row(
+        c,
+        s,
         Icons.folder_copy_outlined,
         'Folders and tags',
         () => organize(c, s),
-        end: const Icon(Icons.chevron_right),
       ),
-      ListTile(
-        title: const Text('Nested ZIP depth'),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            action(
-              'Decrease',
-              Icons.remove,
-              depth <= 0 ? null : () => s.setPref('depth', depth - 1),
-            ),
-            Text('$depth'),
-            action(
-              'Increase',
-              Icons.add,
-              depth >= 8 ? null : () => s.setPref('depth', depth + 1),
+      _row(c, s, Icons.info_outline, 'About', () => _about(c, s)),
+      _row(c, s, Icons.forum_outlined, 'Contact', () => _contact(c, s)),
+    ]),
+  ],
+);
+Widget _link(
+  BuildContext c,
+  Session s,
+  IconData icon,
+  String name,
+  String link, {
+  String? info,
+}) => _row(
+  c,
+  s,
+  icon,
+  name,
+  () => s.send('external', value: sourcesUrl + link),
+  info: info,
+  end: Icon(Icons.open_in_new, color: colors(c).primary),
+);
+void _about(BuildContext context, Session s) => _page(
+  context,
+  s,
+  'About',
+  (c) => [
+    _cluster(s, [
+      _row(c, s, Icons.auto_stories, 'Alessandria', null, primary: true),
+    ], pill: true),
+    _cluster(s, [
+      _row(
+        c,
+        s,
+        Icons.settings,
+        'Build type',
+        null,
+        info: kReleaseMode
+            ? 'RELEASE'
+            : kProfileMode
+            ? 'PROFILE'
+            : 'DEBUG',
+      ),
+      _row(
+        c,
+        s,
+        Icons.info_outline,
+        'Version',
+        () => _updates(c, s),
+        info: s.update.value.str('version'),
+      ),
+    ]),
+    _cluster(s, [
+      _row(c, s, Icons.code, 'Developer', null, info: 'h4meln'),
+      _row(
+        c,
+        s,
+        Icons.article_outlined,
+        'Open-source licenses',
+        () => showLicensePage(
+          context: c,
+          applicationName: 'Alessandria',
+          applicationVersion: s.update.value.str('version'),
+        ),
+      ),
+      _link(c, s, Icons.source_outlined, 'Source code', '', info: 'GitHub'),
+    ]),
+    _cluster(s, [
+      _link(
+        c,
+        s,
+        Icons.menu_book,
+        'User guide',
+        '/blob/codex/native-flutter-reader/docs/READER.md',
+      ),
+      _row(
+        c,
+        s,
+        Icons.privacy_tip_outlined,
+        'Privacy',
+        () => sheet(
+          c,
+          tr(c, 'Privacy'),
+          (ctx) => [
+            Text(
+              Localizations.localeOf(ctx).languageCode == 'it'
+                  ? 'Libri, annotazioni e riconoscimento vocale restano sul dispositivo. I controlli degli aggiornamenti contattano GitHub. Puoi disattivarli in Impostazioni. I link esterni si aprono nel browser.'
+                  : 'Books, annotations and speech recognition stay on this device. Update checks contact GitHub. You can turn them off in Settings. External links open in your browser.',
             ),
           ],
         ),
       ),
+      _row(
+        c,
+        s,
+        Icons.share_outlined,
+        'Share',
+        () => s.send('share', value: sourcesUrl),
+      ),
     ]),
-    eyebrow('Import formats'),
-    Wrap(
-      spacing: 6,
-      children: [
-        for (final format in s.library.items('formats'))
-          FilterChip(
-            label: Text(format[2]),
-            selected: selected.contains(format.first),
-            onSelected: (on) {
-              final next = selected.toList();
-              if (on) {
-                next.add(format.first);
-              } else {
-                next.remove(format.first);
-              }
-              s.setPref('formats', next);
-            },
+  ],
+);
+void _contact(BuildContext context, Session s) => _page(
+  context,
+  s,
+  'Contact',
+  (c) => [
+    _cluster(s, [
+      _link(
+        c,
+        s,
+        Icons.lightbulb_outline,
+        'Suggest a feature',
+        '/issues/new?title=Feature%20request%20-%20',
+        info: 'GitHub Issues',
+      ),
+      _link(
+        c,
+        s,
+        Icons.bug_report_outlined,
+        'Report a bug',
+        '/issues/new?title=Bug%20-%20',
+        info: 'GitHub Issues',
+      ),
+    ]),
+    _cluster(s, [
+      _link(
+        c,
+        s,
+        Icons.forum_outlined,
+        'Contact',
+        '/issues',
+        info: 'h4meln / alessandria',
+      ),
+    ]),
+  ],
+);
+void _updates(BuildContext context, Session s) =>
+    _page(context, s, 'Updates', (c) {
+      final busy = s.update.value.flag('busy');
+      return [
+        _cluster(s, [
+          _switch(
+            c,
+            s,
+            Icons.update,
+            'automaticUpdates',
+            'Automatic updates',
+            fallback: true,
+            info: tr(c, 'Check on launch and install when Android allows it'),
           ),
-      ],
-    ),
-    eyebrow('Updates'),
-    group(c, [
-      tile(
-        Icons.system_update_alt,
-        'Manage in Obtainium',
-        () => s.send('obtainium'),
-        info: 'Choose stable releases or include prereleases in Obtainium. Alessandria does not download updates.',
+          _switch(
+            c,
+            s,
+            Icons.science_outlined,
+            'prereleases',
+            'Include prereleases',
+            fallback: true,
+          ),
+        ]),
+        _cluster(s, [
+          _row(
+            c,
+            s,
+            Icons.install_mobile,
+            'Check now',
+            busy ? null : () => s.send('checkUpdate'),
+            info: s.update.value.str(
+              'message',
+              'Alessandria ' + s.update.value.str('version'),
+            ),
+          ),
+          if (s.update.value.flag('permission'))
+            _row(
+              c,
+              s,
+              Icons.verified_user_outlined,
+              'Allow updates',
+              () => s.send('updatePermission'),
+            ),
+        ]),
+        if (busy) const LinearProgressIndicator(),
+      ];
+    });
+void _data(BuildContext context, Session s) =>
+    _page(context, s, 'Data and storage', (c) {
+      final p = s.prefs,
+          depth = p.integer('depth', 3),
+          selected = p.items('formats');
+      return [
+        if (s is NativeSession)
+          _cluster(s, [
+            _row(
+              c,
+              s,
+              Icons.storage_outlined,
+              'Storage on this device',
+              () => storageSheet(c, s),
+              info: 'Books, audio, models and saved positions',
+            ),
+            _row(
+              c,
+              s,
+              Icons.file_copy_outlined,
+              'Imports',
+              () => _imports(c, s),
+              info: 'Review local copies and linked titles',
+            ),
+            _row(c, s, Icons.mic_none, 'Checkpoints', () => _checkpoints(c, s)),
+            _row(
+              c,
+              s,
+              Icons.cleaning_services_outlined,
+              'Clear temporary files',
+              () => _clean(s),
+            ),
+          ]),
+        _cluster(s, [
+          _switch(
+            c,
+            s,
+            Icons.copy_all_outlined,
+            'copyFolderBooks',
+            'Keep local copies of new folder books',
+            info: 'Leave off to read from the original folder.',
+          ),
+          _switch(
+            c,
+            s,
+            Icons.link,
+            'linkFiles',
+            'Link individual files',
+            info: 'Read single files from their original location. Archives and image sets are copied.',
+          ),
+          _switch(
+            c,
+            s,
+            Icons.transcribe,
+            'autoSpeech',
+            'Automatic transcription',
+            fallback: true,
+            info: 'Start or resume recognition with a linked audiobook.',
+          ),
+          _row(
+            c,
+            s,
+            Icons.folder_copy_outlined,
+            'Folders and tags',
+            () => organize(c, s),
+          ),
+        ]),
+        ListTile(
+          title: Text(tr(c, 'Nested ZIP depth')),
+          trailing: Text('$depth'),
+        ),
+        Scrub(depth.toDouble(), 0, 8, 8, (v) => s.setPref('depth', v.round())),
+        eyebrow(tr(c, 'Import formats')),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final format in s.library.items('formats'))
+              FilterChip(
+                label: Text(format[2]),
+                selected: selected.contains(format.first),
+                onSelected: (on) {
+                  final next = selected.toList();
+                  if (on) {
+                    next.add(format.first);
+                  } else {
+                    next.remove(format.first);
+                  }
+                  s.setPref('formats', next);
+                },
+              ),
+          ],
+        ),
+      ];
+    });
+
+Future<void> _clean(NativeSession s) async {
+  if (s.importing || s.reading) {
+    s.notice('Close the book and let imports finish first.');
+    return;
+  }
+  if (!await s.confirmAction(
+    'Clear temporary files?',
+    'Remove unused reading copies from the cache. Saved books, annotations and transcriptions will stay in place.',
+    'Clear',
+  ))
+    return;
+  if (s.importing || s.reading) return;
+  final bytes = await s.platform('cleanCache') as int;
+  PaintingBinding.instance.imageCache.clear();
+  s.notice('Freed ' + storageAmount(bytes));
+}
+
+void _checkpoints(BuildContext context, NativeSession s) {
+  var report = s.platform('checkpoints');
+  _page(
+    context,
+    s,
+    'Checkpoints',
+    (c) => [
+      Text(
+        tr(
+          c,
+          'Paused jobs can resume from their checkpoint. Removing a checkpoint restarts recognition from the beginning.',
+        ),
       ),
-      tile(Icons.copy_outlined, 'Copy repository link', () async {
-        await Clipboard.setData(
-          const ClipboardData(text: 'https://github.com/h4meln/alessandria'),
-        );
-        if (c.mounted)
-          ScaffoldMessenger.of(c).showSnackBar(
-            const SnackBar(content: Text('Repository link copied')),
-          );
-      }, info: 'Alessandria ' + s.update.value.str('version')),
-    ]),
-    TextButton(
-      onPressed: () => showLicensePage(
-        context: c,
-        applicationName: 'Alessandria',
-        applicationVersion: s.update.value.str('version'),
+      const SizedBox(height: 16),
+      FutureBuilder<dynamic>(
+        future: report,
+        builder: (ctx, snap) {
+          if (snap.hasError) return const Text('Storage details unavailable.');
+          if (!snap.hasData) return const LinearProgressIndicator();
+          final sizes = Map<String, int>.from(snap.data);
+          if (sizes.isEmpty) return const Text('No saved checkpoints.');
+          return _cluster(s, [
+            for (final e in sizes.entries)
+              _row(
+                ctx,
+                s,
+                Icons.graphic_eq,
+                s.byId[e.key]?.str('title') ?? e.key,
+                null,
+                info: storageAmount(e.value),
+                end: s.speech.book?['id'] == e.key
+                    ? action('Pause', Icons.pause, () async {
+                        await s.speech.stop();
+                        report = s.platform('checkpoints');
+                        s.announce();
+                      })
+                    : action(
+                        'Remove checkpoint',
+                        Icons.delete_outline,
+                        () async {
+                          if (!await s.confirmAction(
+                            'Remove checkpoint?',
+                            'The next transcription of this title will start from the beginning. Your book, listening position and annotations will stay in place.',
+                            'Remove',
+                          ))
+                            return;
+                          if (s.speech.book?['id'] == e.key) return;
+                          final b = s.byId[e.key];
+                          if (await s.platform('removeCheckpoint', {
+                                'id': e.key,
+                              }) !=
+                              true) {
+                            s.notice('Checkpoint still in use.');
+                            return;
+                          }
+                          if (b != null && !b.flag('transcriptComplete')) {
+                            b['transcriptionPaused'] = true;
+                            final record = await s.stateOf(b);
+                            record.remove('continuousTranscript');
+                            record.remove('through');
+                            await s.store.record(b, record);
+                            await s.store.save();
+                          }
+                          report = s.platform('checkpoints');
+                          s.announce();
+                        },
+                      ),
+              ),
+          ]);
+        },
       ),
-      child: const Text('Open-source licenses'),
-    ),
-  ];
-}, listen: s);
+    ],
+  );
+}
 
 void activity(BuildContext context, Session s) => sheet(context, 'Activity', (
   c,
@@ -316,4 +593,140 @@ void storageSheet(BuildContext context, NativeSession session) {
       ),
     ],
   );
+}
+
+bool _linkedSource(Data b) =>
+    b['folderFile'] != null || b['uri'] != null || b.items('uris').isNotEmpty;
+Future<List<(Data, int)>> _importSizes(NativeSession s) async {
+  final list = <(Data, int)>[];
+  for (final b in s.books.toList()) {
+    int bytes = 0;
+    if (!_linkedSource(b)) {
+      for (int i = 0; i < math.max(1, b.integer('parts')); i++) {
+        final file = s.store.file(b.str('id') + '.$i');
+        if (await file.exists()) bytes += await file.length();
+      }
+    }
+    list.add((b, bytes));
+  }
+  return list..sort((a, b) => b.$2.compareTo(a.$2));
+}
+
+void _imports(BuildContext context, NativeSession s) {
+  var report = _importSizes(s);
+  _page(
+    context,
+    s,
+    'Imports',
+    (c) => [
+      Text(
+        tr(
+          c,
+          'Choose a local copy to link its original file. Alessandria checks that both files match before removing its copy.',
+        ),
+      ),
+      const SizedBox(height: 16),
+      FutureBuilder<List<(Data, int)>>(
+        future: report,
+        builder: (ctx, snap) {
+          if (snap.hasError) return const Text('Storage details unavailable.');
+          if (!snap.hasData) return const LinearProgressIndicator();
+          final rows = snap.data!;
+          if (rows.isEmpty) return const Text('No imports.');
+          return SizedBox(
+            height: MediaQuery.sizeOf(c).height * .65,
+            child: ListView.builder(
+              primary: false,
+              itemCount: rows.length,
+              itemBuilder: (context, index) {
+                final (b, bytes) = rows[index];
+                final linked = _linkedSource(b);
+                final canLink =
+                    !linked &&
+                    bytes > 0 &&
+                    b.integer('parts', 1) == 1 &&
+                    !b.flag('loose');
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 3),
+                  child: ClipRRect(
+                    borderRadius: _corners(
+                      s.prefs.number('radius', 32),
+                      index,
+                      rows.length,
+                    ),
+                    child: _row(
+                      c,
+                      s,
+                      linked ? Icons.link : Icons.description_outlined,
+                      b.str('title'),
+                      canLink
+                          ? () async {
+                              try {
+                                if (await _linkOriginal(s, b, bytes)) {
+                                  report = _importSizes(s);
+                                  s.announce();
+                                }
+                              } catch (e) {
+                                s.notice('Could not link the file. $e');
+                              }
+                            }
+                          : null,
+                      info: linked
+                          ? 'Linked to original'
+                          : storageAmount(bytes),
+                    ),
+                  ),
+                );
+              },
+            ),
+          );
+        },
+      ),
+    ],
+  );
+}
+
+Future<bool> _linkOriginal(NativeSession s, Data b, int bytes) async {
+  bool idle() =>
+      s.byId[b['id']] == b &&
+      !s.importing &&
+      !s.reading &&
+      b != s.sound &&
+      b != s.speech.book;
+  if (!idle()) {
+    s.notice('Stop playback, transcription and imports first.');
+    return false;
+  }
+  final item = (await s.pick('*/*')).firstOrNull;
+  if (item == null || !idle()) return false;
+  final name = b.str('id') + '.0';
+  if (await s.platform('retainSource', {'id': name, 'src': item['uri']}) !=
+      true) {
+    s.notice('The files differ. Your local copy is unchanged.');
+    return false;
+  }
+  if (!idle() ||
+      !await s.confirmAction(
+        'Use original file?',
+        b.str('title') +
+            ' matches ' +
+            item.str('name') +
+            '. Remove only the private copy (' +
+            storageAmount(bytes) +
+            ')? Keep the original in place to continue reading.',
+        'Link and free space',
+      ) ||
+      !idle())
+    return false;
+  b['uri'] = item['uri'];
+  try {
+    await s.store.save();
+  } catch (_) {
+    b.remove('uri');
+    rethrow;
+  }
+  // Persist the replacement and its Android permission before deleting
+  // the redundant media file. Preserve the same record, cover and ID.
+  await s.store.file(name).delete();
+  return true;
 }

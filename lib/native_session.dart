@@ -87,13 +87,73 @@ class NativeSession extends Session with WidgetsBindingObserver {
 
   @override
   void setPref(String key, dynamic value) {
+    if (key == 'automaticUpdates' || key == 'prereleases') {
+      cancelUpdate();
+      prefs.remove('updatedAt');
+    }
     prefs[key] = value;
     changed();
+  }
+
+  bool requestedPermission = false, disposed = false;
+  void cancelUpdate() {
+    if (update.value.flag('busy')) unawaited(platform('cancelUpdate'));
+  }
+
+  Future<void> checkUpdate({bool manual = false}) async {
+    if (disposed || !ready || update.value.flag('busy')) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (!manual &&
+        (prefs['automaticUpdates'] != true ||
+            now - prefs.integer('updatedAt') < 86400000))
+      return;
+    if (reading || sound != null || importing || speech.book != null) {
+      if (manual)
+        notice(
+          'Stop playback, transcription and imports before installing an update.',
+        );
+      return;
+    }
+    final version = update.value.str('version');
+    update.value = {
+      'version': version,
+      'busy': true,
+      'message': 'Checking GitHub…',
+    };
+    try {
+      final response = Map<String, dynamic>.from(
+        await platform('checkUpdate', {
+          'manual': manual,
+          'previews': prefs['prereleases'] != false,
+        }),
+      );
+      if (disposed) return;
+      update.value = {'version': version, ...response};
+      if (!manual &&
+          response['available'] != null &&
+          response.flag('permission'))
+        notice(response.str('message'));
+      prefs['updatedAt'] = now;
+      await store.save();
+    } catch (e) {
+      if (!disposed)
+        update.value = {
+          'version': version,
+          'message': e is PlatformException
+              ? e.message ?? 'Update failed'
+              : 'Could not check GitHub',
+        };
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
     visible = lifecycle == AppLifecycleState.resumed;
+    if (visible && ready) {
+      final retry = requestedPermission;
+      requestedPermission = false;
+      unawaited(checkUpdate(manual: retry));
+    }
     if (!visible && ready) {
       store.save();
       if (sound != null) media('save');
@@ -108,10 +168,12 @@ class NativeSession extends Session with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    disposed = true;
     generation++;
     WidgetsBinding.instance.removeObserver(this);
     ticker?.cancel();
     savePage?.cancel();
+    inkSave?.cancel();
     speech.dispose();
     doc?.dispose();
     highlight.dispose();
@@ -147,6 +209,12 @@ class NativeSession extends Session with WidgetsBindingObserver {
   @override
   Future<void> receive(MethodCall event) async {
     switch (event.method) {
+      case 'updateResult':
+        update.value = {
+          'version': update.value['version'],
+          'message': event.arguments,
+        };
+        notice(event.arguments.toString());
       case 'error':
         notice(event.arguments.toString());
         ticker?.cancel();
@@ -198,6 +266,13 @@ class NativeSession extends Session with WidgetsBindingObserver {
   void syncTime() {
     final track = timing;
     if (track == null || !linked || !following) return;
+    // Keep an unspoken copyright page still while the first pause map is
+    // decoded. Explicit seeks and measured words always remain available.
+    if (readingOpening &&
+        sample < 28000 &&
+        pinned < 0 &&
+        track.evidence.isEmpty)
+      return;
     final extra = audio.value.flag('paused')
         ? 0
         : (elapsed.elapsedMilliseconds.clamp(0, 320) *
@@ -274,7 +349,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
 
   bool aligning = false, again = false;
   List? openingPauses;
+  bool readingOpening = false;
   Future<void> readOpening(Data audioBook, int token) async {
+    final saved = soundState['openingPauses'];
+    if (saved is List && saved.isNotEmpty) {
+      openingPauses = saved;
+      return;
+    }
+    readingOpening = true;
     try {
       final src = await source(audioBook);
       if (token != generation) return;
@@ -283,10 +365,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
       final list = jsonDecode(raw) as List;
       if (list.isEmpty) return;
       openingPauses = list;
+      soundState['openingPauses'] = list;
       align();
+      await store.record(audioBook, soundState);
     } catch (_) {
       // Some providers do not allow an independent extractor. Playback
       // and the continuous recognizer must still operate normally.
+    } finally {
+      if (token == generation && openingPauses == null) readingOpening = false;
     }
   }
 
@@ -299,18 +385,20 @@ class NativeSession extends Session with WidgetsBindingObserver {
     aligning = true;
     final token = generation;
     try {
+      final opening = openingPauses;
       final index = await buildNarration(
         doc!.sections.map((s) => s.text).toList(),
         (sound!.number('duration') * 1000).round(),
         segments,
         {
           ...?soundState['ebookLink'] as Data?,
-          if (openingPauses != null) 'openingPauses': openingPauses,
+          if (opening != null) 'openingPauses': opening,
         },
         soundState.items('recognizedClips'),
       );
       if (token != generation || !linked) return;
       timing = index;
+      if (opening != null) readingOpening = false;
       if (!audio.value.flag('seeking')) {
         highlight.value = -1;
         syncTime();
@@ -334,6 +422,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
         ? selected
         : books.where((b) => b['link'] == selected['id']).firstOrNull;
     final b = byId[selected['link']] ?? selected;
+    cancelUpdate();
     final linkedBook = a != null && b != a;
     clearDocument();
     reader = {
@@ -421,6 +510,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       await changed();
       if (token != generation) return;
       if (a != null &&
+          prefs['autoSpeech'] != false &&
           !a.flag('transcriptionPaused') &&
           !a.flag('transcriptComplete') &&
           (a['pendingTranscription'] == 'device' ||
@@ -438,6 +528,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
   void clearDocument() {
     _pointerWindow.stop();
     openingPauses = null;
+    readingOpening = false;
     pinned = -1;
     ticker?.cancel();
     ticker = null;
@@ -472,6 +563,29 @@ class NativeSession extends Session with WidgetsBindingObserver {
           parts.length == 1 ? 0 : int.tryParse(parts.last) ?? 0,
         ) ??
         n;
+  }
+
+  Timer? inkSave;
+  void pageTap(double fraction) {
+    if (reader.integer('count') > 1 && (fraction < .2 || fraction > .8)) {
+      turnPage(fraction > .8);
+    } else {
+      send('chrome', value: !reader.flag('chrome'));
+    }
+  }
+
+  void swipe(double distance, double speed) {
+    if (distance.abs() >= 26 || speed.abs() > 150)
+      turnPage((distance.abs() >= 26 ? distance : speed) < 0);
+  }
+
+  void turnPage(bool right) {
+    if (reader['tool'] != 'read') return;
+    final step = reader['layout'] == 'spread' ? 2 : 1;
+    final target =
+        reader.integer('page') + (right != reader.flag('rtl') ? step : -step);
+    if (target >= reader.integer('count')) return;
+    jump(target);
   }
 
   void jump(
@@ -535,11 +649,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
     switch (op) {
       case 'confirm':
         confirms.remove(id)?.complete(value == true);
-      case 'obtainium':
-        if (await platform(op) != true) {
-          await Clipboard.setData(const ClipboardData(text: sourcesUrl));
-          notice('Repository copied. Add it in Obtainium.');
-        }
+      case 'external':
+      case 'share':
+        await platform(op, {'src': value});
+      case 'checkUpdate':
+        await checkUpdate(manual: true);
+      case 'updatePermission':
+        requestedPermission = true;
+        await platform(op);
       case 'open':
         await open(byId[id]!);
       case 'close':
@@ -670,10 +787,22 @@ class NativeSession extends Session with WidgetsBindingObserver {
         await store.save();
       case 'tool':
         reader['tool'] = value;
+        reader['width'] = prefs.number('width_$value', 4);
+        reader['color'] = prefs.str(
+          'color_$value',
+          value == 'marker' ? '#ffcd42' : '#b64f34',
+        );
         announce();
       case 'ink':
-        reader.addAll(Map<String, dynamic>.from(value));
+        final changes = Map<String, dynamic>.from(value);
+        reader.addAll(changes);
+        for (final key in ['width', 'color']) {
+          if (changes.containsKey(key))
+            prefs[key + '_' + reader.str('tool')] = changes[key];
+        }
         announce();
+        inkSave?.cancel();
+        inkSave = Timer(const Duration(milliseconds: 200), store.save);
       case 'undo':
         final n = doc!.pages[reader.integer('page')].section;
         final strokes = state['ink']['$n'] as List?;

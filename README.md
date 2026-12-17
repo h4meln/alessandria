@@ -8,7 +8,7 @@ Use 64-bit ARM or x86 Android 10 or later. Get the APK from [GitHub Releases](ht
 
 **First upgrade from 0.5.0 or earlier** — Keep the app open during the one-time transfer. A separate, temporary Android process uses System WebView to read the old local IndexedDB origin. It copies imported files, annotations, edits, positions and folder references to app storage and exits. Leave enough free storage for another copy of files imported into the old app. Books linked to folders keep their existing permissions. The old database remains intact. Fresh installs and subsequent launches use Flutter directly.
 
-**Updates** — Open **Settings → Updates → Manage in Obtainium** to add the project or open its entry. You can also copy the repository link. Choose automatic checking and prereleases in Obtainium. The Android reader has no internet permission and performs no update checks or APK downloads itself.
+**Updates** — Open **Settings → Updates** for automatic checks, prereleases and manual installation. This version checks GitHub when the library is idle, at most once per day automatically. Android may require permission to install an update and may show a confirmation. Files are staged in private cache and verified against the release SHA‑256, installed package, version and signing certificate. Books and speech stay local. See the [reader guide](docs/READER.md).
 
 For a Windows build, install Flutter 3.50.3 with Dart 3.14, Android SDK Platform 36, Build Tools 36.1.0, NDK 28.2.13676358 and CMake 3.22.1. Set `ANDROID_HOME`, `FLUTTER_ROOT` and `JAVA_HOME` (JDK 17 or later). The included wrapper uses Gradle 9.5. With Node.js 20 or later and npm installed, run from the project root.
 

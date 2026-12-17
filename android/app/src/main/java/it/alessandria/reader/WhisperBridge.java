@@ -157,6 +157,18 @@ final class WhisperBridge {
     }
 
     synchronized boolean startDocument(String id, android.net.Uri document, String language, String backend) {
+        // The language participates in the checkpoint identity. Keep the
+        // saved choice even when a newly linked EPUB now supplies a hint.
+        if (validId(id) && checkpointFile(id).isFile()) {
+            try (java.io.InputStream in = new java.io.FileInputStream(checkpointFile(id))) {
+                byte[] header = new byte[64];
+                int n = in.read(header);
+                if (n > 0) {
+                    String line = new String(header, 0, n, java.nio.charset.StandardCharsets.UTF_8).split("\n",2)[0];
+                    if (line.matches("1:[0-9-]+:[a-z]{0,8}")) language = line.substring(line.lastIndexOf(':')+1);
+                }
+            } catch (IOException ignored) {return false;}
+        }
         return startSourceWindow(id, document, language, backend, Double.NaN, 0, null);
     }
 
@@ -295,6 +307,14 @@ final class WhisperBridge {
         return true;
     }
 
+    synchronized boolean retarget(String book,String id,double center) {
+        Job current=matching(book);
+        if(current==null || current.priority==null || current.priority.started ||
+            !current.priority.id.equals(id) || !Double.isFinite(center) || center<0) return false;
+        current.priority=new PriorityClip(id,center,null);
+        return true;
+    }
+
     @JavascriptInterface public synchronized String priorityResult(String book, String id) {
         Job current = matching(book);
         if (current == null || current.priority == null || !current.priority.id.equals(id)) return "{}";
@@ -428,6 +448,10 @@ final class WhisperBridge {
 
     private File checkpointFile(String id) {
         return new File(context.getFilesDir(), "whisper-checkpoint-" + id + ".jsonl");
+    }
+
+    synchronized boolean removeCheckpoint(String id) {
+        return validId(id) && matching(id)==null && checkpointFile(id).delete();
     }
 
     @JavascriptInterface public synchronized void acknowledge(String id) {

@@ -19,20 +19,46 @@ const symbols = {
   'folder': Icons.folder_outlined,
   'recent': Icons.history,
 };
+Color customSeed(Data prefs) => Color(prefs.integer('custom', 0xff244d40));
 ThemeData themeFor(Data prefs, bool dark) {
   final p = palettes[prefs['palette']] ?? palettes.values.first;
+  final custom = prefs['palette'] == 'Custom color';
+  final contrast = switch (prefs['contrast']) {
+    'High' => 1.0,
+    'Medium' => .5,
+    _ => 0.0,
+  };
+  final lagoon = dark && prefs['palette'] == 'Laguna' && contrast == 0;
   final scheme = ColorScheme.fromSeed(
-    seedColor: p.$1,
+    seedColor: custom ? customSeed(prefs) : p.$1,
+    contrastLevel: contrast,
     brightness: dark ? Brightness.dark : Brightness.light,
   );
   final colors = scheme.copyWith(
-    primary: dark ? scheme.primary : p.$1,
+    primary: lagoon
+        ? const Color(0xff80d5d2)
+        : (dark || custom || contrast > 0)
+        ? scheme.primary
+        : p.$1,
+    onPrimary: lagoon ? const Color(0xff003737) : null,
+    surfaceContainer: lagoon ? const Color(0xff1b2221) : null,
+    secondaryContainer: lagoon ? const Color(0xff324b4a) : null,
+    tertiaryContainer: lagoon ? const Color(0xff334860) : null,
     surface: dark
-        ? (prefs['brightness'] == 'OLED' ? Colors.black : scheme.surface)
+        ? (prefs['brightness'] == 'OLED'
+              ? Colors.black
+              : lagoon
+              ? const Color(0xff0d1413)
+              : scheme.surface)
+        : custom || contrast > 0
+        ? scheme.surface
         : p.$2,
   );
   return ThemeData(
     useMaterial3: true,
+    visualDensity: prefs.flag('compact')
+        ? VisualDensity.compact
+        : VisualDensity.standard,
     colorScheme: colors,
     scaffoldBackgroundColor: colors.surface,
     fontFamily: 'DM Sans',

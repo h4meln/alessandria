@@ -107,16 +107,26 @@ class _TransportState extends State<Transport> {
                   ),
               ],
             ),
-          Slider(
-            value: pos.toDouble(),
-            max: math.max(1.0, length),
-            label: clock(pos),
-            semanticFormatterCallback: clock,
-            onChanged: length <= 0 ? null : (v) => setState(() => preview = v),
-            onChangeEnd: (v) {
-              s.send('seek', value: v);
-              setState(() => preview = null);
-            },
+          SliderTheme(
+            data: SliderTheme.of(c).copyWith(
+              trackHeight: 4,
+              trackShape: _AudioWave(
+                MediaQuery.disableAnimationsOf(c) ? 0 : a.number('time') % 1,
+              ),
+            ),
+            child: Slider(
+              value: pos.toDouble(),
+              max: math.max(1.0, length),
+              label: clock(pos),
+              semanticFormatterCallback: clock,
+              onChanged: length <= 0
+                  ? null
+                  : (v) => setState(() => preview = v),
+              onChangeEnd: (v) {
+                s.send('seek', value: v);
+                setState(() => preview = null);
+              },
+            ),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -498,6 +508,77 @@ class _TranscriptState extends State<Transcript> {
                   ),
               ],
             ),
+    );
+  }
+}
+
+// Keep Material's hit testing, focus, thumb, inactive track and stop.
+// Phase is driven by the existing playback clock, with no second ticker.
+class _AudioWave extends GappedSliderTrackShape {
+  const _AudioWave(this.phase);
+  final double phase;
+  @override
+  void paint(
+    PaintingContext context,
+    Offset offset, {
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required Animation<double> enableAnimation,
+    required TextDirection textDirection,
+    required Offset thumbCenter,
+    Offset? secondaryOffset,
+    bool isDiscrete = false,
+    bool isEnabled = false,
+    double additionalActiveTrackHeight = 2,
+  }) {
+    super.paint(
+      context,
+      offset,
+      parentBox: parentBox,
+      sliderTheme: sliderTheme.copyWith(
+        activeTrackColor: Colors.transparent,
+        disabledActiveTrackColor: Colors.transparent,
+      ),
+      enableAnimation: enableAnimation,
+      textDirection: textDirection,
+      thumbCenter: thumbCenter,
+      secondaryOffset: secondaryOffset,
+      isDiscrete: isDiscrete,
+      isEnabled: isEnabled,
+    );
+    final rect = getPreferredRect(
+      parentBox: parentBox,
+      offset: offset,
+      sliderTheme: sliderTheme,
+      isEnabled: isEnabled,
+      isDiscrete: isDiscrete,
+    );
+    final rtl = textDirection == TextDirection.rtl, dir = rtl ? -1.0 : 1.0;
+    final start = rtl ? rect.right - 2 : rect.left + 2;
+    final length =
+        (thumbCenter.dx - start) * dir - (sliderTheme.trackGap ?? 6) - 2;
+    if (length <= 0) return;
+    final wave = ui.Path()..moveTo(start, rect.center.dy);
+    for (double x = 1; x < length; x += 1.5) {
+      final fade = math.min(1.0, math.min(x, length - x) / 7);
+      wave.lineTo(
+        start + dir * x,
+        rect.center.dy + 3.1 * fade * math.sin(2 * math.pi * (x / 24 - phase)),
+      );
+    }
+    wave.lineTo(start + dir * length, rect.center.dy);
+    context.canvas.drawPath(
+      wave,
+      Paint()
+        ..color = Color.lerp(
+          sliderTheme.disabledActiveTrackColor,
+          sliderTheme.activeTrackColor,
+          enableAnimation.value,
+        )!
+        ..strokeWidth = 4
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke,
     );
   }
 }

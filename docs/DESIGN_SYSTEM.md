@@ -1,5 +1,13 @@
 # Reader and library design
 
+## Android 0.6.2
+
+The Android interface uses Flutter Material 3. Theme seeds, contrast and surface roles live in lib/design.dart. The settings routes in lib/preferences.dart use a shared group shape, selectable density and font previews. Standard Material sliders own gestures, semantics and the thumb. The audio slider paints a wave on its played track using the playback clock. Other progress indicators show work completion. A dotted underline marks estimated speech. Solid highlights indicate matched or corrected words.
+
+The original instrument drawings are packaged as small raster assets. Binding styles are shared between the flat shelf and 3D models. See [the reader guide](READER.md) for user controls.
+
+## Earlier browser design
+
 The dark reader uses Material Web icon buttons, sliders and progress indicators. Shared icons and accessible names live in `reader/src/interface.js`. Reader controls use connected page-navigation buttons, a separate reading-tools group and a compact linked-audio transport. The standalone player shares the play, pause and directional 15-second skip controls. On narrow screens, the page-layout selector stays with the reading tools.
 
 The shelf uses rigid CSS faces and a saved viewpoint. The flat-list view supports keyboard navigation. The shelf visual regression suite includes five reference widths. The reader and player were also checked at 360, 600, 840, 1200 and 1600 CSS pixels, including functional standalone playback and skip checks on the narrowest layout. Real-device DUNE testing uses the Xiaomi 24091RPADG.

@@ -1,5 +1,24 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.2 pre-release
+
+The local live probe used the supplied Italian Dune EPUB and corresponding single MP3 (201,665 extracted words, about 20.5 hours of audio). Each run used a new book ID and started with no transcript. The Android x86_64 emulator had two cores and 1.93 GiB of RAM. Android MediaPlayer and CPU Whisper tiny Q5_1 ran together, with one inference thread. A separate low-memory helper reserved up to 768 MiB. No input files or raw device logs are distributed.
+
+The initial inline-image change broke the opening detector by replacing whole-page illustrations with placeholders. That run was rejected. With the detector corrected, the provisional opening was at 18.62 s. The repeat ran for 130.2 s, including five seeks to estimated words and a review of a recognized word. The first 12 s of continuous transcription and one priority clip were available during playback. Recognition fell behind real time.
+
+| Observation | Result |
+|---|---|
+| Highlight samples | 303 on the expected page, 0 off page, 21 using recognized timings |
+| Seek dispatch after second release | 0–1 ms |
+| Player acknowledgement | 6 of 6, median 61 ms, range 26–220 ms |
+| RAM available to Android | Minimum 310 MiB |
+| Reader PSS | Median 271 MiB, peak 286 MiB, peak swap PSS 117 MiB |
+| Absolute clock difference on locally matched samples | Median 450 ms across 180 overlaps, maximum 4.38 s |
+
+The comparison uses archived recognition windows with unique four-word matches. These are comparison points, not human-verified word onsets. Different runs visit different subsets. The previous 0.6.1 probe had a median 2.57 s difference across 324 overlaps and 293 MiB peak PSS. The rejected run under heavier host contention had 412 ms median acknowledgement and an 816 ms maximum. Do not extrapolate these short runs to physical speaker latency, an entire book or an older ARM phone.
+
+The probe precedes the final change that caches the pause map and holds automatic highlighting during its initial decode. The release APK was installed over 0.6.1 with the same signer on an empty test library. The Italian theme, language, storage and update pages were checked there. The GitHub check returned the current-version state. Installation from a future release still requires a newer signed asset and Android approval where requested.
+
 ## Reader 0.4.168 playback and progress
 
 The Android 16 x86_64 emulator had two cores, 2,976 MiB RAM and a 192 MiB app heap growth limit. The bundled Whisper tiny Q5_1 CPU backend ran on one background thread. The test paired a 10,000-word synthetic filler text and two identical spoken passages with a 22-second, 16 kHz mono WAV. Windows speech synthesis generated the same 16 English words at 0 and 12 seconds.

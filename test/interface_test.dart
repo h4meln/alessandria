@@ -139,13 +139,66 @@ void main() {
     expect(find.text('Canti'), findsWidgets);
     await t.tap(find.byTooltip('Settings'));
     await t.pumpAndSettle();
+    await t.tap(find.text('Customize'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Themes'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Dark'));
     await t.pumpAndSettle();
     expect(sent.last['value'], {'brightness': 'Dark'});
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Open last book at launch'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Open last book at launch'));
     await t.pumpAndSettle();
     expect(sent.last['value'], {'resume': true});
   });
+  testWidgets(
+    'Italian customization, OLED contrast and per-device controls survive navigation',
+    (t) async {
+      await load(t);
+      Future<void> tap(Finder item) async {
+        await t.ensureVisible(item);
+        await t.pumpAndSettle();
+        await t.tap(item);
+        await t.pumpAndSettle();
+      }
+
+      Future<void> back() async {
+        await t.tap(find.byType(BackButton));
+        await t.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('Settings'));
+      await tap(find.text('Language'));
+      await tap(find.text('Italiano'));
+      expect(s.prefs['locale'], 'it');
+      await back();
+      await tap(find.text('Personalizza'));
+      await tap(find.text('Modalità compatta'));
+      expect(s.prefs.flag('compact'), true);
+      await tap(find.text('Carattere di lettura'));
+      await tap(find.text('Instrument Serif'));
+      expect(s.prefs['bookFont'], 'Instrument Serif');
+      await tap(find.text('Temi'));
+      await tap(find.byTooltip('Laguna'));
+      await tap(find.text('OLED'));
+      await tap(find.text('Alto'));
+      expect(themeFor(s.prefs, true).scaffoldBackgroundColor, Colors.black);
+      expect(s.prefs['contrast'], 'High');
+      await back();
+      expect(find.text('Laguna · OLED'), findsOneWidget);
+      await back();
+      await tap(find.text('Aggiornamenti'));
+      await tap(find.text('Aggiornamenti automatici'));
+      expect(s.prefs['automaticUpdates'], false);
+      await tap(find.text('Includi versioni preliminari'));
+      expect(s.prefs['prereleases'], false);
+    },
+  );
   testWidgets('linked play sends one immediate toggle and page stays mounted', (
     t,
   ) async {

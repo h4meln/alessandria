@@ -25,6 +25,7 @@ part 'book_model.dart';
 part 'library.dart';
 part 'organize.dart';
 part 'settings.dart';
+part 'preferences.dart';
 part 'reader.dart';
 part 'audio.dart';
 part 'native_session.dart';
@@ -61,7 +62,7 @@ class _AppState extends State<Alessandria> {
   final nav = GlobalKey<NavigatorState>();
   final messages = GlobalKey<ScaffoldMessengerState>();
   bool? fullscreen;
-  (String, String)? paletteKey;
+  Object? paletteKey;
   late ThemeData light, dark;
 
   @override
@@ -143,13 +144,24 @@ class _AppState extends State<Alessandria> {
     listenable: s,
     builder: (_, _) {
       final mode = s.prefs.str('brightness', 'System');
-      final key = (s.prefs.str('palette', 'Salvia'), mode);
+      final key = (
+        s.prefs.str('palette', 'Salvia'),
+        mode,
+        s.prefs['custom'],
+        s.prefs['contrast'],
+        s.prefs['compact'],
+      );
       if (key != paletteKey) {
         paletteKey = key;
         light = themeFor(s.prefs, false);
         dark = themeFor(s.prefs, true);
       }
       return MaterialApp(
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        supportedLocales: _languages.keys.map(_locale),
+        locale: _languages.containsKey(s.prefs['locale'])
+            ? _locale(s.prefs.str('locale'))
+            : null,
         title: 'Alessandria',
         debugShowCheckedModeBanner: false,
         navigatorKey: nav,

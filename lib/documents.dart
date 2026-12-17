@@ -56,7 +56,14 @@ class Section {
   final String text;
   final List<Json> styles;
   final String? image;
-  Section(this.text, {this.styles = const [], this.image});
+  final double imageFraction;
+  String? language;
+  Section(
+    this.text, {
+    this.styles = const [],
+    this.image,
+    this.imageFraction = 1,
+  });
 }
 
 List<Section> plain(String value) {
@@ -132,6 +139,7 @@ class EpubPackage {
     for (final pair in {
       'title': 'title',
       'creator': 'author',
+      'language': 'language',
       'publisher': 'publisher',
       'date': 'year',
     }.entries) {
@@ -157,7 +165,7 @@ class EpubPackage {
     return result;
   }
 
-  List<Section> chapters({bool legacy = false}) {
+  List<Section> chapters({bool legacy = false, bool enhanced = true}) {
     final result = <Section>[];
     for (final n in nodes(package, 'itemref')) {
       final name = items[n.getAttribute('idref')];
@@ -174,9 +182,20 @@ class EpubPackage {
         if (!href.contains('#')) return null;
         final file = _resolve(name, href);
         if (file.isEmpty || archive.findFile(file) == null) return null;
-        final fragment = Uri.decodeComponent(href.split('#').last);
+        final ref = Uri.tryParse(href);
+        if (ref == null || ref.fragment.isEmpty) return null;
+        final fragment = Uri.decodeComponent(ref.fragment);
         final explicit =
-            anchor.outerHtml.contains('noteref') ||
+            RegExp(
+              r'noteref|footnote|endnote|nota|foot-link',
+              caseSensitive: false,
+            ).hasMatch(anchor.outerHtml) ||
+            RegExp(r'^[\[(]?\s*[\d*†‡]+\s*[\])]?$')
+                .hasMatch(anchor.text.trim()) ||
+            RegExp(
+              r'notes?|notas?|endnotes?',
+              caseSensitive: false,
+            ).hasMatch(file.split('/').last) ||
             anchor.parent?.localName == 'sup' ||
             anchor.querySelector('sup') != null ||
             RegExp(
@@ -188,12 +207,19 @@ class EpubPackage {
           file,
           () => html.parse(_read(archive, file)),
         );
-        var target = source.getElementById(fragment);
+        var target =
+            source.getElementById(fragment) ??
+            source
+                .querySelectorAll('a[name]')
+                .where((e) => e.attributes['name'] == fragment)
+                .firstOrNull;
         if (target == null) return null;
         while (target!.parent != null &&
             ['span', 'a', 'sup'].contains(target.localName)) {
           target = target.parent;
         }
+        if (target.localName == 'body' || target.localName == 'html')
+          return null;
         if (!explicit &&
             !['li', 'aside'].contains(target.localName) &&
             !target.outerHtml.contains('footnote'))
@@ -202,7 +228,9 @@ class EpubPackage {
         for (final el in copy.querySelectorAll(
           'script,style,[role=doc-backlink],a[href]',
         )) {
-          if (el.localName != 'a' || el.outerHtml.contains('backlink'))
+          if (el.localName != 'a' ||
+              el.outerHtml.contains('backlink') ||
+              RegExp(r'^[↩↵↑⤴]+$').hasMatch(el.text.trim()))
             el.remove();
         }
         final paragraphs = copy.querySelectorAll('p');
@@ -213,12 +241,24 @@ class EpubPackage {
       }
 
       result.addAll(
-        chapter(doc, css.join('\n'), note, (href) {
-          final file = _resolve(name, href);
-          return archive.findFile(file) != null ? file : null;
-        }, legacy: legacy),
+        chapter(
+          doc,
+          css.join('\n'),
+          note,
+          (href) {
+            final file = _resolve(name, href);
+            return archive.findFile(file) != null ? file : null;
+          },
+          legacy: legacy,
+          enhanced: enhanced && !legacy,
+        ),
       );
     }
+    if (result.isNotEmpty)
+      result.first.language = nodes(
+        package,
+        'language',
+      ).firstOrNull?.innerText.trim();
     return result;
   }
 }
@@ -229,6 +269,7 @@ List<Section> chapter(
   String? Function(dom.Element) lookup,
   String? Function(String) image, {
   bool legacy = false,
+  bool enhanced = true,
 }) {
   const blocks = {
     'address',
@@ -270,7 +311,29 @@ List<Section> chapter(
     'v',
   };
   final output = <Section>[];
-  final styled = <dom.Element>{};
+  final styled = <dom.Element>{},
+      preLines = <dom.Element>{},
+      emphasis = <dom.Element>{},
+      heavy = <dom.Element>{};
+  if (enhanced) {
+    for (final rule in RegExp(
+      r'([^{}]+)\{([^{}]*)\}',
+    ).allMatches(css.replaceAll(RegExp(r'/\*.*?\*/', dotAll: true), ''))) {
+      final declaration = rule[2]!.toLowerCase();
+      void apply(String pattern, Set<dom.Element> group) {
+        if (!RegExp(pattern).hasMatch(declaration)) return;
+        try {
+          group.addAll(doc.querySelectorAll(rule[1]!.trim()));
+        } catch (_) {}
+      }
+
+      apply(r'white-space\s*:\s*pre', preLines);
+      apply(r'font-style\s*:\s*(italic|oblique)', emphasis);
+      apply(r'font-weight\s*:\s*(bold|[6-9]00)', heavy);
+    }
+  }
+  final prose = doc.body?.text.trim().isNotEmpty == true;
+  final spaces = RegExp(r'[ \t\r\n\f]+');
   for (final rule in RegExp(
     r'([^{}]+)\{[^{}]*display\s*:\s*block\b[^{}]*\}',
     caseSensitive: false,
@@ -319,7 +382,16 @@ List<Section> chapter(
   void walk(dom.Node node, Json style) {
     if (node is dom.Text) {
       final start = run.length;
-      run.write(node.data);
+      var value = node.data;
+      if (enhanced && style['pre'] != true) {
+        value = value.replaceAll(spaces, ' ');
+        if (value.startsWith(' ') &&
+            (run.isEmpty ||
+                run.toString().endsWith(' ') ||
+                run.toString().endsWith('\n')))
+          value = value.substring(1);
+      }
+      run.write(value);
       if (style.isNotEmpty)
         inline.add({...style, 'start': start, 'end': run.length});
       return;
@@ -331,30 +403,98 @@ List<Section> chapter(
       return;
     }
     if (tag == 'img' || tag == 'image') {
-      paragraph();
       final source = image(
         node.attributes['src'] ??
             node.attributes['href'] ??
             node.attributes['xlink:href'] ??
             '',
       );
-      if (source != null) {
-        flush();
-        output.add(Section('', image: source));
+      final width =
+          node.attributes['width'] ??
+          RegExp(r'width\s*:\s*([\d.]+%?)')
+              .firstMatch(node.attributes['style'] ?? '')?[1] ??
+          '';
+      final fraction = width.endsWith('%')
+          ? ((double.tryParse(width.replaceAll('%', '')) ?? 100) / 100).clamp(
+              .05,
+              1.0,
+            )
+          : 1.0;
+      final pixels = double.tryParse(width.replaceAll('px', ''));
+      final small =
+          enhanced &&
+          (node.parent?.localName == 'p' || node.parent?.localName == 'span') &&
+          node.parent!.text.trim().isNotEmpty;
+      if (source != null && enhanced && prose) {
+        if (!small) paragraph();
+        inline.add({
+          'image': source,
+          'width': pixels,
+          'fraction': fraction,
+          'inline': small,
+          'start': run.length,
+          'end': run.length + 1,
+        });
+        run.write('\uFFFC');
+        if (!small) paragraph();
+      } else {
+        paragraph();
+        if (source != null) {
+          flush();
+          output.add(Section('', image: source, imageFraction: fraction));
+        } else if (enhanced) {
+          run.write(node.attributes['alt'] ?? '');
+        }
       }
       return;
     }
+    final attributes =
+        (node.className +
+                ' ' +
+                (node.attributes['role'] ?? '') +
+                ' ' +
+                (node.attributes['epub:type'] ?? ''))
+            .toLowerCase();
+    final line =
+        enhanced &&
+        (tag == 'v' ||
+            RegExp(r'(^|[\s_-])(line|verso|verse|lyric|riga)\d*($|[\s_-])')
+                .hasMatch(attributes));
     final block =
         !legacy &&
-        (blocks.contains(tag) ||
+        (line ||
+            blocks.contains(tag) ||
             styled.contains(node) ||
             node.classes.contains('line') ||
             RegExp(r'display\s*:\s*block')
                 .hasMatch(node.attributes['style'] ?? ''));
-    if (block) paragraph();
+    if (block && !line) paragraph();
+    if (line && run.isNotEmpty && !run.toString().endsWith('\n'))
+      run.write('\n');
+    final heading =
+        tag == 'h1' ||
+        RegExp(
+          r'(^|[\s_-])(title|titolo|chapter-title|chaptertitle|tit1)\d*($|[\s_-])',
+        ).hasMatch(attributes);
+    final sub =
+        tag == 'h2' ||
+        tag == 'h3' ||
+        RegExp(r'subtitle|sotto.?titolo|subhead').hasMatch(attributes);
     final note = tag == 'a' ? lookup(node) : null;
     final next = <String, dynamic>{
       ...style,
+      if (enhanced && (heading || sub)) 'scale': sub ? 1.19 : 1.55,
+      if (enhanced && (heading || sub || heavy.contains(node))) 'bold': true,
+      if (enhanced &&
+          (preLines.contains(node) ||
+              tag == 'pre' ||
+              RegExp(r'white-space\s*:\s*pre')
+                  .hasMatch(node.attributes['style'] ?? '')))
+        'pre': true,
+      if (enhanced &&
+          (emphasis.contains(node) ||
+              RegExp('lyrics|song|canto|epigraph|poem').hasMatch(attributes)))
+        'italic': true,
       if ([
             'i',
             'em',
@@ -374,7 +514,9 @@ List<Section> chapter(
     for (final child in node.nodes) {
       walk(child, next);
     }
-    if (block) paragraph();
+    if (block && !line) paragraph();
+    if (line && run.isNotEmpty && !run.toString().endsWith('\n'))
+      run.write('\n');
   }
 
   if (legacy) {
@@ -392,10 +534,18 @@ List<Section> chapter(
   return output.isEmpty ? [Section(doc.body?.text.trim() ?? '')] : output;
 }
 
-List<Section> readDocument(String file, String name, bool legacy) {
+List<Section> readDocument(
+  String file,
+  String name,
+  bool legacy, [
+  bool enhanced = true,
+]) {
   final e = ext(name);
   if (e == 'epub')
-    return withZip(file, (zip) => EpubPackage(zip).chapters(legacy: legacy));
+    return withZip(
+      file,
+      (zip) => EpubPackage(zip).chapters(legacy: legacy, enhanced: enhanced),
+    );
   if (['docx', 'odt', 'pptx', 'fb3'].contains(e)) {
     return withZip(file, (zip) {
       final names =

@@ -55,6 +55,9 @@ public final class PlaybackService extends Service {
         }
     }
 
+    private String shownTitle;
+    private long shownDuration;
+    private boolean shownPlaying;
     void refresh() {
         ReaderSession session = owner;
         handler.removeCallbacks(idle);
@@ -65,7 +68,8 @@ public final class PlaybackService extends Service {
             return;
         }
         boolean playing = session.playing();
-        media.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, session.playbackTitle)
+        boolean metadataChanged=!session.playbackTitle.equals(shownTitle) || shownDuration!=session.playbackDuration;
+        if(metadataChanged)media.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, session.playbackTitle)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, session.playbackDuration).build());
         media.setPlaybackState(new PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
@@ -73,6 +77,13 @@ public final class PlaybackService extends Service {
                 | PlaybackState.ACTION_SKIP_TO_NEXT)
             .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
                 session.playbackPosition, playing ? session.speed : 0f).build());
+        if(!metadataChanged && playing==shownPlaying){
+            if(!playing)handler.postDelayed(idle,120000);
+            return;
+        }
+        shownTitle=session.playbackTitle;
+        shownDuration=session.playbackDuration;
+        shownPlaying=playing;
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
         media.setSessionActivity(open);

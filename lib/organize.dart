@@ -73,10 +73,17 @@ void importSheet(BuildContext context, Session s) => sheet(
   'Add to library',
   (c) => [
     group(c, [
-      tile(Icons.upload_file_outlined, 'Choose files', () {
-        Navigator.pop(c);
-        s.send('files');
-      }, info: 'Saves a private copy of each file in the app.'),
+      tile(
+        Icons.upload_file_outlined,
+        'Choose files',
+        () {
+          Navigator.pop(c);
+          s.send('files');
+        },
+        info: s.prefs.flag('linkFiles')
+            ? 'Reads single files from their original location.'
+            : 'Saves a private copy of each file in the app.',
+      ),
       tile(
         Icons.create_new_folder_outlined,
         'Connect a folder',

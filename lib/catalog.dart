@@ -111,7 +111,8 @@ extension Catalog on NativeSession {
       }.entries) {
         prefs.putIfAbsent(entry.key, () => entry.value);
       }
-      prefs.remove('automaticUpdates');
+      prefs.putIfAbsent('automaticUpdates', () => true);
+      prefs.putIfAbsent('prereleases', () => true);
       update.value = {'version': await platform('version')};
       jobs.value = saved.rows('history').toList();
       rebuildLibrary();
@@ -126,7 +127,11 @@ extension Catalog on NativeSession {
                 !b.flag('transcriptionPaused'),
           )
           .firstOrNull;
-      if (pending != null && speech.book == null) await speech.start(pending);
+      if (pending != null &&
+          speech.book == null &&
+          prefs['autoSpeech'] != false)
+        await speech.start(pending);
+      if (!reading && speech.book == null) unawaited(checkUpdate());
     } catch (e) {
       startupError =
           'Could not open your library. The old files are still intact.\n$e';
@@ -249,6 +254,7 @@ extension Catalog on NativeSession {
 
   Future<void> importItems(String op, String? id) async {
     if (importing) return;
+    cancelUpdate();
     importing = true;
     cancelImport = false;
     final operation = uniqueId();
@@ -359,8 +365,18 @@ extension Catalog on NativeSession {
             b['pageCount'] = files.length;
             b['loose'] = true;
           }
-          if (folder != null &&
-              !prefs.flag('copyFolderBooks') &&
+          final linkFile =
+              folder == null &&
+              prefs.flag('linkFiles') &&
+              files.length == 1 &&
+              kind != 'archive';
+          if (linkFile &&
+              await platform('retainSource', {'src': item['uri']}) != true) {
+            throw StateError(
+              'This document cannot be linked. Import it as a copy.',
+            );
+          }
+          if ((folder != null && !prefs.flag('copyFolderBooks') || linkFile) &&
               kind != 'archive') {
             if (item['group'] != null) {
               b['uris'] = files.map((f) => f.str('uri')).toList();

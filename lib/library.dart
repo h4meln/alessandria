@@ -196,7 +196,11 @@ class _LibraryState extends State<LibraryScreen> {
               ),
             ),
           ),
-          action('Settings', Icons.tune_rounded, () => settings(context, s)),
+          action(
+            tr(context, 'Settings'),
+            Icons.tune_rounded,
+            () => settings(context, s),
+          ),
           const SizedBox(width: 8),
         ],
       ),
@@ -240,7 +244,7 @@ class _LibraryState extends State<LibraryScreen> {
                           FilledButton.icon(
                             onPressed: () => s.send('files'),
                             icon: const Icon(Icons.add),
-                            label: const Text('Add books'),
+                            label: Text(tr(context, 'Add books')),
                           ),
                           OutlinedButton.icon(
                             onPressed: () => s.send('folder'),
@@ -636,51 +640,11 @@ class Shelves extends StatelessWidget {
                           child: Container(
                             height: 174.0 - (b.str('title').length % 5) * 4,
                             width: weight(b),
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 10,
-                              horizontal: 5,
-                            ),
+                            clipBehavior: Clip.antiAlias,
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(4),
-                              gradient: LinearGradient(
-                                colors: [
-                                  Colors.black54,
-                                  binding(b),
-                                  Color.lerp(binding(b), Colors.white, .15)!,
-                                  binding(b),
-                                  Colors.black45,
-                                ],
-                                stops: const [0, .08, .28, .84, 1],
-                              ),
                             ),
-                            child: Column(
-                              children: [
-                                Icon(
-                                  b.flag('favorite')
-                                      ? Icons.star_rounded
-                                      : symbols[b['kind']] ??
-                                            Icons.menu_book_outlined,
-                                  size: 16,
-                                  color: Colors.white70,
-                                ),
-                                const SizedBox(height: 6),
-                                Expanded(
-                                  child: RotatedBox(
-                                    quarterTurns: 3,
-                                    child: Center(
-                                      child: Text(
-                                        b.str('title'),
-                                        style: serif(18)
-                                            .copyWith(color: Colors.white),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const Divider(height: 5, color: Colors.white60),
-                              ],
-                            ),
+                            child: _Spine(b, weight(b), false),
                           ),
                         ),
                       ),
@@ -689,9 +653,25 @@ class Shelves extends StatelessWidget {
               ),
             ),
             Container(
-              height: 7,
+              height: 9,
               decoration: BoxDecoration(
-                color: colors(c).outlineVariant,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    colors(c).outline,
+                    colors(c).outlineVariant,
+                    colors(c).surfaceContainerHigh,
+                  ],
+                  stops: const [0, .32, 1],
+                ),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Colors.black26,
+                    offset: Offset(0, 3),
+                    blurRadius: 5,
+                  ),
+                ],
                 borderRadius: BorderRadius.circular(4),
               ),
             ),
