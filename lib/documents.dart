@@ -52,15 +52,79 @@ String? fileKind(String name) {
   return null;
 }
 
+// A paragraph is a range in the unchanged book text. Layout never edits
+// that string because bookmarks, annotation ranges and narration share it.
+class BookParagraph {
+  const BookParagraph(this.start, this.end, this.format, {this.space = 0});
+  final int start, end;
+  final ParagraphFormat format;
+  final double space;
+}
+
+class ParagraphFormat {
+  const ParagraphFormat({
+    this.align = 'start',
+    this.indent = 0,
+    this.left = 0,
+    this.right = 0,
+    this.before = 0,
+    this.after = 0,
+    this.verse = false,
+  });
+  final String align;
+  final double indent, left, right, before, after;
+  final bool verse;
+}
+
+// Bound publisher dimensions relative to the reader's chosen text size.
+final _length = RegExp(r'^(-?(?:\d+(?:\.\d*)?|\.\d+))(em|rem|px|pt|%)?$');
+double? _ems(String? value) {
+  final m = value == null ? null : _length.firstMatch(value);
+  if (m == null) return null;
+  final n = double.tryParse(m[1]!);
+  if (n == null || !n.isFinite) return null;
+  return switch (m[2]) {
+    'px' => n / 16,
+    'pt' => n / 12,
+    '%' => n / 100,
+    _ => n,
+  };
+}
+
+final _declarations = RegExp(
+  r'(?:^|;)\s*(text-align|text-indent|font-size|width|margin(?:-left|-right|-top|-bottom)?)\s*:\s*([^;!]+)',
+);
+Map<String, String> _typeRules(String css) {
+  final values = <String, String>{};
+  for (final m in _declarations.allMatches(css)) {
+    final prop = m[1]!, value = m[2]!.trim();
+    if (prop != 'margin') {
+      values[prop] = value;
+      continue;
+    }
+    final sides = value.split(RegExp(r'\s+'));
+    if (sides.isEmpty || sides.length > 4) continue;
+    values['margin-top'] = sides.first;
+    values['margin-right'] = sides.length > 1 ? sides[1] : sides[0];
+    values['margin-bottom'] = sides.length > 2 ? sides[2] : sides[0];
+    values['margin-left'] = sides.length == 4
+        ? sides.last
+        : values['margin-right']!;
+  }
+  return values;
+}
+
 class Section {
   final String text;
   final List<Json> styles;
+  final List<BookParagraph> paragraphs;
   final String? image;
   final double imageFraction;
   String? language;
   Section(
     this.text, {
     this.styles = const [],
+    this.paragraphs = const [],
     this.image,
     this.imageFraction = 1,
   });
@@ -311,6 +375,7 @@ List<Section> chapter(
     'v',
   };
   final output = <Section>[];
+  final typography = <dom.Element, Map<String, String>>{};
   final styled = <dom.Element>{},
       preLines = <dom.Element>{},
       emphasis = <dom.Element>{},
@@ -330,6 +395,19 @@ List<Section> chapter(
       apply(r'white-space\s*:\s*pre', preLines);
       apply(r'font-style\s*:\s*(italic|oblique)', emphasis);
       apply(r'font-weight\s*:\s*(bold|[6-9]00)', heavy);
+      final properties = _typeRules(declaration);
+      if (properties.isNotEmpty) {
+        try {
+          for (final element in doc.querySelectorAll(rule[1]!.trim())) {
+            final prior = typography[element];
+            typography[element] = prior == null
+                ? properties
+                : {...prior, ...properties};
+          }
+        } catch (_) {
+          // Ignore unsupported selectors without dropping their contents.
+        }
+      }
     }
   }
   final prose = doc.body?.text.trim().isNotEmpty == true;
@@ -348,11 +426,17 @@ List<Section> chapter(
   final section = StringBuffer(), run = StringBuffer();
   int raw = 0;
   var styles = <Json>[], inline = <Json>[];
+  var paragraphs = <BookParagraph>[];
+  var active = const ParagraphFormat();
+  double space = 0;
   void flush() {
     if (section.isNotEmpty)
-      output.add(Section(section.toString(), styles: styles));
+      output.add(
+        Section(section.toString(), styles: styles, paragraphs: paragraphs),
+      );
     section.clear();
     styles = [];
+    paragraphs = [];
     raw = 0;
   }
 
@@ -372,6 +456,12 @@ List<Section> chapter(
         });
       }
       section.write(value);
+      if (enhanced) {
+        paragraphs.add(
+          BookParagraph(start, section.length, active, space: space),
+        );
+        space = 0;
+      }
       raw += all.length;
       if (raw >= 3500) flush();
     }
@@ -379,7 +469,11 @@ List<Section> chapter(
     inline = [];
   }
 
-  void walk(dom.Node node, Json style) {
+  void walk(
+    dom.Node node,
+    Json style, [
+    ParagraphFormat format = const ParagraphFormat(),
+  ]) {
     if (node is dom.Text) {
       final start = run.length;
       var value = node.data;
@@ -391,6 +485,7 @@ List<Section> chapter(
                 run.toString().endsWith('\n')))
           value = value.substring(1);
       }
+      if (run.isEmpty && value.isNotEmpty) active = format;
       run.write(value);
       if (style.isNotEmpty)
         inline.add({...style, 'start': start, 'end': run.length});
@@ -413,6 +508,7 @@ List<Section> chapter(
           node.attributes['width'] ??
           RegExp(r'width\s*:\s*([\d.]+%?)')
               .firstMatch(node.attributes['style'] ?? '')?[1] ??
+          typography[node]?['width'] ??
           '';
       final fraction = width.endsWith('%')
           ? ((double.tryParse(width.replaceAll('%', '')) ?? 100) / 100).clamp(
@@ -427,6 +523,8 @@ List<Section> chapter(
           node.parent!.text.trim().isNotEmpty;
       if (source != null && enhanced && prose) {
         if (!small) paragraph();
+        if (run.isEmpty)
+          active = small ? format : const ParagraphFormat(align: 'center');
         inline.add({
           'image': source,
           'width': pixels,
@@ -481,8 +579,72 @@ List<Section> chapter(
         tag == 'h3' ||
         RegExp(r'subtitle|sotto.?titolo|subhead').hasMatch(attributes);
     final note = tag == 'a' ? lookup(node) : null;
+    final inlineCss = node.attributes['style'];
+    final rules = inlineCss == null
+        ? typography[node]
+        : <String, String>{
+            ...?typography[node],
+            ..._typeRules(inlineCss.toLowerCase()),
+          };
+    final scale = _ems(rules?['font-size']);
+    if (enhanced && block) {
+      final verse =
+          format.verse ||
+          line ||
+          tag == 'v' ||
+          tag == 'verse' ||
+          tag == 'stanza' ||
+          RegExp(r'lyrics|song|canto|poem|poesia|stanza|poetry|verse')
+              .hasMatch(attributes) ||
+          tag == 'blockquote' && node.parent?.localName == 'blockquote';
+      final quote = tag == 'blockquote' || attributes.contains('epigraph');
+      final source =
+          tag == 'cite' ||
+          RegExp(
+            r'(^|[\s_-])(attribution|source|signature|credit|autore)($|[\s_-])',
+          ).hasMatch(attributes);
+      final body = tag == 'body';
+      final alignment = heading || sub
+          ? 'center'
+          : rules?['text-align'] ??
+                node.attributes['align'] ??
+                (source ? 'right' : format.align);
+      final left = body
+          ? 0.0
+          : (_ems(rules?['margin-left']) ??
+                (quote || verse && !format.verse ? 1.25 : 0.0));
+      final right = body ? 0.0 : (_ems(rules?['margin-right']) ?? 0.0);
+      final indent = _ems(rules?['text-indent']) ?? format.indent;
+      format = ParagraphFormat(
+        align: verse && alignment == 'justify' ? 'start' : alignment,
+        indent: verse || alignment == 'center' || alignment == 'right'
+            ? 0
+            : indent,
+        left: alignment == 'center' ? 0 : (format.left + left).clamp(0, 4),
+        right: alignment == 'center' ? 0 : (format.right + right).clamp(0, 3),
+        before:
+            (_ems(rules?['margin-top']) ??
+                    (heading
+                        ? 1.5
+                        : sub
+                        ? .3
+                        : 0.0))
+                .clamp(0, 3),
+        after: (_ems(rules?['margin-bottom']) ?? (heading || sub ? .6 : 0.0))
+            .clamp(0, 2),
+        verse: verse,
+      );
+      if (tag == 'p' &&
+          (node.text.contains('\u00a0') ||
+              inlineCss?.contains('height') == true) &&
+          node.text.trim().isEmpty) {
+        space = (space + .65).clamp(0, 1.3);
+      }
+    }
     final next = <String, dynamic>{
       ...style,
+      if (enhanced && scale != null && scale > 0)
+        'scale': ((style['scale'] as num? ?? 1) * scale).clamp(.84, 1.75),
       if (enhanced && (heading || sub)) 'scale': sub ? 1.19 : 1.55,
       if (enhanced && (heading || sub || heavy.contains(node))) 'bold': true,
       if (enhanced &&
@@ -500,6 +662,7 @@ List<Section> chapter(
             'em',
             'blockquote',
             'cite',
+            'q',
             'v',
             'verse',
             'stanza',
@@ -512,7 +675,7 @@ List<Section> chapter(
       if (note != null && note.isNotEmpty) 'note': note,
     };
     for (final child in node.nodes) {
-      walk(child, next);
+      walk(child, next, format);
     }
     if (block && !line) paragraph();
     if (line && run.isNotEmpty && !run.toString().endsWith('\n'))

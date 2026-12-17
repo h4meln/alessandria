@@ -20,8 +20,36 @@ class BookInspection extends StatefulWidget {
   State<BookInspection> createState() => _InspectionState();
 }
 
-class _InspectionState extends State<BookInspection> {
+class _InspectionState extends State<BookInspection>
+    with SingleTickerProviderStateMixin {
   double yaw = -20, pitch = -8;
+  late final AnimationController turn =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 3500),
+      )..addListener(() {
+        setState(
+          () => yaw = -20 + 360 * Curves.easeInOutCubic.transform(turn.value),
+        );
+      });
+  bool started = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      turn.stop();
+    } else if (!started) {
+      turn.forward();
+    }
+    started = true;
+  }
+
+  @override
+  void dispose() {
+    turn.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Semantics(
     label: 'Book cover. Drag to rotate, double tap to reset or tap to change.',
@@ -29,6 +57,7 @@ class _InspectionState extends State<BookInspection> {
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       dragStartBehavior: DragStartBehavior.down,
+      onPanDown: (_) => turn.stop(),
       onTap: () => widget.s.send('changeCover', id: widget.b.str('id')),
       onDoubleTap: () => setState(() {
         yaw = -20;
@@ -119,7 +148,7 @@ class BookModel extends StatelessWidget {
     Widget jacket() => Stack(
       fit: StackFit.expand,
       children: [
-        Cover(s, b, radius: 1),
+        ColoredBox(color: binding(b), child: Cover(s, b, radius: 0)),
         const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -142,13 +171,13 @@ class BookModel extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          if (edge && z.abs() > depth / 2)
+          if (z.abs() > depth / 2)
             panel(
               z > 0 ? 'front' : 'back',
               w,
               h,
               depth / 2,
-              jacket(),
+              edge || lean ? jacket() : ColoredBox(color: binding(b)),
               ry: z > 0 ? 0 : math.pi,
             ),
           if (y.abs() > h / 2)
@@ -189,23 +218,35 @@ class _Edges extends CustomPainter {
   final bool horizontal;
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = const Color(0xfff9eed9);
-    canvas.drawRect(Offset.zero & size, paint);
+    final paper = Offset.zero & size;
+    final paint = Paint()
+      ..shader = LinearGradient(
+        begin: horizontal ? Alignment.topCenter : Alignment.centerLeft,
+        end: horizontal ? Alignment.bottomCenter : Alignment.centerRight,
+        colors: const [
+          Color(0xffd0cfc7),
+          Color(0xfffffef6),
+          Color(0xfff5f4ed),
+          Color(0xffe3e1d9),
+        ],
+        stops: const [0, .1, .84, 1],
+      ).createShader(paper);
+    canvas.drawRect(paper, paint);
     paint
-      ..color = const Color(0xffc7b89d)
-      ..strokeWidth = .7;
-    for (double v = 1; v < (horizontal ? size.height : size.width); v += 2) {
+      ..shader = null
+      ..color = const Color(0x17595750)
+      ..strokeWidth = .45;
+    for (
+      double v = 1.5;
+      v < (horizontal ? size.height : size.width);
+      v += 2.7
+    ) {
       canvas.drawLine(
         horizontal ? Offset(0, v) : Offset(v, 0),
         horizontal ? Offset(size.width, v) : Offset(v, size.height),
         paint,
       );
     }
-    paint
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..color = const Color(0xff7b5940);
-    canvas.drawRect(Offset.zero & size, paint);
   }
 
   @override
@@ -596,7 +637,12 @@ class _ModelRowState extends State<_ModelRow> {
                               pitch: _shelfTilt,
                               flat: slots[i].flat,
                               lean: slots[i].lean,
-                              edge: i == 0 || slots[i].flat || t > 0,
+                              edge:
+                                  i == 0 ||
+                                  slots[i].flat ||
+                                  t > 0 ||
+                                  slots[i - 1].lean ||
+                                  active == i - 1,
                             ),
                           ),
                         ),

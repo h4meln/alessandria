@@ -59,6 +59,15 @@ public final class MainActivity extends FlutterActivity {
         String id=arg(call,"id"),src=arg(call,"src");
         try{
             switch(call.method){
+            case "systemPalette":
+                if(android.os.Build.VERSION.SDK_INT < 31) { reply.success(null); return; }
+                reply.success(java.util.Arrays.asList(
+                    getColor(android.R.color.system_accent1_600),
+                    getColor(android.R.color.system_accent1_200),
+                    getColor(android.R.color.system_neutral1_10),
+                    getColor(android.R.color.system_neutral1_900),
+                    getColor(android.R.color.system_accent2_200)));
+                return;
             case "bootstrap":
                 if(!root.exists() && new File(getApplicationInfo().dataDir,"app_webview").isDirectory()){
                     if(picker!=null)throw new IOException("Another transfer is running");
@@ -149,7 +158,8 @@ public final class MainActivity extends FlutterActivity {
                     startForegroundService(new Intent(this,LibraryWorkService.class));
                 }else{LibraryWorkService.active=false;LibraryWorkService.owner=null;LibraryWorkService.stopWhenIdle();}
                 reply.success(null);return;
-            case "speech":background(recognition,reply,()->speech(call,id,src));return;
+            case "speech":
+                background("ctc".equals(arg(call,"action")) ? io : recognition,reply,()->speech(call,id,src));return;
             default:reply.notImplemented();
             }
         }catch(Exception error){if(picker==reply)picker=null;reply.error("reader",error.getMessage(),null);}
@@ -171,7 +181,14 @@ public final class MainActivity extends FlutterActivity {
             case "done":w.acknowledge(id);break;
             case "ctc":
                 File model=new File(getFilesDir(),"italian-ctc-94009e74.onnx");
-                if(!model.isFile() || w.batteryPaused())return null;
+                if(!model.isFile())return null;
+                android.app.ActivityManager am=getSystemService(android.app.ActivityManager.class);
+                android.app.ActivityManager.MemoryInfo info=new android.app.ActivityManager.MemoryInfo();
+                am.getMemoryInfo(info);
+                if(w.batteryPaused() || am.isLowRamDevice() || info.lowMemory ||
+                    info.availMem < info.threshold+(640L<<20) ||
+                    getSystemService(android.os.PowerManager.class).getCurrentThermalStatus()>=
+                    android.os.PowerManager.THERMAL_STATUS_MODERATE)return "";
                 var pcm=WhisperEngine.extractCtcClip(this,source(src),number(call,"center").doubleValue());
                 var align=Class.forName("it.alessandria.reader.AcousticAlignment")
                     .getMethod("align",File.class,File.class,byte[].class,double.class,String.class);

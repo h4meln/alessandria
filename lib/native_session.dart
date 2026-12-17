@@ -6,6 +6,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
   }
   late Store store;
   late final Speech speech = Speech(this);
+  late final LocalRepairs repairs = LocalRepairs(this);
   String? startupError, importJob;
   bool importing = false, cancelImport = false;
   final confirms = <String, Completer<bool>>{};
@@ -87,12 +88,36 @@ class NativeSession extends Session with WidgetsBindingObserver {
 
   @override
   void setPref(String key, dynamic value) {
+    if (key == 'bookFont') {
+      // A new library font supersedes previous per-title font choices.
+      // A reader override made afterwards still belongs to that book.
+      prefs['fontRevision'] = prefs.integer('fontRevision') + 1;
+      reader.remove('readingFont');
+    }
     if (key == 'automaticUpdates' || key == 'prereleases') {
       cancelUpdate();
       prefs.remove('updatedAt');
     }
     prefs[key] = value;
     changed();
+  }
+
+  Future<void> refreshPalette() async {
+    try {
+      final tones = (await platform('systemPalette') as List?)?.cast<int>();
+      if (disposed || listEquals(tones, prefs['systemPalette'] as List?))
+        return;
+      if (tones == null) {
+        prefs.remove('systemPalette');
+      } else {
+        prefs['systemPalette'] = tones.toList();
+      }
+      if (ready) announce();
+    } on PlatformException {
+      // Keep the last usable scheme if the OEM cannot supply its tones.
+    } on MissingPluginException {
+      return;
+    }
   }
 
   bool requestedPermission = false, disposed = false;
@@ -150,6 +175,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
     visible = lifecycle == AppLifecycleState.resumed;
     if (visible && ready) {
+      unawaited(refreshPalette());
       final retry = requestedPermission;
       requestedPermission = false;
       unawaited(checkUpdate(manual: retry));
@@ -163,6 +189,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
 
   @override
   void didHaveMemoryPressure() {
+    repairs.backOff();
     PaintingBinding.instance.imageCache.clear();
   }
 
@@ -175,6 +202,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     savePage?.cancel();
     inkSave?.cancel();
     speech.dispose();
+    repairs.reset();
     doc?.dispose();
     highlight.dispose();
     paintRevision.dispose();
@@ -298,6 +326,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       }
     }
     highlight.value = i;
+    if (i >= 0) repairs.follow(i);
   }
 
   Future<void> media(String action, [num value = 0]) async {
@@ -345,6 +374,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       announce();
     }
     speech.prioritize(track.times[i] / 1000);
+    repairs.follow(i);
   }
 
   bool aligning = false, again = false;
@@ -400,8 +430,15 @@ class NativeSession extends Session with WidgetsBindingObserver {
       timing = index;
       if (opening != null) readingOpening = false;
       if (!audio.value.flag('seeking')) {
-        highlight.value = -1;
+        // A newly measured phrase takes over from an old estimated seek.
+        // Keep the touched word through the seek acknowledgement.
+        if (pinned >= 0 &&
+            sample > pinnedAt + 350 &&
+            index.evidence.isNotEmpty &&
+            index.times[index.evidence.last] >= pinnedAt)
+          pinned = -1;
         syncTime();
+        if (highlight.value >= 0) repairs.follow(highlight.value);
       }
       paintRevision.value++;
       animate();
@@ -480,6 +517,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
       store.index['last'] = b['id'];
       reader = {
         ...b,
+        if (b.integer('fontRevision') != prefs.integer('fontRevision'))
+          'readingFont': 'default',
         'tool': 'read',
         'width': 4.0,
         'color': '#b64f34',
@@ -526,6 +565,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
   }
 
   void clearDocument() {
+    repairs.reset();
     _pointerWindow.stop();
     openingPauses = null;
     readingOpening = false;
@@ -582,15 +622,22 @@ class NativeSession extends Session with WidgetsBindingObserver {
   void turnPage(bool right) {
     if (reader['tool'] != 'read') return;
     final step = reader['layout'] == 'spread' ? 2 : 1;
-    final target =
-        reader.integer('page') + (right != reader.flag('rtl') ? step : -step);
-    if (target >= reader.integer('count')) return;
-    jump(target);
+    final forward = right != reader.flag('rtl');
+    final d = doc;
+    var from = reader.integer('page');
+    if (step == 2 && !forward && from > 0 && d != null && d.measuring) {
+      // The previous placeholder may contain several full spreads.
+      from = d.resolve(from - 1, null, previous: true) + 1;
+    }
+    final target = from + (forward ? step : -step);
+    if (target >= (d?.pages.length ?? reader.integer('count'))) return;
+    jump(target, backwards: !forward);
   }
 
   void jump(
     int page, {
     int? position,
+    bool? backwards,
     bool automatic = false,
     bool silent = false,
   }) {
@@ -599,8 +646,12 @@ class NativeSession extends Session with WidgetsBindingObserver {
     final i = d.resolve(
       page.clamp(0, d.pages.length - 1),
       position,
-      previous: page < reader.integer('page'),
+      previous: backwards ?? page < reader.integer('page'),
     );
+    if (reader['layout'] == 'spread' && i + 1 < d.pages.length) {
+      // Resolve both leaves before drawing or turning by two pages.
+      d.resolve(i + 1, null);
+    }
     if (!automatic) {
       following = false;
       highlight.value = -1;
@@ -778,6 +829,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
         saveHistory();
       case 'page':
         jump(value);
+      case 'turnPage':
+        turnPage(value == true);
       case 'chrome':
         reader['chrome'] = value;
         announce();
@@ -842,6 +895,11 @@ class NativeSession extends Session with WidgetsBindingObserver {
         paintRevision.value++;
         reader['chrome'] = false;
         announce();
+      case 'previewMargin':
+        if (b != null && (id == 'readingMarginX' || id == 'readingMarginY')) {
+          reader[id!] = value;
+          announce();
+        }
       case 'appearance':
         final key = switch (id) {
           'line-spacing' => 'readingLeading',
@@ -852,6 +910,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
                 ? 'readingSize'
                 : 'readingFont',
         };
+        if (key == 'readingFont')
+          b!['fontRevision'] = prefs.integer('fontRevision');
         reader[key] = b![key] = key == 'readingSize'
             ? (b.integer(key, 100) + (value == 'text-larger' ? 10 : -10)).clamp(
                 80,

@@ -130,7 +130,7 @@ Future<ReaderDocument> loadDocument(
         throw const FormatException('Archive contains no images');
       return ReaderDocument(file, sections, false, loose: loose);
     }
-    final edits = details['edits'] as Data;
+    var edits = details['edits'] as Data;
     final version = details.integer('layout', b.integer('epubLayout'));
     final anchored =
         edits.isNotEmpty ||
@@ -148,7 +148,8 @@ Future<ReaderDocument> loadDocument(
           version < 2 && anchored,
         );
         if (s.current != b) throw StateError('Book closed');
-        final migration = relocateSections(original, sections, b, details);
+        final migration = await migrateLayout(original, sections, b, details);
+        if (s.current != b) throw StateError('Book closed');
         if (migration == null) {
           sections = original;
           s.notice('Kept the original layout to protect saved positions.');
@@ -157,8 +158,10 @@ Future<ReaderDocument> loadDocument(
             final revised = {...details, ...migration.$2, 'layout': 3};
             await s.store.record(b, revised);
             details.addAll(revised);
+            edits = details['edits'] as Data;
           }
           b['page'] = migration.$1;
+          b['pageOffset'] = migration.$3;
           b['epubLayout'] = 3;
         }
       } else {
@@ -179,10 +182,17 @@ Future<ReaderDocument> loadDocument(
 Future<List<Section>> oldSections(String file, String name, bool legacy) =>
     Isolate.run(() => readDocument(file, name, legacy, false));
 
-// Only migrate annotations when their entire source fragment is unchanged.
-// Never guess between repeated paragraphs, move a stroke to another text,
-// or discard an edited section. The record carries its own layout version.
-(int, Data)? relocateSections(
+Future<(int, Data, int)?> migrateLayout(
+  List<Section> old,
+  List<Section> fresh,
+  Data book,
+  Data state,
+) => Isolate.run(() => relocateSections(old, fresh, book, state));
+
+// A restored stanza can shift the boundaries of every following fragment.
+// Move positions only with an exact fragment or unique surrounding text.
+// Whole-fragment edits still require an unchanged, unambiguous original.
+(int, Data, int)? relocateSections(
   List<Section> old,
   List<Section> fresh,
   Data book,
@@ -208,24 +218,132 @@ Future<List<Section>> oldSections(String file, String name, bool legacy) =>
     return match;
   }
 
+  final cache = <(int, int), (int, int)?>{};
+  (int, int)? anchor(int i, int p) {
+    if (i < 0 || i >= old.length || p < 0) return null;
+    final key = (i, p);
+    if (cache.containsKey(key)) return cache[key];
+    final same = locate(i);
+    if (same != null) return cache[key] = (same, p);
+    final src = old[i];
+    if (src.image != null) {
+      final matches = [
+        for (final (j, section) in fresh.indexed)
+          for (final style in section.styles)
+            if (style['image'] == src.image) (j, style.integer('start')),
+      ];
+      return matches.length == 1 ? matches.first : null;
+    }
+    if (p > src.text.length) return null;
+    for (final range in [
+      (math.max(0, p - 48), math.min(src.text.length, p + 48)),
+      (p, math.min(src.text.length, p + 72)),
+      (math.max(0, p - 72), p),
+    ]) {
+      final phrase = src.text.substring(range.$1, range.$2);
+      if (phrase.trim().length < 24) continue;
+      (int, int)? match;
+      bool duplicate = false;
+      for (final (n, section) in fresh.indexed) {
+        final at = section.text.indexOf(phrase);
+        if (at < 0) continue;
+        if (match != null || section.text.indexOf(phrase, at + 1) >= 0) {
+          duplicate = true;
+          break;
+        }
+        match = (n, at + p - range.$1);
+      }
+      if (!duplicate && match != null) return cache[key] = match;
+    }
+    // Headings can gain paragraph breaks or lose indentation. Match the
+    // same words across that whitespace and capture the caret separately.
+    // Short standalone labels must occupy a whole line in the new text.
+    final left = src.text.substring(math.max(0, p - 48), p);
+    final right = src.text.substring(p, math.min(src.text.length, p + 48));
+    final short = src.text.trim().length < 24;
+    if (src.text.trim().isEmpty) return null;
+    String flexible(String text) =>
+        text.split(RegExp(r'\s+')).map(RegExp.escape).join(r'\s+');
+    final pattern = RegExp(
+      (short ? r'^' : '') +
+          '(' +
+          flexible(left) +
+          ')' +
+          flexible(right) +
+          (short ? r'$' : ''),
+      multiLine: true,
+    );
+    (int, int)? found;
+    for (final (j, section) in fresh.indexed) {
+      for (final m in pattern.allMatches(section.text)) {
+        if (found != null) return cache[key] = null;
+        found = (j, m.start + m.group(1)!.length);
+      }
+    }
+    return cache[key] = found;
+  }
+
   final result = <String, dynamic>{};
   for (final field in ['edits', 'marks', 'ink']) {
     final map = <String, dynamic>{};
     for (final entry in (state[field] as Data).entries) {
       final parts = entry.key.split(':');
-      final next = locate(int.tryParse(parts.first) ?? -1);
-      if (next == null) return null;
-      parts[0] = next.toString();
-      if (map.containsKey(parts.join(':'))) return null;
-      map[parts.join(':')] = entry.value;
+      final i = int.tryParse(parts.first) ?? -1;
+      if (field == 'ink' &&
+          entry.value is List &&
+          (entry.value as List).isEmpty)
+        continue;
+      final same = locate(i);
+      if (same != null) {
+        parts[0] = same.toString();
+        final key = parts.join(':');
+        if (map.containsKey(key)) return null;
+        map[key] = entry.value;
+      } else if (field == 'marks') {
+        final next = anchor(
+          i,
+          parts.length == 1 ? 0 : int.tryParse(parts[1]) ?? -1,
+        );
+        if (next == null) return null;
+        final key = next.$1.toString() + ':' + next.$2.toString();
+        if (map.containsKey(key)) return null;
+        map[key] = entry.value;
+      } else if (field == 'ink' && entry.value is List) {
+        for (final stroke in (entry.value as List).cast<Data>()) {
+          final next = anchor(i, stroke.integer('anchor'));
+          if (next == null) return null;
+          final revised = {...stroke, 'anchor': next.$2};
+          for (final field in ['ranges', 'erasedRanges']) {
+            if (stroke[field] == null) continue;
+            final mapped = <List<int>>[];
+            for (final r in stroke.items(field)) {
+              final left = anchor(i, r[0]), right = anchor(i, r[1]);
+              if (left == null ||
+                  right == null ||
+                  left.$1 != next.$1 ||
+                  right.$1 != next.$1 ||
+                  old[i].text.substring(r[0], r[1]) !=
+                      fresh[next.$1].text.substring(left.$2, right.$2))
+                return null;
+              mapped.add([left.$2, right.$2]);
+            }
+            revised[field] = mapped;
+          }
+          (map.putIfAbsent(next.$1.toString(), () => <dynamic>[]) as List).add(
+            revised,
+          );
+        }
+      } else {
+        return null;
+      }
     }
     result[field] = map;
   }
-  final current = book.integer('page');
-  final dest = current == 0 && book.integer('pageOffset') == 0
-      ? 0
-      : locate(current);
-  return dest == null ? null : (dest, result);
+  final current = book.integer('page'), position = book.integer('pageOffset');
+  final dest = current == 0 && position == 0
+      ? (0, 0)
+      : anchor(current, position);
+  return dest == null ? null : (dest.$1, result, dest.$2);
 }
 
 Future<List<Section>> parseSections(String file, String name, bool legacy) =>
@@ -274,17 +392,40 @@ Future<Uint8List> archiveImage(String file, String image) =>
       return withZip(file, (zip) => entry(zip, image, max: 48 << 20));
     });
 
-TextPainter layoutText(
-  Section section,
+TextPainter _paragraphPainter(
+  String text,
   TextStyle style,
-  double width, [
-  double height = 600,
-]) {
+  double width,
+  double height,
+  TextAlign alignment,
+  double indent,
+  List<Data> ranges,
+  int first,
+  int limit,
+  int base,
+) {
   final dims = <PlaceholderDimensions>[];
-  final spans = <InlineSpan>[], text = section.text;
+  final spans = <InlineSpan>[];
+  // A zero-height placeholder indents the first line only. It never
+  // enters the source text or counts as an image for hit testing.
+  if (indent > 0) {
+    spans.add(
+      const WidgetSpan(
+        alignment: ui.PlaceholderAlignment.middle,
+        child: SizedBox.shrink(),
+      ),
+    );
+    dims.add(
+      PlaceholderDimensions(
+        size: Size(indent, 0),
+        alignment: ui.PlaceholderAlignment.middle,
+      ),
+    );
+  }
   int i = 0;
-  for (final range in section.styles) {
-    final a = range.integer('start'), b = range.integer('end');
+  for (int j = first; j < limit; j++) {
+    final range = ranges[j];
+    final a = range.integer('start') - base, b = range.integer('end') - base;
     if (a < i || b > text.length || b <= a) continue;
     if (a > i) spans.add(TextSpan(text: text.substring(i, a)));
     if (range['image'] != null) {
@@ -334,32 +475,233 @@ TextPainter layoutText(
   if (i < text.length) spans.add(TextSpan(text: text.substring(i)));
   return TextPainter(
       text: TextSpan(style: style, children: spans),
+      textAlign: alignment,
       textDirection: TextDirection.ltr,
     )
     ..setPlaceholderDimensions(dims)
-    ..layout(maxWidth: width);
+    ..layout(minWidth: width, maxWidth: width);
+}
+
+class _ParagraphRun {
+  _ParagraphRun(this.painter, this.origin, this.start, this.end, this.prefix);
+  final TextPainter painter;
+  Offset origin;
+  final int start, end, prefix;
+  int get base => start - prefix;
+  int position(Offset point) =>
+      (base + painter.getPositionForOffset(point - origin).offset).clamp(
+        start,
+        end,
+      );
+  ui.TextBox shift(ui.TextBox box) => ui.TextBox.fromLTRBD(
+    box.left + origin.dx,
+    box.top + origin.dy,
+    box.right + origin.dx,
+    box.bottom + origin.dy,
+    box.direction,
+  );
+}
+
+class BookTextLayout {
+  final _runs = <_ParagraphRun>[];
+  final _images = <ui.TextBox>[];
+  List<ui.TextBox>? get inlinePlaceholderBoxes => _images;
+  void dispose() {
+    for (final run in _runs) {
+      run.painter.dispose();
+    }
+  }
+
+  void paint(Canvas canvas, Offset offset) {
+    final clip = canvas.getLocalClipBounds().shift(-offset);
+    for (final r in _runs) {
+      if (r.origin.dy >= clip.bottom) break;
+      if (r.origin.dy + r.painter.height > clip.top)
+        r.painter.paint(canvas, offset + r.origin);
+    }
+  }
+
+  TextPosition getPositionForOffset(Offset point) {
+    final i = floorIndex(_runs.length, (i) => _runs[i].origin.dy <= point.dy);
+    return TextPosition(offset: _runs[math.max(0, i)].position(point));
+  }
+
+  List<ui.TextBox> getBoxesForSelection(TextSelection selection) {
+    final boxes = <ui.TextBox>[];
+    for (final r in _runs) {
+      if (r.start >= selection.end) break;
+      if (r.end <= selection.start) continue;
+      final range = TextSelection(
+        baseOffset: math.max(selection.start, r.start) - r.base,
+        extentOffset: math.min(selection.end, r.end) - r.base,
+      );
+      for (final box in r.painter.getBoxesForSelection(range)) {
+        boxes.add(r.shift(box));
+      }
+    }
+    return boxes;
+  }
+}
+
+BookTextLayout layoutText(
+  Section section,
+  TextStyle style,
+  double width, [
+  double height = 600,
+]) {
+  final result = BookTextLayout();
+  final blocks = section.paragraphs.isEmpty
+      ? [BookParagraph(0, section.text.length, const ParagraphFormat())]
+      : section.paragraphs;
+  final size = style.fontSize ?? 19.5;
+  final centeredPage = blocks.every((b) => b.format.align == 'center');
+  double y = 0, after = 0;
+  int i = 0;
+  try {
+    for (final block in blocks) {
+      final f = block.format;
+      final first = i;
+      while (i < section.styles.length &&
+          section.styles[i].integer('start') < block.end) {
+        i++;
+      }
+      if (y > 0) y += math.max(after, math.max(f.before, block.space)) * size;
+      if (y == 0 && !centeredPage && f.align == 'center' && f.before > 0) {
+        y = math.min(f.before * size, height * .10);
+      }
+      after = f.after;
+      // Preserve enough width for words, even in a two-page phone layout.
+      final left = math.min(f.left * size, width * .16);
+      final right = math.min(f.right * size, width * .12);
+      final lineWidth = width - left - right;
+      final indent = math.min(math.max(0.0, f.indent * size), lineWidth * .12);
+      final alignment = switch (f.align) {
+        'center' => TextAlign.center,
+        'right' || 'end' => TextAlign.right,
+        'justify' when lineWidth >= size * 18 => TextAlign.justify,
+        _ => TextAlign.left,
+      };
+      final text = section.text.substring(block.start, block.end);
+      final painter = _paragraphPainter(
+        text,
+        f.verse ? style.copyWith(height: (style.height ?? 1.65) * .9) : style,
+        lineWidth,
+        height,
+        alignment,
+        indent,
+        section.styles,
+        first,
+        i,
+        block.start,
+      );
+      final r = _ParagraphRun(
+        painter,
+        Offset(left, y),
+        block.start,
+        block.end,
+        indent > 0 ? 1 : 0,
+      );
+      result._runs.add(r);
+      final boxes = painter.inlinePlaceholderBoxes;
+      if (boxes != null) {
+        for (int j = r.prefix; j < boxes.length; j++) {
+          result._images.add(r.shift(boxes[j]));
+        }
+      }
+      y += painter.height;
+    }
+    // On a dedicated title page, balance the group as a whole. A tall
+    // page still flows normally at large type sizes.
+    if (centeredPage && y < height) {
+      final dy = (height - y) / 2;
+      for (final run in result._runs) {
+        run.origin = run.origin.translate(0, dy);
+      }
+      for (int n = 0; n < result._images.length; n++) {
+        final b = result._images[n];
+        result._images[n] = ui.TextBox.fromLTRBD(
+          b.left,
+          b.top + dy,
+          b.right,
+          b.bottom + dy,
+          b.direction,
+        );
+      }
+    }
+  } catch (_) {
+    result.dispose();
+    rethrow;
+  }
+  return result;
 }
 
 List<Leaf> paginate(Section section, int number, Size size, TextStyle style) {
   if (section.text.isEmpty) return [Leaf(number)];
   final painter = layoutText(section, style, size.width, size.height);
   try {
-    final lines = painter.computeLineMetrics();
     final result = <Leaf>[];
     double top = 0;
     int start = 0;
-    for (final line in lines) {
-      final y = line.baseline - line.ascent;
-      if (line.baseline + line.descent > top + size.height &&
-          y > top + .1 &&
-          line.lineNumber > 0) {
-        final p = painter
-            .getPositionForOffset(Offset(0, line.baseline - line.ascent / 2))
-            .offset;
-        if (p > start) {
-          result.add(Leaf(number, start, p, top, y));
-          start = p;
-          top = y;
+    for (final (j, run) in painter._runs.indexed) {
+      // Keep consecutive short verse lines together if the stanza fits
+      // on one page. Longer songs break at their normal line boundaries.
+      final blocks = section.paragraphs;
+      final credit = blocks.isNotEmpty && blocks[j].format.align == 'right';
+      if (blocks.isNotEmpty &&
+          (credit ||
+              blocks[j].format.verse &&
+                  (j == 0 ||
+                      !blocks[j - 1].format.verse ||
+                      blocks[j].space > 0)) &&
+          run.start > start) {
+        int k = j;
+        while (!credit &&
+            k + 1 < blocks.length &&
+            blocks[k + 1].format.verse &&
+            blocks[k + 1].space == 0) {
+          k++;
+        }
+        final last = painter._runs[k];
+        final bottom = last.origin.dy + last.painter.height;
+        if (bottom > top + size.height &&
+            bottom - run.origin.dy <= size.height * .6) {
+          var next = run.start;
+          var edge = run.origin.dy;
+          // Avoid leaving a short attribution alone at the top of a page.
+          if (credit && j > 0) {
+            final quote = painter._runs[j - 1];
+            final lines = quote.painter.computeLineMetrics();
+            if (lines.isNotEmpty) {
+              final line = lines[math.max(0, lines.length - 2)];
+              final y = quote.origin.dy + line.baseline - line.ascent;
+              final p = line.lineNumber == 0
+                  ? quote.start
+                  : quote.position(
+                      Offset(quote.origin.dx, y + line.ascent / 2),
+                    );
+              if (p > start && bottom - y <= size.height) {
+                next = p;
+                edge = y;
+              }
+            }
+          }
+          result.add(Leaf(number, start, next, top, edge));
+          start = next;
+          top = edge;
+        }
+      }
+      for (final line in run.painter.computeLineMetrics()) {
+        final y = run.origin.dy + line.baseline - line.ascent;
+        if (run.origin.dy + line.baseline + line.descent > top + size.height &&
+            y > top + .1) {
+          final p = line.lineNumber == 0
+              ? run.start
+              : run.position(Offset(run.origin.dx, y + line.ascent / 2));
+          if (p > start) {
+            result.add(Leaf(number, start, p, top, y));
+            start = p;
+            top = y;
+          }
         }
       }
     }
@@ -487,17 +829,23 @@ class _BookViewState extends State<BookView> {
       color: fg,
     );
     final spread = r['layout'] == 'spread';
-    final mx = d.flow ? r.number('readingMarginX', 20) : 0.0,
-        my = d.flow ? r.number('readingMarginY', 36) : 0.0;
+    final requestedX = d.flow ? r.number('readingMarginX', 20) : 0.0,
+        requestedY = d.flow ? r.number('readingMarginY', 36) : 0.0;
     return ColoredBox(
       color: bg,
       child: SafeArea(
         child: LayoutBuilder(
           builder: (c, bounds) {
-            final size = Size(
-              math.max(30, bounds.maxWidth / (spread ? 2 : 1) - 2 * mx),
-              math.max(40, bounds.maxHeight - 2 * my),
-            );
+            final column = bounds.maxWidth / (spread ? 2 : 1);
+            // Clamp the padding itself. A larger painter than the padded
+            // viewport loses letters in a narrow spread or in landscape.
+            final mx = requestedX
+                .clamp(0.0, math.max(0.0, (column - 96) / 2))
+                .toDouble();
+            final my = requestedY
+                .clamp(0.0, math.max(0.0, (bounds.maxHeight - 128) / 2))
+                .toDouble();
+            final size = Size(column - 2 * mx, bounds.maxHeight - 2 * my);
             final key = (d, d.revision, size, style);
             if (fingerprint != key) {
               fingerprint = key;
@@ -523,6 +871,7 @@ class _BookViewState extends State<BookView> {
                   ? (e) => s.swipe(distance, e.primaryVelocity ?? 0)
                   : null,
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 textDirection: r.flag('rtl')
                     ? TextDirection.rtl
                     : TextDirection.ltr,
@@ -579,7 +928,7 @@ class _LeafState extends State<LeafView> {
   ReaderDocument get d => widget.d;
   Leaf get page => widget.page;
   Section get section => d.sections[page.section];
-  TextPainter? text;
+  BookTextLayout? text;
   pdf.PdfPageRawText? raw;
   ui.Image? image;
   Object? failure;

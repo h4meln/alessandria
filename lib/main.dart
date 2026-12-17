@@ -32,6 +32,7 @@ part 'native_session.dart';
 part 'catalog.dart';
 part 'book_view.dart';
 part 'speech.dart';
+part 'repairs.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -150,6 +151,8 @@ class _AppState extends State<Alessandria> {
         s.prefs.str('palette', 'Salvia'),
         mode,
         s.prefs['custom'],
+        s.prefs['bookFont'],
+        s.prefs['systemPalette'],
         s.prefs['contrast'],
         s.prefs['compact'],
       );

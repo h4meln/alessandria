@@ -20,8 +20,22 @@ const symbols = {
   'recent': Icons.history,
 };
 Color customSeed(Data prefs) => Color(prefs.integer('custom', 0xff244d40));
+(Color, Color, Color) paletteFor(Data prefs, String name) {
+  final tones = prefs.items('systemPalette');
+  if (name == 'System colors' && tones.length == 5) {
+    return (Color(tones[0]), Color(tones[2]), Color(tones[4]));
+  }
+  if (name == 'Custom color') {
+    final scheme = ColorScheme.fromSeed(seedColor: customSeed(prefs));
+    return (scheme.primary, scheme.surface, scheme.secondaryContainer);
+  }
+  return palettes[name] ?? palettes.values.first;
+}
+
 ThemeData themeFor(Data prefs, bool dark) {
-  final p = palettes[prefs['palette']] ?? palettes.values.first;
+  final p = paletteFor(prefs, prefs.str('palette'));
+  final tones = prefs.items('systemPalette');
+  final system = prefs['palette'] == 'System colors' && tones.length == 5;
   final custom = prefs['palette'] == 'Custom color';
   final contrast = switch (prefs['contrast']) {
     'High' => 1.0,
@@ -35,7 +49,9 @@ ThemeData themeFor(Data prefs, bool dark) {
     brightness: dark ? Brightness.dark : Brightness.light,
   );
   final colors = scheme.copyWith(
-    primary: lagoon
+    primary: system && contrast == 0
+        ? Color(tones[dark ? 1 : 0])
+        : lagoon
         ? const Color(0xff80d5d2)
         : (dark || custom || contrast > 0)
         ? scheme.primary
@@ -47,6 +63,8 @@ ThemeData themeFor(Data prefs, bool dark) {
     surface: dark
         ? (prefs['brightness'] == 'OLED'
               ? Colors.black
+              : system && contrast == 0
+              ? Color(tones[3])
               : lagoon
               ? const Color(0xff0d1413)
               : scheme.surface)
@@ -61,7 +79,7 @@ ThemeData themeFor(Data prefs, bool dark) {
         : VisualDensity.standard,
     colorScheme: colors,
     scaffoldBackgroundColor: colors.surface,
-    fontFamily: 'DM Sans',
+    fontFamily: prefs.str('bookFont', 'DM Sans'),
     // material_ui 1.14 still defaults to the 2023 track and round thumb.
     // Use the library's gapped track, handle and stop indicator together.
     // ignore: deprecated_member_use
@@ -335,5 +353,6 @@ class Cover extends StatelessWidget {
 }
 
 Color binding(Data b) => Color(
-  int.tryParse(b.str('color').replaceFirst('#', 'ff'), radix: 16) ?? 0xff365749,
+  (int.tryParse(b.str('color').replaceFirst('#', ''), radix: 16) ?? 0x365749) |
+      0xff000000,
 );

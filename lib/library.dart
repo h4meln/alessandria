@@ -13,6 +13,23 @@ class _LibraryState extends State<LibraryScreen> {
   String kind = 'All', query = '', field = '', filter = '';
   String? folder;
   bool searching = false;
+  final selectedFilter = GlobalKey();
+  void revealFilter({bool animate = true}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final item = selectedFilter.currentContext;
+      if (!mounted || item == null) return;
+      final horizontal = Scrollable.of(item, axis: Axis.horizontal);
+      horizontal.position.ensureVisible(
+        item.findRenderObject()!,
+        alignment: .5,
+        curve: Curves.easeOutCubic,
+        duration: animate && !MediaQuery.disableAnimationsOf(item)
+            ? const Duration(milliseconds: 220)
+            : Duration.zero,
+      );
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -24,6 +41,7 @@ class _LibraryState extends State<LibraryScreen> {
     query = old.str('query');
     search.text = old.str('search');
     searching = query.isNotEmpty;
+    revealFilter(animate: false);
   }
 
   @override
@@ -292,10 +310,13 @@ class _LibraryState extends State<LibraryScreen> {
                                   Padding(
                                     padding: const EdgeInsets.only(right: 6),
                                     child: _choice(
+                                      key: kind == k ? selectedFilter : null,
                                       label: Text(k),
                                       selected: kind == k,
-                                      onSelected: (_) =>
-                                          setState(() => kind = k),
+                                      onSelected: (_) {
+                                        setState(() => kind = k);
+                                        revealFilter();
+                                      },
                                     ),
                                   ),
                               ],
@@ -364,10 +385,31 @@ class _LibraryState extends State<LibraryScreen> {
                                     'List',
                                     'Full 3D',
                                   ])
-                                    CheckedPopupMenuItem(
+                                    PopupMenuItem(
                                       value: k,
-                                      checked: k == mode,
-                                      child: Text(k),
+                                      child: ListTile(
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                            ),
+                                        dense: true,
+                                        selected: k == mode,
+                                        selectedTileColor:
+                                            cs.secondaryContainer,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                        ),
+                                        leading: Icon(switch (k) {
+                                          'Shelves' => Icons.view_week_outlined,
+                                          'Full 3D' =>
+                                            Icons.view_in_ar_outlined,
+                                          'List' => Icons.view_list_outlined,
+                                          _ => Icons.grid_view_rounded,
+                                        }),
+                                        title: Text(k),
+                                      ),
                                     ),
                                 ],
                               ),
@@ -474,7 +516,7 @@ class ContinueCard extends StatelessWidget {
   final Data b;
   @override
   Widget build(BuildContext context) {
-    final p = palettes[s.prefs['palette']] ?? palettes.values.first;
+    final p = paletteFor(s.prefs, s.prefs.str('palette'));
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Material(
@@ -499,9 +541,9 @@ class ContinueCard extends StatelessWidget {
                   children: [
                     Expanded(
                       child: DefaultTextStyle(
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: Colors.white,
-                          fontFamily: 'DM Sans',
+                          fontFamily: s.prefs.str('bookFont', 'DM Sans'),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

@@ -87,6 +87,9 @@ class ReaderOverlay extends StatelessWidget {
                   child: ConstrainedBox(
                     constraints: BoxConstraints(maxHeight: height * .66),
                     child: SingleChildScrollView(
+                      clipBehavior: drawing && height > 360
+                          ? Clip.none
+                          : Clip.hardEdge,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 3,
@@ -110,15 +113,7 @@ class ReaderOverlay extends StatelessWidget {
                                     action(
                                       'Previous page',
                                       Icons.chevron_left,
-                                      () => s.send(
-                                        'page',
-                                        value:
-                                            page +
-                                            (r.flag('rtl') ? 1 : -1) *
-                                                (r['layout'] == 'spread'
-                                                    ? 2
-                                                    : 1),
-                                      ),
+                                      () => s.send('turnPage', value: false),
                                     ),
                                     Flexible(
                                       child: TextButton(
@@ -140,15 +135,7 @@ class ReaderOverlay extends StatelessWidget {
                                     action(
                                       'Next page',
                                       Icons.chevron_right,
-                                      () => s.send(
-                                        'page',
-                                        value:
-                                            page +
-                                            (r.flag('rtl') ? -1 : 1) *
-                                                (r['layout'] == 'spread'
-                                                    ? 2
-                                                    : 1),
-                                      ),
+                                      () => s.send('turnPage', value: true),
                                     ),
                                     if (r.flag('text'))
                                       action(
@@ -252,92 +239,97 @@ void readerMenu(BuildContext c, Session s) {
   );
 }
 
-void appearance(BuildContext context, Session s) =>
-    sheet(context, 'Page appearance', (c) {
-      final r = s.reader;
-      final font = r.str('readingFont', 'default');
-      final size = r.integer('readingSize', 100);
-      return [
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          children: [
-            for (final (id, title) in const [
-              ('default', 'Auto'),
-              ('serif', 'Serif'),
-              ('sans', 'Sans'),
-            ])
-              _choice(
-                label: Text(title),
-                selected: font == id,
-                onSelected: (_) => s.send('appearance', value: id),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        group(c, [
-          ListTile(
-            title: const Text('Text size'),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                action(
-                  'Smaller',
-                  Icons.remove,
-                  size <= 80
-                      ? null
-                      : () => s.send('appearance', value: 'text-smaller'),
-                ),
-                Text('$size%'),
-                action(
-                  'Larger',
-                  Icons.add,
-                  size >= 150
-                      ? null
-                      : () => s.send('appearance', value: 'text-larger'),
-                ),
-              ],
+void appearance(BuildContext context, Session s) {
+  // Measure against the same fullscreen viewport the reader returns to.
+  s.send('chrome', value: false);
+  sheet(context, 'Page appearance', (c) {
+    final r = s.reader;
+    final font = r.str('readingFont', 'default');
+    final size = r.integer('readingSize', 100);
+    return [
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final (id, title) in const [
+            ('default', 'Auto'),
+            ('serif', 'Serif'),
+            ('sans', 'Sans'),
+          ])
+            _choice(
+              label: Text(title),
+              selected: font == id,
+              onSelected: (_) => s.send('appearance', value: id),
             ),
-          ),
-          toggle(s, 'whitePage', 'White reading pages'),
-          toggle(s, 'night', 'Warm night colors'),
-        ]),
-        eyebrow('Line spacing'),
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          children: [
-            for (final (value, title) in const [
-              (1.4, 'Tight'),
-              (1.65, 'Normal'),
-              (1.9, 'Wide'),
-            ])
-              _choice(
-                label: Text(title),
-                selected: r.number('readingLeading', 1.65) == value,
-                onSelected: (_) =>
-                    s.send('appearance', id: 'line-spacing', value: value),
+        ],
+      ),
+      const SizedBox(height: 12),
+      group(c, [
+        ListTile(
+          title: const Text('Text size'),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              action(
+                'Smaller',
+                Icons.remove,
+                size <= 80
+                    ? null
+                    : () => s.send('appearance', value: 'text-smaller'),
               ),
-          ],
+              Text('$size%'),
+              action(
+                'Larger',
+                Icons.add,
+                size >= 150
+                    ? null
+                    : () => s.send('appearance', value: 'text-larger'),
+              ),
+            ],
+          ),
         ),
-        eyebrow('Side margins'),
-        Scrub(
-          r.number('readingMarginX', 20),
-          16,
-          64,
-          12,
-          (v) => s.send('appearance', id: 'reading-margin-x', value: v),
-        ),
-        eyebrow('Top and bottom margins'),
-        Scrub(
-          r.number('readingMarginY', 36),
-          0,
-          80,
-          20,
-          (v) => s.send('appearance', id: 'reading-margin-y', value: v),
-        ),
-      ];
-    }, listen: s);
+        toggle(s, 'whitePage', 'White reading pages'),
+        toggle(s, 'night', 'Warm night colors'),
+      ]),
+      eyebrow('Line spacing'),
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final (value, title) in const [
+            (1.4, 'Tight'),
+            (1.65, 'Normal'),
+            (1.9, 'Wide'),
+          ])
+            _choice(
+              label: Text(title),
+              selected: r.number('readingLeading', 1.65) == value,
+              onSelected: (_) =>
+                  s.send('appearance', id: 'line-spacing', value: value),
+            ),
+        ],
+      ),
+      eyebrow('Side margins'),
+      Scrub(
+        r.number('readingMarginX', 20),
+        0,
+        64,
+        16,
+        (v) => s.send('appearance', id: 'reading-margin-x', value: v),
+        preview: (v) => s.send('previewMargin', id: 'readingMarginX', value: v),
+      ),
+      eyebrow('Top and bottom margins'),
+      Scrub(
+        r.number('readingMarginY', 36),
+        0,
+        80,
+        20,
+        (v) => s.send('appearance', id: 'reading-margin-y', value: v),
+        preview: (v) => s.send('previewMargin', id: 'readingMarginY', value: v),
+      ),
+    ];
+  }, listen: s);
+}
 
 class Scrub extends StatefulWidget {
   const Scrub(
@@ -346,17 +338,26 @@ class Scrub extends StatefulWidget {
     this.max,
     this.divisions,
     this.change, {
+    this.preview,
     super.key,
   });
   final double value, min, max;
   final int? divisions;
   final ValueChanged<double> change;
+  final ValueChanged<double>? preview;
   @override
   State<Scrub> createState() => _ScrubState();
 }
 
 class _ScrubState extends State<Scrub> {
   double? dragging;
+  Timer? throttle;
+  @override
+  void dispose() {
+    throttle?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext c) {
     final v = (dragging ?? widget.value).clamp(widget.min, widget.max);
@@ -366,8 +367,16 @@ class _ScrubState extends State<Scrub> {
       max: widget.max,
       divisions: widget.divisions,
       label: v.round().toString(),
-      onChanged: (v) => setState(() => dragging = v),
+      onChanged: (v) {
+        setState(() => dragging = v);
+        if (widget.preview != null && throttle?.isActive != true) {
+          throttle = Timer(const Duration(milliseconds: 90), () {
+            if (mounted && dragging != null) widget.preview!(dragging!);
+          });
+        }
+      },
       onChangeEnd: (v) {
+        throttle?.cancel();
         setState(() => dragging = null);
         widget.change(v);
       },
@@ -384,23 +393,59 @@ Widget inkControls(BuildContext c, Session s) {
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           for (final tool in const ['pen', 'pencil', 'marker', 'eraser'])
-            IconButton(
-              tooltip: tool,
-              isSelected: r['tool'] == tool,
-              style: IconButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                shapeVariant: ButtonShapeVariant.round,
-                backgroundColor: r['tool'] == tool
-                    ? colors(c).primaryContainer
-                    : null,
+            Expanded(
+              child: Semantics(
+                selected: r['tool'] == tool,
+                child: Tooltip(
+                  message: tool,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => s.send('tool', value: tool),
+                    child: SizedBox(
+                      height: 76,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        alignment: Alignment.bottomCenter,
+                        children: [
+                          AnimatedPositioned(
+                            duration: Duration(
+                              milliseconds: MediaQuery.disableAnimationsOf(c)
+                                  ? 0
+                                  : 180,
+                            ),
+                            curve: Curves.easeOutCubic,
+                            bottom: r['tool'] == tool ? 17 : 5,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: colors(c).surfaceContainer,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: Image.asset(
+                                  'assets/tools/$tool.png',
+                                  width: 24,
+                                  height: 60,
+                                  cacheHeight: 180,
+                                ),
+                              ),
+                            ),
+                          ),
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 150),
+                            width: r['tool'] == tool ? 28 : 0,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: colors(c).primary,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
-              icon: Image.asset(
-                'assets/tools/$tool.png',
-                width: 24,
-                height: 60,
-                cacheHeight: 180,
-              ),
-              onPressed: () => s.send('tool', value: tool),
             ),
           action('Undo stroke', Icons.undo, () => s.send('undo')),
           action(

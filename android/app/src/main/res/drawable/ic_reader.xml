@@ -1,7 +1,5 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#243D34" android:pathData="M0,0H108V108H0Z" />
-    <path android:fillColor="#E1C394"
-        android:pathData="M54,38C46,32 36,31 26,34V71C36,68 46,69 54,76C62,69 72,68 82,71V34C72,31 62,32 54,38ZM51,41V69C45,65 37,64 31,65V38C38,37 46,37 51,41ZM57,41C62,37 70,37 77,38V65C71,64 63,65 57,69Z"
-        android:fillType="evenOdd" />
+    <!-- Android tints status icons as alpha masks. Use the launcher crescent and arcade. -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M53,7A16,16 0,1 1,36 31A18,18 0,0 0,53 7Z M9,33L48,48V95H38V66A9,13 0,0 0,20 66V95H9Z M99,24L60,48V95H70V66A9,13 0,0 1,88 66V95H99Z"/>
 </vector>

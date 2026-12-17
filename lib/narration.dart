@@ -74,6 +74,16 @@ class Narration {
         ms >= selectedAt - 40 &&
         ms < selectedAt + 100)
       return selected;
+    // On a slow device, the opening pause map can arrive after a seek
+    // into the credits. Once the spoken chapter has started, that old
+    // estimate must not drag every following word back into the credits.
+    if (selected >= 0 &&
+        selected < openingWord &&
+        rank[selected] < 2 &&
+        selectedAt >= times[openingWord] &&
+        ms >= selectedAt + 350) {
+      selected = -1;
+    }
     if (selected < 0 &&
         openingWord >= 0 &&
         ms < times[openingWord] &&
@@ -167,15 +177,33 @@ class Narration {
       releases[i] = end > t && end - t <= 3000 ? end : 0;
     }
 
+    final sequential = <int>[];
+    // Keep an immutable comparison clock only for words that get replaced.
+    // A previous repair must not validate the next one.
+    final original = <int, (int, int)>{};
+    int startAt(int i) => original[i]?.$1 ?? times[i];
+    int endAt(int i) => original[i]?.$2 ?? math.max(times[i], releases[i]);
     void cue(Map c, int priority) {
       if (c['offset'] is! num || c['start'] is! num) return;
       int off = (c['offset'] as num).toInt();
       final i = floorIndex(count, (j) => starts[j] <= off);
       if (i < 0 || ends[i] <= off) return;
+      if (priority != 10 && sequential.length >= 3) {
+        final at = floorIndex(sequential.length, (j) => sequential[j] < i) + 1;
+        final start = _ms(c['start']);
+        final end = math.max(start, _ms(c['end']));
+        if (at >= 3 && end < startAt(sequential[at - 3]) - 4000 ||
+            at + 2 < sequential.length &&
+                start > endAt(sequential[at + 2]) + 4000)
+          return;
+      }
       final token = wordExpression.firstMatch(
         (c['word'] ?? c['text'] ?? '').toString(),
       );
       if (token != null && keys[i] != _key(token[0]!).hashCode) return;
+      if (sequential.isNotEmpty && rank[i] == 4 && priority > 4) {
+        original[i] = (times[i], math.max(times[i], releases[i]));
+      }
       record(
         i,
         _ms(c['start']),
@@ -184,53 +212,7 @@ class Narration {
       );
     }
 
-    for (final c in link['spokenWordCorrections'] ?? []) {
-      cue(c, 10);
-    }
-    // Older releases stored multiple overlapping repairs, oldest first.
-    // Keep playback-clock, acoustic and manual corrections ahead of file
-    // extraction and give a fresh correction priority within its class.
-    final windows = link['repairWindows'] as List? ?? const [];
-    for (final window in windows.reversed) {
-      for (final c in window['cues'] ?? []) {
-        cue(
-          c,
-          window['fillOnly'] == true
-              ? 2
-              : window['located'] == true
-              ? 9
-              : window['ctc'] == true
-              ? (c['acousticRefined'] == true ? 8 : 7)
-              : window['live'] == true
-              ? 6
-              : 5,
-        );
-      }
-    }
-    for (final p in link['passages'] ?? []) {
-      final passage = p['text'] as String?;
-      if (passage == null || passage.isEmpty) continue;
-      int start = p['offset'] ?? -1;
-      if (start < 0 ||
-          start > text.length ||
-          !text.startsWith(passage, start)) {
-        start = text.indexOf(passage);
-        if (start < 0 || text.indexOf(passage, start + 1) >= 0) continue;
-      }
-      final first = floorIndex(count, (i) => starts[i] < start) + 1;
-      record(first, _ms(p['start']), 1);
-      for (final a in p['anchors'] ?? []) {
-        if (a is List && a.length >= 2 && a.first is int) {
-          cue({
-            'offset': start + a.first,
-            'start': a[1],
-            if (a.length >= 3) 'end': a[2],
-          }, 4);
-        }
-      }
-    }
-
-    void align(List rows, {int strength = 4}) {
+    void align(List rows, {int strength = 4, int origin = 0}) {
       // Use surrounding words to reattach after omissions, prefaces and
       // recognition errors. Common words alone never relocate the cursor.
       int cursor = -1, lastTime = 0;
@@ -240,15 +222,16 @@ class Narration {
       for (int ri = 0; ri <= rows.length; ri++) {
         if (ri < rows.length) {
           final row = rows[ri];
-          if (row is! Map || row['start'] is! num) continue;
+          if (row is! Map) continue;
           final words = row['words'] as List?;
           final parts = words == null || words.isEmpty ? [row] : words;
           for (final word in parts) {
             final matches = wordExpression
                 .allMatches((word['text'] ?? word['word'] ?? '').toString())
                 .toList();
-            final t = _ms(word['start'] ?? row['start']),
-                end = _ms(word['end'] ?? row['end']);
+            if ((word['start'] ?? row['start']) is! num) continue;
+            final t = origin + _ms(word['start'] ?? row['start']),
+                end = origin + _ms(word['end'] ?? row['end']);
             for (int j = 0; j < matches.length; j++) {
               tokens.add((
                 _key(matches[j][0]!).hashCode,
@@ -340,6 +323,45 @@ class Narration {
               }
             }
           }
+          // Recover after an unspoken chapter or a long jump where the
+          // book-wide rate is wrong. A unique ordered phrase is required.
+          if ((best < 0 || (cursor < 0 && score < 10)) &&
+              j + 4 < tokens.length &&
+              tokens[j + 4].$2 - t <= 5500 &&
+              (cursor < 0 || gap > 1200 || best < 0)) {
+            int rare = 0;
+            for (int h = 1; h < 5; h++) {
+              if (tokens[j + h].$1 != key &&
+                  heads.containsKey(tokens[j + h].$1)) {
+                rare = h;
+                if (previous[heads[tokens[j + h].$1]!] < 0) break;
+              }
+            }
+            int found = -1, visits = 0;
+            for (
+              int q = heads[tokens[j + rare].$1] ?? -1;
+              q >= 0;
+              q = previous[q]
+            ) {
+              if (++visits > 512) {
+                found = -1;
+                break;
+              }
+              final pos = q - rare;
+              if (pos < 0 || pos + 4 >= count) continue;
+              int h = 0;
+              while (h < 5 && keys[pos + h] == tokens[j + h].$1) {
+                h++;
+              }
+              if (h != 5) continue;
+              if (found >= 0) {
+                found = -1;
+                break;
+              }
+              found = pos;
+            }
+            if (found >= 0 && found >= cursor && rare != 0) best = found;
+          }
           if (best < 0) continue;
           record(best, t, priority, end);
           cursor = best + 1;
@@ -350,12 +372,72 @@ class Narration {
     }
 
     align(segments);
+    final windows = link['repairWindows'] as List? ?? const [];
+    // Prior releases persisted file and playback clocks together. A stale
+    // repair must not remove a whole phrase freshly decoded on the source
+    // clock. Compare to three neighbours, never one isolated ASR word.
+    if (windows.isNotEmpty) {
+      for (int i = 0; i < count; i++) {
+        if (rank[i] >= 4) sequential.add(i);
+      }
+    }
+    for (final c in link['spokenWordCorrections'] ?? []) {
+      cue(c, 10);
+    }
+    // Older releases stored multiple overlapping repairs, oldest first.
+    // Keep playback-clock, acoustic and manual corrections ahead of file
+    // extraction and give a fresh correction priority within its class.
+
+    for (final window in windows.reversed) {
+      for (final c in window['cues'] ?? []) {
+        cue(
+          c,
+          window['fillOnly'] == true
+              ? 2
+              : window['located'] == true
+              ? 9
+              : window['ctc'] == true
+              ? (c['acousticRefined'] == true ? 8 : 7)
+              : window['live'] == true
+              ? 6
+              : 5,
+        );
+      }
+    }
+    for (final p in link['passages'] ?? []) {
+      final passage = p['text'] as String?;
+      if (passage == null || passage.isEmpty) continue;
+      int start = p['offset'] ?? -1;
+      if (start < 0 ||
+          start > text.length ||
+          !text.startsWith(passage, start)) {
+        start = text.indexOf(passage);
+        if (start < 0 || text.indexOf(passage, start + 1) >= 0) continue;
+      }
+      final first = floorIndex(count, (i) => starts[i] < start) + 1;
+      record(first, _ms(p['start']), 1);
+      for (final a in p['anchors'] ?? []) {
+        if (a is List && a.length >= 2 && a.first is int) {
+          cue({
+            'offset': start + a.first,
+            'start': a[1],
+            if (a.length >= 3) 'end': a[2],
+          }, 4);
+        }
+      }
+    }
+
     if (link['sampledTranscript'] is List) {
       align(link['sampledTranscript'], strength: 3);
     }
-    for (final clip in clips) {
-      if (clip is Map && clip['segments'] is List)
+    for (final clip in clips.reversed) {
+      if (clip is! Map) continue;
+      final cached = clip['result'];
+      if (clip['segments'] is List) {
         align(clip['segments'], strength: 3);
+      } else if (cached is Map && cached['segments'] is List) {
+        align(cached['segments'], strength: 3, origin: _ms(clip['origin']));
+      }
     }
     // Audio editions often skip printed front matter. The long quiet
     // break after multiple short spoken credits is a provisional marker

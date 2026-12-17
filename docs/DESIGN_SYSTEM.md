@@ -1,6 +1,12 @@
 # Reader and library design
 
-## Android 0.6.3
+## Android 0.6.4
+
+The EPUB reader retains the text and offsets of every paragraph, including separate verse lines. It reads author alignment, text indents, font scales, emphasis, spacing and inset margins. Visible indentation is a layout placeholder. Tap, note and highlighting coordinates are converted back to the original text. On narrow columns, indentation and inset widths are limited and prose switches to start alignment to avoid large gaps between words. Short stanzas stay together where possible. Right-aligned credits can move to the next page along with the final lines of the quotation. This covers common book styles and does not implement every CSS property.
+
+The wallpaper swatch uses [Android dynamic colors](https://developer.android.com/develop/ui/views/theming/dynamic-colors) on Android 12 and newer. It is independent of the light, dark and OLED controls. The accent and surface refresh when the app returns to the foreground. The selected reading font applies to the app and resets earlier per-title font overrides. A new per-title choice lasts until the global font changes again.
+
+The player places a Material flower button over the shared skip controls. The pencil lifts out of the toolbar with a short line showing its color. The book inspector rotates once when opened unless motion is reduced. Touch stops the preview and allows manual rotation.
 
 System, Light and Dark use icon toggles with accessible names. OLED has a separate rounded card. Toggles and swatches follow the [Material 3 Expressive selection shapes](https://github.com/material-components/material-components-android/blob/master/docs/components/CommonButton.md). The selected control gets squarer corners while its peers remain round. Android draws the three system buttons over the active surface, with light or dark icons chosen for contrast. OLED uses a black surface. Fullscreen reading keeps the system bars hidden.
 

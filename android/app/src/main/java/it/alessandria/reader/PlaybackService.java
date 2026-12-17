@@ -63,6 +63,7 @@ public final class PlaybackService extends Service {
         handler.removeCallbacks(idle);
         if (session == null) {
             startForeground(43, new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_reader)
+                .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.launcher_art))
                 .setContentTitle("Alessandria").build());
             stopSelf();
             return;
@@ -88,7 +89,8 @@ public final class PlaybackService extends Service {
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
         media.setSessionActivity(open);
         startForeground(43, new Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_reader).setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setSmallIcon(R.drawable.ic_reader)
+                .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.launcher_art)).setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentTitle(session.playbackTitle).setContentIntent(open).setOnlyAlertOnce(true)
             .setStyle(new Notification.MediaStyle().setMediaSession(media.getSessionToken()).setShowActionsInCompactView(0, 1, 2))
             .addAction(button(android.R.drawable.ic_media_previous, "Back 15 seconds", "back", 1))

@@ -102,6 +102,7 @@ extension Catalog on NativeSession {
       await store.load();
       final saved = store.index;
       prefs = saved['prefs'];
+      await refreshPalette();
       for (final entry in <String, dynamic>{
         'formats': formats.toList(),
         'sort': 'recent',

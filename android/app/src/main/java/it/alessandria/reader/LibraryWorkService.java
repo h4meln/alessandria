@@ -35,6 +35,7 @@ public final class LibraryWorkService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 42, new Intent(this, LibraryWorkService.class)
             .setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
         startForeground(42, new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_reader)
+                .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.launcher_art))
             .setContentTitle("Processing your library").setContentIntent(open).setOngoing(true)
             .addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,
                 android.R.drawable.ic_menu_close_clear_cancel), "Stop", stop).build()).build());

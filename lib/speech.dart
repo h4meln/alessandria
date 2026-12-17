@@ -15,6 +15,9 @@ class Speech {
   double? priority;
   final queued = <double>[];
   final attempted = <int>{};
+  double lead = 7;
+  double? requested;
+  int? queuedAt;
   void dispose() {
     timer?.cancel();
     epoch++;
@@ -41,6 +44,9 @@ class Speech {
     through = data.number('through');
     queued.clear();
     attempted.clear();
+    lead = 7;
+    requested = null;
+    queuedAt = null;
     try {
       final src = await s.source(b);
       if (token != epoch) return;
@@ -143,7 +149,8 @@ class Speech {
   void prioritize(double time) {
     if (book == null || book != s.sound) return;
     queued.clear();
-    if (time > through + 2) queued.add(time + 6);
+    requested = time > through + 2 ? time + 6 : null;
+    if (requested != null) queued.add(requested!);
     buffer();
   }
 
@@ -153,7 +160,8 @@ class Speech {
     final t = book!.number('time'), length = book!.number('duration');
     final index = s.timing!, d = s.doc!;
     if (d.pages.isEmpty || length <= 0) return;
-    final p = s.reader.integer('page') + 3;
+    final p =
+        s.reader.integer('page') + (s.reader['layout'] == 'spread' ? 4 : 3);
     double until = t + 90;
     if (p < d.pages.length) {
       final next = d.pages[p], offset = index.bases[next.section] + next.start;
@@ -167,8 +175,9 @@ class Speech {
     // Continuous decoding owns its immediate frontier. Reserve the shared
     // model for short gaps only when the listener is well ahead.
     if (t < through + 8) return;
+    final ahead = s.audio.value.flag('paused') ? 7.0 : lead;
     for (
-      double center = t + 7;
+      double center = math.min(t + ahead, until - 1);
       center < math.min(length + 7, until);
       center += 20
     ) {
@@ -182,16 +191,22 @@ class Speech {
   Future<void> refill(Data b, int token) async {
     if (clip != null) {
       final key = clip!;
+      final time = b.number('time');
+      final wanted = requested;
+      final current =
+          wanted ?? time + (s.audio.value.flag('paused') ? 6 : lead);
       if (priority != null &&
-          (priority! - b.number('time')).abs() > 14 &&
+          (wanted != null && (priority! - wanted).abs() > 10 ||
+              priority! < time - 6 ||
+              priority! > time + lead + 16) &&
           b.number('time') > through + 8) {
-        final current = b.number('time') + 6;
         if (await call('retarget', b, {'clip': key, 'center': current}) ==
                 true &&
             token == epoch) {
           attempted.remove(priority! ~/ 16);
           priority = current;
           attempted.add(current ~/ 16);
+          requested = null;
         }
       }
       final result = await call('result', b, {'clip': key});
@@ -199,6 +214,10 @@ class Speech {
       await call('release', b, {'clip': key});
       if (token != epoch) return;
       final r = jsonDecode(result) as Data;
+      if (queuedAt != null) {
+        final latency = (elapsed.elapsedMilliseconds - queuedAt!) / 1000;
+        lead = (latency * s.audio.value.number('rate', 1) + 4).clamp(7.0, 56.0);
+      }
       if (r.items('segments').isNotEmpty) {
         data['recognizedClips'] = [
           ...data.items('recognizedClips').reversed.take(47).toList().reversed,
@@ -209,6 +228,16 @@ class Speech {
           },
         ];
         if (s.sound == b) s.align();
+        // The native checkpoint only contains sequential segments.
+        // Preserve the rolling repairs across process death as well.
+        try {
+          await s.store.record(b, data);
+        } on FileSystemException {
+          s.notice(
+            'The latest word timings could not be saved. Check free space.',
+          );
+        }
+        if (token != epoch) return;
       }
       clip = null;
     }
@@ -221,6 +250,9 @@ class Speech {
     if (await call('clip', b, {'clip': key, 'center': center}) == true &&
         token == epoch) {
       attempted.add(center ~/ 16);
+      if (attempted.length > 96) attempted.remove(attempted.first);
+      queuedAt = elapsed.elapsedMilliseconds;
+      requested = null;
       queued.remove(center);
       clip = key;
       priority = center;
@@ -262,6 +294,15 @@ class Speech {
         return;
       }
       through = result.number('through');
+      // On a slow device the first 12 s can still be decoding when playback
+      // reaches the next paragraph. Aim the first automatic clip ahead of it.
+      if (through == 0 &&
+          clip == null &&
+          requested == null &&
+          s.sound == b &&
+          !s.audio.value.flag('paused')) {
+        lead = (elapsed.elapsedMilliseconds / 1000 * 1.6).clamp(7.0, 44.0);
+      }
       if (result.items('preview').isNotEmpty) {
         final items =
             data.putIfAbsent('continuousTranscript', () => []) as List;

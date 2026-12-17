@@ -6,4 +6,4 @@
 | Windows desktop | Separate Wails/Go player and frontend. Mobile feature parity UNKNOWN. | Test playback and seeker on desktop; verify packaging and notices. |
 | Flutter | Android target, Dart analysis and widget tests. No iOS build target. | Current ARM device testing and accessibility review. |
 | Live microphone | UNKNOWN as a product requirement. Current reader aligns prerecorded audio. | Verify capture permissions only if microphone input enters scope. |
-| Dynamic color, flat accessible shelf | UNKNOWN for current target. | Validate with Android accessibility services and reduced-motion settings. |
+| Dynamic color, flat accessible shelf | Flutter tests cover Android palette roles independent of brightness, selection and narrow layouts. | Validate with Android accessibility services and reduced-motion settings on physical devices. |

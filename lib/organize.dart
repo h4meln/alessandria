@@ -223,6 +223,9 @@ void details(BuildContext context, Session s, Data original) {
   sheet(context, 'Book details', (c) {
     final b = s.byId[id] ?? original;
     final linked = s.byId[b['link']];
+    final recordings = s.books.where(
+      (item) => item['kind'] == 'audio' && item['link'] == id,
+    );
     return [
       BookInspection(s, b, key: ValueKey(id)),
       const SizedBox(height: 8),
@@ -277,6 +280,17 @@ void details(BuildContext context, Session s, Data original) {
             () => linkBook(c, s, b),
             info: linked?.str('title'),
           ),
+        for (final recording in recordings)
+          tile(
+            Icons.headphones_rounded,
+            'Linked audiobook',
+            () {
+              Navigator.pop(c);
+              details(context, s, recording);
+            },
+            info: recording.str('title'),
+            end: const Icon(Icons.chevron_right),
+          ),
         for (final entry in metadata.entries)
           if (!['title', 'author'].contains(entry.key) &&
               b.str(entry.key).isNotEmpty)
@@ -295,10 +309,15 @@ void details(BuildContext context, Session s, Data original) {
             title: Text(b.str('filename')),
           ),
       ]),
-      tile(Icons.delete_outline, 'Remove from library', () {
-        Navigator.pop(c);
-        s.send('remove', id: id);
-      }),
+      TextButton.icon(
+        style: TextButton.styleFrom(foregroundColor: colors(c).error),
+        icon: const Icon(Icons.delete_outline),
+        label: const Text('Remove from library'),
+        onPressed: () {
+          Navigator.pop(c);
+          s.send('remove', id: id);
+        },
+      ),
     ];
   }, listen: s);
 }

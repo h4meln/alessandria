@@ -340,7 +340,7 @@ class LiveProbe extends NativeSession {
     if (element == null) return false;
     final dynamic view = element!.state;
     final Leaf page = view.page;
-    final TextPainter? painter = view.text;
+    final BookTextLayout? painter = view.text;
     if (painter == null) return false;
     final track = timing!, box = element!.renderObject! as RenderBox;
     final base = track.bases[page.section];

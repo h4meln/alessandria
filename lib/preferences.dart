@@ -36,6 +36,11 @@ const _translations = <String, String>{
   'Medium': 'Medio|मध्यम|Moyen|Medio|Средний|Médio|Mittel|Gemiddeld',
   'High': 'Alto|उच्च|Élevé|Alto|Высокий|Alto|Hoch|Hoog',
   'Custom color': 'Colore personalizzato',
+  'Books': 'Libri',
+  'Documents': 'Documenti',
+  'Comics and images': 'Fumetti e immagini',
+  'Archives': 'Archivi',
+  'System colors': 'Colori di sistema|सिस्टम रंग|Couleurs système|Colores del sistema|Системные цвета|Cores do sistema|Systemfarben|Systeemkleuren',
   'Card corners': 'Angoli delle schede|कोने|Coins des cartes|Esquinas|Углы карточек|Cantos|Kartenecken|Kaarthoeken',
   'Settings shape': 'Forma delle impostazioni',
   'Compact mode': 'Modalità compatta|कॉम्पैक्ट|Mode compact|Modo compacto|Компактный режим|Modo compacto|Kompaktmodus|Compacte modus',
@@ -301,6 +306,8 @@ void _radius(BuildContext c, Session s) {
             Slider(
               value: radius,
               max: 36,
+              divisions: 9,
+              label: radius.round().toString(),
               onChanged: (v) {
                 rebuild(() => radius = v);
               },
@@ -497,7 +504,11 @@ void themes(BuildContext context, Session s) =>
                 spacing: 9,
                 runSpacing: 9,
                 children: [
-                  for (final name in [...palettes.keys, 'Custom color'])
+                  for (final name in [
+                    ...palettes.keys,
+                    if (p.items('systemPalette').length == 5) 'System colors',
+                    'Custom color',
+                  ])
                     _swatch(c, s, name),
                 ],
               ),
@@ -524,7 +535,7 @@ void themes(BuildContext context, Session s) =>
 Widget _swatch(BuildContext c, Session s, String name) {
   final custom = name == 'Custom color',
       selected = s.prefs.str('palette', 'Salvia') == name;
-  final palette = palettes[name] ?? palettes.values.first;
+  final palette = paletteFor(s.prefs, name);
   return Semantics(
     selected: selected,
     button: true,
@@ -574,13 +585,16 @@ Widget _swatch(BuildContext c, Session s, String name) {
                 ),
               ],
             ),
-            if (custom)
+            if (custom || name == 'System colors')
               Center(
                 child: CircleAvatar(
                   radius: 12,
                   backgroundColor: Colors.white,
                   foregroundColor: Colors.black,
-                  child: const Icon(Icons.colorize, size: 15),
+                  child: Icon(
+                    custom ? Icons.colorize : Icons.wallpaper_rounded,
+                    size: 15,
+                  ),
                 ),
               ),
           ],

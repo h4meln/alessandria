@@ -400,12 +400,24 @@ void main() {
     );
     add(
       'book/a.html',
-      '<p>First</p><div class="poetry"><div>Stella<br/>Luna</div><div>Notte</div></div><p>Last <a href="notes.html#fn1"><sup>1</sup></a></p>',
+      '<p>First</p><div class="poetry"><div>Stella<br/>Luna</div><div>Notte</div></div>'
+          '<blockquote class="calibre_10"><blockquote class="calibre_11">'
+          '<span class="italic">River, carry my song</span></blockquote>'
+          '<blockquote><span class="italic">Across the valley</span></blockquote></blockquote>'
+          '<p>Last <a href="notes.html#fn1"><sup>1</sup></a></p>',
     );
     add('book/notes.html', '<aside id="fn1"><p>Nota in italiano.</p></aside>');
     final section = EpubPackage(archive).chapters().single;
     expect(section.text, contains('Stella\nLuna'));
     expect(section.text, contains('Notte'));
+    expect(
+      section.text,
+      contains('River, carry my song\n\nAcross the valley\n\nLast'),
+    );
+    expect(
+      EpubPackage(archive).chapters(legacy: true).single.text,
+      isNot(contains('River,')),
+    );
     expect(section.styles.any((s) => s['italic'] == true), isTrue);
     expect(
       section.styles.singleWhere((s) => s['note'] != null)['note'],

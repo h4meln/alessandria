@@ -1,7 +1,7 @@
 name: alessandria
 description: Local books, comics and narrated reading for Android.
 publish_to: none
-version: 0.6.3+191
+version: 0.6.4+192
 environment:
   sdk: ^3.14.0
 dependencies:
@@ -25,6 +25,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - android/app/src/main/res/drawable-nodpi/launcher_art.png
     - assets/tools/
     - assets/fonts/DMSans-OFL.txt
     - assets/fonts/InstrumentSerif-OFL.txt

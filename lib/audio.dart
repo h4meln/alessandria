@@ -1,5 +1,17 @@
 part of 'main.dart';
 
+Widget _playButton(Session s, bool paused, double size) => IconButton.filled(
+  tooltip: paused ? 'Play' : 'Pause',
+  style: IconButton.styleFrom(
+    shape: MaterialShapeBorder(shape: MaterialShapes.flower),
+    padding: EdgeInsets.zero,
+    fixedSize: Size.square(size),
+    iconSize: size * .45,
+  ),
+  icon: Icon(paused ? Icons.play_arrow_rounded : Icons.pause_rounded),
+  onPressed: () => s.send('media', value: 'toggle'),
+);
+
 class MiniPlayer extends StatelessWidget {
   const MiniPlayer(this.s, {super.key});
   final Session s;
@@ -8,41 +20,76 @@ class MiniPlayer extends StatelessWidget {
     valueListenable: s.audio,
     builder: (c, a, _) {
       if (a.isEmpty) return const SizedBox.shrink();
-      return Material(
-        color: colors(c).secondaryContainer,
-        child: SafeArea(
-          top: false,
-          child: ListTile(
-            leading: IconButton.filled(
-              tooltip: a.flag('paused') ? 'Play' : 'Pause',
-              icon: Icon(
-                a.flag('paused')
-                    ? Icons.play_arrow_rounded
-                    : Icons.pause_rounded,
-              ),
-              onPressed: () => s.send('media', value: 'toggle'),
-            ),
-            title: Text(
-              a.str('title'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: a.number('duration') > 0
-                ? LinearProgressIndicator(
-                    semanticsLabel:
-                        'Playback position ' + clock(a.number('time')),
-                    value: (a.number('time') / a.number('duration')).clamp(
-                      0,
-                      1,
+      final book = s.byId[a['id']],
+          length = a.number('duration'),
+          position = a.number('time');
+      final scheme = colors(c);
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+          child: Material(
+            color: scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(26),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => s.send('open', id: a.str('id')),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+                child: Row(
+                  children: [
+                    if (book != null) ...[
+                      SizedBox(
+                        width: 42,
+                        height: 58,
+                        child: Cover(s, book, radius: 10),
+                      ),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            a.str('title'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(c).textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            [
+                              clock(position),
+                              if (length > 0) clock(length),
+                            ].join(' / '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(c).textTheme.labelSmall
+                                ?.copyWith(color: scheme.primary),
+                          ),
+                          const SizedBox(height: 7),
+                          if (length > 0)
+                            LinearProgressIndicator(
+                              borderRadius: BorderRadius.circular(4),
+                              semanticsLabel:
+                                  'Playback position ' + clock(position),
+                              value: (position / length).clamp(0, 1),
+                            ),
+                        ],
+                      ),
                     ),
-                  )
-                : Text(clock(a.number('time'))),
-            trailing: action(
-              'Stop playback',
-              Icons.close,
-              () => s.send('media', value: 'stop'),
+                    const SizedBox(width: 8),
+                    _playButton(s, a.flag('paused'), 50),
+                    action(
+                      'Stop playback',
+                      Icons.close,
+                      () => s.send('media', value: 'stop'),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            onTap: () => s.send('open', id: a.str('id')),
           ),
         ),
       );
@@ -110,8 +157,12 @@ class _TransportState extends State<Transport> {
           SliderTheme(
             data: SliderTheme.of(c).copyWith(
               trackHeight: 4,
+              trackGap: 6,
+              inactiveTrackColor: colors(c).secondaryContainer,
               trackShape: _AudioWave(
-                MediaQuery.disableAnimationsOf(c) ? 0 : a.number('time') % 1,
+                MediaQuery.disableAnimationsOf(c)
+                    ? 0
+                    : a.number('time') / 1.8 % 1,
               ),
             ),
             child: Slider(
@@ -198,35 +249,53 @@ class _TransportState extends State<Transport> {
                       ),
                     ),
                   ),
-                  IconButton.filledTonal(
-                    tooltip: 'Back 15 seconds',
-                    style: skipStyle,
-                    icon: const Icon(Icons.fast_rewind_rounded),
-                    onPressed: () => s.send('media', value: 'back'),
-                  ),
-                  IconButton.filled(
-                    tooltip: paused ? 'Play' : 'Pause',
-                    style: IconButton.styleFrom(
-                      sizeVariant: large
-                          ? ButtonSizeVariant.large
-                          : ButtonSizeVariant.medium,
-                      iconButtonWidth: compact || large
-                          ? IconButtonWidthVariant.standard
-                          : IconButtonWidthVariant.wide,
-                      shapeVariant: paused
-                          ? ButtonShapeVariant.round
-                          : ButtonShapeVariant.square,
+                  SizedBox(
+                    width: compact
+                        ? 162
+                        : large
+                        ? 226
+                        : 192,
+                    height: compact
+                        ? 66
+                        : large
+                        ? 90
+                        : 78,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Material(
+                          color: colors(c).secondaryContainer,
+                          shape: const StadiumBorder(),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              IconButton(
+                                tooltip: 'Back 15 seconds',
+                                style: skipStyle,
+                                icon: const Icon(Icons.fast_rewind_rounded),
+                                onPressed: () => s.send('media', value: 'back'),
+                              ),
+                              IconButton(
+                                tooltip: 'Forward 15 seconds',
+                                style: skipStyle,
+                                icon: const Icon(Icons.fast_forward_rounded),
+                                onPressed: () =>
+                                    s.send('media', value: 'forward'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        _playButton(
+                          s,
+                          paused,
+                          compact
+                              ? 66
+                              : large
+                              ? 90
+                              : 78,
+                        ),
+                      ],
                     ),
-                    icon: Icon(
-                      paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                    ),
-                    onPressed: () => s.send('media', value: 'toggle'),
-                  ),
-                  IconButton.filledTonal(
-                    tooltip: 'Forward 15 seconds',
-                    style: skipStyle,
-                    icon: const Icon(Icons.fast_forward_rounded),
-                    onPressed: () => s.send('media', value: 'forward'),
                   ),
                   action(
                     'Fine seek',
@@ -573,10 +642,10 @@ class _AudioWave extends GappedSliderTrackShape {
     if (length <= 0) return;
     final wave = ui.Path()..moveTo(start, rect.center.dy);
     for (double x = 1; x < length; x += 1.5) {
-      final fade = math.min(1.0, math.min(x, length - x) / 7);
+      final fade = math.min(1.0, math.min(x, length - x) / 8);
       wave.lineTo(
         start + dir * x,
-        rect.center.dy + 3.1 * fade * math.sin(2 * math.pi * (x / 24 - phase)),
+        rect.center.dy + 3.5 * fade * math.sin(2 * math.pi * (x / 40 - phase)),
       );
     }
     wave.lineTo(start + dir * length, rect.center.dy);

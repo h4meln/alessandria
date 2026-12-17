@@ -87,13 +87,30 @@ Widget _link(
   info: info,
   end: Icon(Icons.open_in_new, color: colors(c).primary),
 );
+Widget _appArt() => ClipOval(
+  child: Image.asset(
+    'android/app/src/main/res/drawable-nodpi/launcher_art.png',
+    width: 46,
+    height: 46,
+    cacheWidth: 144,
+    fit: BoxFit.cover,
+  ),
+);
 void _about(BuildContext context, Session s) => _page(
   context,
   s,
   'About',
   (c) => [
     _cluster(s, [
-      _row(c, s, Icons.auto_stories, 'Alessandria', null, primary: true),
+      _row(
+        c,
+        s,
+        Icons.auto_stories,
+        'Alessandria',
+        null,
+        primary: true,
+        badge: _appArt(),
+      ),
     ], pill: true),
     _cluster(s, [
       _row(
@@ -127,6 +144,7 @@ void _about(BuildContext context, Session s) => _page(
         () => showLicensePage(
           context: c,
           applicationName: 'Alessandria',
+          applicationIcon: _appArt(),
           applicationVersion: s.update.value.str('version'),
         ),
       ),
@@ -322,25 +340,79 @@ void _data(BuildContext context, Session s) =>
         ),
         Scrub(depth.toDouble(), 0, 8, 8, (v) => s.setPref('depth', v.round())),
         eyebrow(tr(c, 'Import formats')),
-        Wrap(
-          spacing: 6,
-          children: [
-            for (final format in s.library.items('formats'))
-              _choice(
-                label: Text(format[2]),
-                selected: selected.contains(format.first),
-                onSelected: (on) {
-                  final next = selected.toList();
-                  if (on) {
-                    next.add(format.first);
-                  } else {
-                    next.remove(format.first);
-                  }
-                  s.setPref('formats', next);
-                },
+        for (final (label, icon, extensions) in const [
+          (
+            'Books',
+            Icons.menu_book,
+            ['epub', 'pdf', 'fb2', 'fb3', 'mobi', 'azw', 'azw3', 'kf8'],
+          ),
+          (
+            'Documents',
+            Icons.article_outlined,
+            ['txt', 'md', 'html', 'htm', 'doc', 'docx', 'ppt', 'pptx', 'odt'],
+          ),
+          ('Audio', Icons.headphones, ['audio']),
+          ('Comics and images', Icons.collections_outlined, ['manga']),
+          ('Archives', Icons.folder_zip_outlined, ['archive']),
+        ])
+          if (extensions.any(
+            (f) => s.library.items('formats').any((row) => row.first == f),
+          ))
+            Card.filled(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(icon, color: colors(c).primary),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            tr(c, label),
+                            style: Theme.of(c).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final f in extensions)
+                          if (s.library
+                              .items('formats')
+                              .any((row) => row.first == f))
+                            _choice(
+                              label: Text(f.toUpperCase()),
+                              selected: selected.contains(f),
+                              onSelected: (on) {
+                                final next = selected.toSet();
+                                if (on) {
+                                  next.add(f);
+                                } else {
+                                  next.remove(f);
+                                }
+                                s.setPref('formats', next.toList());
+                              },
+                            ),
+                      ],
+                    ),
+                    if (extensions.length == 1)
+                      Text(
+                        (switch (extensions.first) {
+                          'audio' => audioFormats,
+                          'manga' => ['cbz', 'cbr', ...images],
+                          _ => ['zip', 'rar'],
+                        }).join(' · ').toUpperCase(),
+                        style: Theme.of(c).textTheme.bodySmall,
+                      ),
+                  ],
+                ),
               ),
-          ],
-        ),
+            ),
       ];
     });
 
@@ -447,38 +519,88 @@ void activity(BuildContext context, Session s) => sheet(context, 'Activity', (
       builder: (ctx, jobs, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (jobs.isEmpty) const Text('No jobs yet.'),
-          group(ctx, [
-            for (final j in jobs)
-              ListTile(
-                title: Text(j.str('title')),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(j.str('status')),
-                    if (j.flag('active'))
-                      LinearProgressIndicator(
-                        value: j['percent'] == null
-                            ? null
-                            : (j.number('percent') / 100).clamp(0, 1),
-                      ),
-                  ],
-                ),
-                trailing: j.flag('active')
-                    ? action(
-                        'Stop job',
-                        Icons.stop_circle_outlined,
-                        j.flag('stopping')
-                            ? null
-                            : () => s.send('stopJob', id: j.str('id')),
-                      )
-                    : action(
-                        'Dismiss',
-                        Icons.close,
-                        () => s.send('dismiss', id: j.str('id')),
-                      ),
+          if (jobs.isEmpty)
+            _cluster(s, [
+              _row(
+                ctx,
+                s,
+                Icons.done_all_rounded,
+                'All caught up',
+                null,
+                info: 'Imports and transcriptions will appear here.',
               ),
-          ]),
+            ]),
+          if (jobs.isNotEmpty)
+            _cluster(s, [
+              for (final j in jobs)
+                Material(
+                  color: j.flag('active')
+                      ? colors(ctx).secondaryContainer
+                      : colors(ctx).surfaceContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              backgroundColor: colors(ctx).surface,
+                              foregroundColor: colors(ctx).primary,
+                              child: Icon(
+                                j.str('title').toLowerCase().contains('import')
+                                    ? Icons.folder_copy_outlined
+                                    : Icons.graphic_eq_rounded,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    j.str('title'),
+                                    style: Theme.of(ctx).textTheme.titleSmall,
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    j.str('status'),
+                                    style: Theme.of(ctx).textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (j.flag('active'))
+                              action(
+                                'Stop job',
+                                Icons.stop_circle_outlined,
+                                j.flag('stopping')
+                                    ? null
+                                    : () => s.send('stopJob', id: j.str('id')),
+                              )
+                            else
+                              action(
+                                'Dismiss',
+                                Icons.close,
+                                () => s.send('dismiss', id: j.str('id')),
+                              ),
+                          ],
+                        ),
+                        if (j.flag('active'))
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(4, 12, 8, 4),
+                            child: LinearProgressIndicator(
+                              minHeight: 6,
+                              borderRadius: BorderRadius.circular(6),
+                              value: j['percent'] == null
+                                  ? null
+                                  : (j.number('percent') / 100).clamp(0, 1),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ]),
           if (jobs.any((j) => !j.flag('active')))
             TextButton(
               onPressed: () => s.send('clearJobs'),
@@ -488,25 +610,41 @@ void activity(BuildContext context, Session s) => sheet(context, 'Activity', (
       ),
     ),
     eyebrow('Reading history'),
-    if (history.isEmpty) const Text('Books you open will appear here.'),
-    for (final b in history)
-      bookTile(
-        c,
-        s,
-        b,
-        () {
-          Navigator.pop(c);
-          s.send('open', id: b.str('id'));
-        },
-        subtitle: b.str('position'),
-        trailing: PopupMenuButton<String>(
-          onSelected: (op) => s.send(op, id: b.str('id')),
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'reset', child: Text('Clear saved position')),
-            PopupMenuItem(value: 'hide', child: Text('Hide from history')),
-          ],
+    if (history.isEmpty)
+      _cluster(s, [
+        _row(
+          c,
+          s,
+          Icons.history,
+          'No recent books',
+          null,
+          info: 'Books you open will appear here.',
         ),
-      ),
+      ]),
+    if (history.isNotEmpty)
+      group(c, [
+        for (final b in history)
+          bookTile(
+            c,
+            s,
+            b,
+            () {
+              Navigator.pop(c);
+              s.send('open', id: b.str('id'));
+            },
+            subtitle: b.str('position'),
+            trailing: PopupMenuButton<String>(
+              onSelected: (op) => s.send(op, id: b.str('id')),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'reset',
+                  child: Text('Clear saved position'),
+                ),
+                PopupMenuItem(value: 'hide', child: Text('Hide from history')),
+              ],
+            ),
+          ),
+      ]),
   ];
 }, listen: s);
 

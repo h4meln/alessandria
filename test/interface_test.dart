@@ -168,6 +168,52 @@ void main() {
     await t.pump();
     expect(sent.last['op'], 'files');
   });
+  testWidgets('restored filter scrolls into view and layout shows icons', (
+    t,
+  ) async {
+    s.shelfPosition = {'kind': 'Images'};
+    await load(t);
+    expect(t.getRect(find.text('Images')).right, lessThan(320));
+    await t.tap(find.byTooltip('Layout'));
+    await t.pumpAndSettle();
+    expect(find.byIcon(Icons.view_in_ar_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.grid_view_rounded), findsWidgets);
+  });
+  testWidgets('paired book shows recording, and removal has an error color', (
+    t,
+  ) async {
+    await load(t);
+    await t.tap(find.text('Canti').last);
+    await t.pumpAndSettle();
+    expect(find.text('Linked audiobook'), findsOneWidget);
+    expect(find.text('Recording'), findsWidgets);
+    final remove = find.widgetWithText(TextButton, 'Remove from library');
+    expect(
+      t.widget<TextButton>(remove).style!.foregroundColor!.resolve({}),
+      Theme.of(t.element(remove)).colorScheme.error,
+    );
+  });
+  test('system palette follows Android tones independently of brightness', () {
+    final p = <String, dynamic>{
+      'palette': 'System colors',
+      'bookFont': 'Instrument Serif',
+      'systemPalette': [
+        0xff773311,
+        0xffddbbaa,
+        0xfffff8ef,
+        0xff211303,
+        0xffc7ac87,
+      ],
+    };
+    expect(themeFor(p, false).colorScheme.primary, const Color(0xff773311));
+    expect(themeFor(p, true).colorScheme.primary, const Color(0xffddbbaa));
+    expect(
+      themeFor(p, false).textTheme.bodyMedium!.fontFamily,
+      'Instrument Serif',
+    );
+    p['brightness'] = 'OLED';
+    expect(themeFor(p, true).colorScheme.surface, Colors.black);
+  });
   testWidgets('library, settings and theme stay usable at 320 dp', (t) async {
     await load(t);
     expect(find.text('Canti'), findsWidgets);
@@ -284,7 +330,8 @@ void main() {
     expect(sent.single['value'], 'toggle');
     await t.tap(find.byTooltip('Next page'));
     await t.pump();
-    expect(sent.last['value'], 1);
+    expect(sent.last['op'], 'turnPage');
+    expect(sent.last['value'], isTrue);
     await t.tap(find.byTooltip('Appearance'));
     await t.pumpAndSettle();
     await t.tap(find.text('Sans'));

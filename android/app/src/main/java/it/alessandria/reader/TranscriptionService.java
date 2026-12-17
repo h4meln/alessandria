@@ -29,6 +29,7 @@ public final class TranscriptionService extends Service {
             .addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,
                 android.R.drawable.ic_menu_close_clear_cancel), "Stop", stop).build())
             .setSmallIcon(R.drawable.ic_reader)
+                .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.launcher_art))
             .setContentTitle("Transcribing audiobook")
             .setContentText("On-device Whisper is processing audio")
             .setContentIntent(open).setOngoing(true).build());

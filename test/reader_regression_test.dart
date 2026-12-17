@@ -3,6 +3,7 @@ import 'package:alessandria/documents.dart';
 import 'package:alessandria/narration.dart';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:html/parser.dart' as html;
 import 'package:material_ui/material_ui.dart' hide Row;
 
 class _MemoryStore extends Store {
@@ -13,6 +14,245 @@ class _MemoryStore extends Store {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('standalone title and subtitle share the page center', (t) async {
+    final doc = html.parse(
+      '<body><h1>Title</h1><p class="subtitle">Chapter</p></body>',
+    );
+    final section = chapter(
+      doc,
+      'body {text-indent:1em} h1 {margin-left:3em}',
+      (_) => null,
+      (_) => null,
+    ).single;
+    final layout = layoutText(
+      section,
+      const TextStyle(fontSize: 16, height: 1.5),
+      300,
+      540,
+    );
+    addTearDown(layout.dispose);
+    final boxes = layout.getBoxesForSelection(
+      TextSelection(baseOffset: 0, extentOffset: section.text.length),
+    );
+    expect(boxes, hasLength(2));
+    for (final b in boxes) {
+      expect(b.toRect().center.dx, closeTo(150, 1));
+    }
+    expect((boxes.first.top + boxes.last.bottom) / 2, closeTo(270, 6));
+  });
+  testWidgets(
+    'paragraph typography preserves song offsets and word hit targets',
+    (t) async {
+      final doc = html.parse(
+        '<body><p>First line</p><p>Second line</p>'
+        '<blockquote><blockquote><span class="italic">My song</span></blockquote></blockquote>'
+        '<p class="credit"><span class="small">From a book</span></p></body>',
+      );
+      final section = chapter(
+        doc,
+        'p {margin:0;text-indent:1em} blockquote {margin:0 0 0 2em}'
+        '.small{font-size:80%} .credit{text-align:right} .italic{font-style:italic}',
+        (_) => null,
+        (_) => null,
+      ).single;
+      expect(
+        section.text,
+        'First line\n\nSecond line\n\nMy song\n\nFrom a book',
+      );
+      final layout = layoutText(
+        section,
+        const TextStyle(fontSize: 16, height: 1.5),
+        360,
+      );
+      addTearDown(layout.dispose);
+      Rect box(String word) {
+        final start = section.text.indexOf(word);
+        final r = layout
+            .getBoxesForSelection(
+              TextSelection(
+                baseOffset: start,
+                extentOffset: start + word.length,
+              ),
+            )
+            .first
+            .toRect();
+        expect(
+          layout.getPositionForOffset(r.center).offset,
+          inInclusiveRange(start, start + word.length),
+        );
+        return r;
+      }
+
+      final first = box('First'),
+          second = box('Second'),
+          verse = box('song'),
+          credit = box('From');
+      expect(first.left, closeTo(16, .1));
+      expect(second.top - first.top, closeTo(24, 1));
+      expect(verse.left, greaterThan(first.left));
+      expect(credit.left, greaterThan(170));
+      expect(credit.height, lessThan(first.height));
+      expect(section.styles.any((s) => s['italic'] == true), isTrue);
+      expect(layout.inlinePlaceholderBoxes, isEmpty);
+    },
+  );
+  test('part headings and short closing lines can move into prose', () {
+    final source = [
+      Section('PART ONE\n The river through the mountains'),
+      Section('END.'),
+    ];
+    final pages = [
+      Section('Preface\n\nPART ONE\n\nThe river through the mountains\n\nEND.'),
+    ];
+    final state = {
+      'edits': <String, dynamic>{},
+      'ink': <String, dynamic>{},
+      'marks': <String, dynamic>{'0:0': true, '1:0': true},
+    };
+    final result = relocateSections(source, pages, {'page': 1}, state)!;
+    expect(result.$3, pages.single.text.indexOf('END.'));
+    expect(result.$2['marks']['0:9'], isTrue);
+    expect(
+      relocateSections(
+        source,
+        [...pages, Section('END.\n\nFirst')],
+        {'page': 1},
+        state,
+      ),
+      isNull,
+    );
+  });
+  test('legacy saved positions and ink survive a restored nested song', () {
+    const before = 'The musician picked up his instrument and started to play.';
+    const after =
+        'The listeners clapped their hands at the end of the concert.';
+    const verse = 'The river passes through the valley';
+    final old = [Section('$before\n\n$after')];
+    final fresh = [Section('$before\n\n$verse\n\n$after')];
+    final start = old.single.text.indexOf('listeners');
+    final end = start + 9;
+    final saved = <String, dynamic>{
+      'edits': <String, dynamic>{},
+      'marks': <String, dynamic>{'0:$start': true},
+      'ink': <String, dynamic>{
+        '0': [
+          <String, dynamic>{
+            'anchor': start,
+            'ranges': [
+              [start, end],
+            ],
+          },
+        ],
+      },
+    };
+    final moved = relocateSections(old, fresh, {'pageOffset': start}, saved)!;
+    final n = fresh.single.text.indexOf('listeners');
+    expect(moved.$3, n);
+    expect(moved.$2['marks'], {'0:$n': true});
+    expect(moved.$2['ink']['0'].first['ranges'], [
+      [n, n + 9],
+    ]);
+    expect(saved['ink']['0'].first['anchor'], start);
+    expect(
+      relocateSections(old, [...fresh, ...fresh], {'pageOffset': start}, saved),
+      isNull,
+    );
+  });
+  test('old priority windows are relative to the captured playback origin', () {
+    final index = Narration.build(
+      ['river cloud mountain wind shore'],
+      80000,
+      [],
+      {},
+      [
+        {
+          'origin': 34.0,
+          'result': {
+            'segments': [
+              {
+                'words': [
+                  for (final (i, w)
+                      in 'river cloud mountain wind shore'.split(' ').indexed)
+                    {'text': w, 'start': i + .25, 'end': i + .6},
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    );
+    expect(index.times[0], 34250);
+    expect(index.evidence.length, 5);
+    expect(index.following(36260), 2);
+  });
+  test('sequential words reject a stale repair on a different clock', () {
+    const phrase = 'river cloud mountain wind shore sky evening';
+    final index = Narration.build(
+      [phrase],
+      120000,
+      [
+        {
+          'start': 1,
+          'words': [
+            for (final (i, w) in phrase.split(' ').indexed)
+              {'text': w, 'start': i + 1, 'end': i + 1.5},
+          ],
+        },
+      ],
+      {
+        'repairWindows': [
+          {
+            'live': true,
+            'cues': [
+              {'offset': 6, 'word': 'cloud', 'start': 96},
+            ],
+          },
+        ],
+      },
+      [],
+    );
+    expect(index.evidence.length, 7);
+    expect(index.times[1], 2000);
+  });
+  test('a unique spoken phrase recovers beyond a long omitted section', () {
+    const phrase = 'cloud mountain wind shore evening';
+    final index = Narration.build(
+      ['intro ' * 1800 + phrase],
+      1200000,
+      [
+        {
+          'start': 1,
+          'words': [
+            for (final (i, w) in phrase.split(' ').indexed)
+              {'text': w, 'start': i + 1, 'end': i + 1.5},
+          ],
+        },
+      ],
+      {},
+      [],
+    );
+    expect(index.evidence.first, 1800);
+    expect(index.following(2010), 1801);
+  });
+  test('forced text alone cannot promote a word to acoustic evidence', () {
+    const phrase = 'cielo mare neve fiume vela terra';
+    final heard = <Data>[], cues = <Data>[];
+    for (final (i, w) in phrase.split(' ').indexed) {
+      final start = phrase.indexOf(w);
+      heard.add({'start': i, 'end': i + .4, 'word': w, 'confidence': .95});
+      cues.add({
+        'start': i,
+        'end': i + .4,
+        'offset': start,
+        'endOffset': start + w.length,
+        'confidence': .95,
+      });
+    }
+    final data = {'heard': heard, 'cues': cues};
+    expect(corroboratedCues(phrase, 80, data).first['offset'], 80);
+    heard.first['word'] = 'sole';
+    expect(corroboratedCues(phrase, 80, data), isEmpty);
+  });
   testWidgets(
     'ebook alone turns at both margins, slow swipes work and reflow keeps the paragraph',
     (t) async {
@@ -73,6 +313,18 @@ void main() {
       final leaf = doc.pages[s.reader.integer('page')];
       expect(leaf.start, lessThanOrEqualTo(anchor));
       expect(leaf.end, greaterThan(anchor));
+      await s.send('appearance', id: 'reading-margin-y', value: 64);
+      await t.pumpAndSettle();
+      expect(t.getSize(find.byType(LeafView)), const Size(230, 412));
+      expect(s.current!.integer('pageOffset'), anchor);
+      s.reader['layout'] = 'spread';
+      s.announce();
+      await t.pumpAndSettle();
+      expect(t.getSize(find.byType(LeafView).first), const Size(96, 412));
+      expect(
+        t.widget<LeafView>(find.byType(LeafView).first).size,
+        const Size(96, 412),
+      );
       await t.tapAt(const Offset(170, 200));
       await t.pump();
       expect(s.reader.flag('chrome'), true);
@@ -80,6 +332,31 @@ void main() {
       s.dispose();
     },
   );
+  test('spreads resolve both placeholder leaves in either direction', () {
+    final s = NativeSession()
+      ..current = {'id': 'book'}
+      ..state = {'marks': <String, dynamic>{}}
+      ..reader = {'tool': 'read', 'layout': 'spread'};
+    final doc = s.doc =
+        ReaderDocument('', [
+            Section('abcdef'),
+            Section('x'),
+            Section('abcdef'),
+          ], true)
+          ..pages = [const Leaf(0), const Leaf(1, 0, 1), const Leaf(2)]
+          ..measuring = true
+          ..measure = (j) => [Leaf(j, 0, 2), Leaf(j, 2, 4), Leaf(j, 4, 6)];
+    s.jump(1);
+    expect(doc.pages[2].end, 2);
+    s.turnPage(true);
+    expect(s.current!['pageOffset'], 2);
+    s.turnPage(false);
+    expect(s.current!['page'], 1);
+    s.turnPage(false);
+    expect(s.current!['page'], 0);
+    expect(s.current!['pageOffset'], 2);
+    s.dispose();
+  });
   test('drawing widths and colors are per instrument', () async {
     final s = NativeSession()..store = _MemoryStore();
     await s.send('tool', value: 'pencil');
@@ -207,6 +484,11 @@ void main() {
       expect(n.openingWord, 67);
       expect(n.following(5000), -1);
       expect(n.following(16000), 67);
+      expect(n.following(36000, selected: 50, selectedAt: 36000), 50);
+      expect(
+        n.following(42500, selected: 50, selectedAt: 36000),
+        n.following(42500),
+      );
       expect(n.rank[67], 1);
       expect(n.evidence, isEmpty);
       for (int i = 1; i < n.times.length; i++)

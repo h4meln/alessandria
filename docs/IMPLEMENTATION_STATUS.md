@@ -1,5 +1,29 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.4 pre-release
+
+The local Italian Dune EPUB contains nested block quotations with direct styled text and no paragraph element. The oldest paragraph-only reader missed 2,926 non-whitespace characters, including 84 of 737 candidate verse and italic passages. A failed bookmark migration could select this old parser again. The new reader matched all 1,057,792 non-whitespace source characters in spine order after excluding non-reading elements and image placeholders. All 365 legacy section starts mapped, as did a saved location beside the first song. Edits and ambiguous annotations still require an unambiguous match to change layouts.
+
+Flutter rendered the title page with its illustration, chapter opening, quotation credit and six-line song locally. With the bundled Instrument Serif at 24 logical pixels, the 320 × 530, 218 × 408 and 145 × 234 text areas produced 40,238, 58,196 and 89,483 non-empty text boxes respectively. The checks found no vertical clipping, blank leaves or unexplained horizontal overflow. Character coverage is specific to this edition. New tests cover nested verse without paragraphs, paragraph indentation and spacing, centered titles, image offsets and tapping the printed words.
+
+The live tests used a two-core x86_64 Android emulator with 1.93 GiB of RAM, Android MediaPlayer, CPU Whisper tiny Q5_1 with one recognition thread, and the matching 20.5-hour local MP3. Each run used a new ID with no transcript. A helper reserved up to 768 MiB and the app received a critical memory trim. The optional Italian acoustic pack was absent. Its corroboration guard was tested with synthetic cues.
+
+An intermediate run under contention exposed a stale selection after the map of opening pauses arrived. The selected credit could shift the provisional timeline by over 20 seconds. The estimated seek is now released when the spoken chapter has started. A regression test preserves the initial tapped word and verifies recovery on the new clock. Comparisons against archived recognition are estimates, not hand-labeled onsets.
+
+The final live run used the paragraph renderer and the corrected opening clock. The subsequent title-page centering and illustration sizing adjustments were checked separately with the local EPUB and Flutter widget tests. During 153.6 seconds of playback, the probe recorded the following results.
+
+| Observation | Result |
+|---|---|
+| Highlight samples | 319 on the expected page, 0 off page, 15 using recognition |
+| Double taps during transcription | 7 of 7 acknowledged on the requested word, including one recognized word |
+| Dispatch after second release | 0–2 ms |
+| First frame and Android acknowledgement | 17 ms and 65 ms median respectively, 128 ms maximum acknowledgement |
+| Memory | 318 MiB minimum available, reader PSS median 230 MiB and peak 252 MiB |
+| Continuous recognition | 12 s plus one priority clip, slower than playback |
+| Comparison with archived speech windows | 400 ms median absolute difference on 232 matched samples, 2,288 ms maximum |
+
+Across 88 words in common with the earlier 0.6.2/0.6.3 engine, median absolute difference fell from 673 to 489 ms. The previous run had lower median seek acknowledgement (30 ms) and more sequential transcription (40 s). Emulator load and available RAM varied. These short probes measure page attachment and seek handling, not speaker latency, perfect synchronization or sustained performance on a physical phone.
+
 ## Flutter 0.6.2 pre-release
 
 The local live probe used the supplied Italian Dune EPUB and corresponding single MP3 (201,665 extracted words, about 20.5 hours of audio). Each run used a new book ID and started with no transcript. The Android x86_64 emulator had two cores and 1.93 GiB of RAM. Android MediaPlayer and CPU Whisper tiny Q5_1 ran together, with one inference thread. A separate low-memory helper reserved up to 768 MiB. No input files or raw device logs are distributed.
