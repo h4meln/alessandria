@@ -33,6 +33,8 @@ public final class MainActivity extends FlutterActivity {
 
     @Override public void configureFlutterEngine(FlutterEngine engine){
         super.configureFlutterEngine(engine);
+        engine.getPlatformViewsController().getRegistry().registerViewFactory(
+            "alessandria/wave",new PlaybackProgress.Factory(engine.getDartExecutor().getBinaryMessenger()));
         session=ReaderSession.open(this);
         files=new FolderImport(getContentResolver());
         root=new File(getFilesDir(),"reader-v1");
@@ -154,7 +156,17 @@ public final class MainActivity extends FlutterActivity {
                 background(updates,reply,()->AppUpdates.check(this,Boolean.TRUE.equals(call.argument("previews")),Boolean.TRUE.equals(call.argument("manual"))));return;
             case "storage":background(io, reply, () -> LibraryStorage.measure(this));return;
             case "openingPauses":
-                background(io, reply, () -> WhisperEngine.openingPauses(this,source(src)));return;
+                background(io, reply, () -> {
+                    int start = number(call,"start").intValue();
+                    if (start > 0) {
+                        var info = new android.app.ActivityManager.MemoryInfo();
+                        getSystemService(android.app.ActivityManager.class).getMemoryInfo(info);
+                        if (info.lowMemory || getSystemService(android.os.PowerManager.class)
+                                .getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE)
+                            return null;
+                    }
+                    return WhisperEngine.openingPauses(this,source(src),start);
+                });return;
             case "notify":
                 if(android.os.Build.VERSION.SDK_INT>=33 && !getSystemService(android.app.NotificationManager.class).areNotificationsEnabled())
                     requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},31);

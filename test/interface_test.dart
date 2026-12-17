@@ -69,6 +69,14 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  void reducedMotion(WidgetTester t) {
+    t.binding.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(
+      t.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
+    );
+  }
+
   testWidgets('Android navigation follows surface, system and OLED at 320 dp', (
     t,
   ) async {
@@ -107,6 +115,8 @@ void main() {
     t,
   ) async {
     await load(t);
+    reducedMotion(t);
+    await t.pump();
     await t.tap(find.text('Canti').last);
     await t.pumpAndSettle();
     expect(find.text('Book details'), findsOneWidget);
@@ -144,6 +154,12 @@ void main() {
       await t.ensureVisible(models.first);
       await t.pumpAndSettle();
       final spine = find.byKey(const ValueKey('spine')).first;
+      reducedMotion(t);
+      await t.pump();
+      await t.longPressAt(t.getCenter(spine));
+      await t.pumpAndSettle();
+      expect(find.byType(BookInspection), findsNothing);
+      expect(sent.where((e) => e['op'] == 'open'), isEmpty);
       await t.tapAt(t.getCenter(spine));
       await t.pumpAndSettle();
       final inspect = find.byType(BookInspection);
@@ -162,6 +178,106 @@ void main() {
       expect(face('back'), findsOneWidget);
     },
   );
+  testWidgets(
+    'inspection keeps rotating after its first revolution and a drag',
+    (t) async {
+      await load(t);
+      await t.tap(find.text('Canti').last);
+      await t.pump();
+      await t.pump(const Duration(seconds: 4));
+      final model = find.descendant(
+        of: find.byType(BookInspection),
+        matching: find.byType(BookModel),
+      );
+      double yaw() => t.widget<BookModel>(model).yaw;
+      final first = yaw();
+      await t.pump(const Duration(seconds: 2));
+      expect(yaw(), isNot(closeTo(first, .01)));
+      await t.drag(find.byType(BookInspection), const Offset(52, 0));
+      await t.pump();
+      final dragged = yaw();
+      await t.pump(const Duration(seconds: 2));
+      expect(yaw(), isNot(closeTo(dragged, .01)));
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets('home resume uses the Material flower, font and audio target', (
+    t,
+  ) async {
+    await load(t);
+    s.setPref('bookFont', 'monospace');
+    await t.pumpAndSettle();
+    expect(
+      t.widget<Text>(find.text('Alessandria')).style?.fontFamily,
+      'monospace',
+    );
+    final button = find.descendant(
+      of: find.byType(ContinueCard),
+      matching: find.byType(IconButton),
+    );
+    expect(
+      t.widget<IconButton>(button).style!.shape!.resolve({}),
+      isA<MaterialShapeBorder>(),
+    );
+    await t.tap(button);
+    await t.pump();
+    expect(sent.last['op'], 'resumeAudio');
+    expect(sent.last['id'], 'a');
+  });
+  testWidgets(
+    'system palette is a checked Customize switch and restores the manual palette',
+    (t) async {
+      await load(t);
+      s.setPref('palette', 'Laguna');
+      s.setPref('systemPalette', [
+        0xff773311,
+        0xffddbbaa,
+        0xfffff8ef,
+        0xff211303,
+        0xffc7ac87,
+      ]);
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Settings'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Customize'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('System colors'));
+      await t.pumpAndSettle();
+      expect(s.prefs['palette'], 'System colors');
+      final thumb = SwitchTheme.of(t.element(find.byType(Switch).first))
+          .thumbIcon!;
+      expect(thumb.resolve({WidgetState.selected})?.icon, Icons.check_rounded);
+      expect(thumb.resolve({}), isNull);
+      await t.tap(find.text('Themes'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('palette-System colors')), findsNothing);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await t.tap(find.text('System colors'));
+      await t.pumpAndSettle();
+      expect(s.prefs['palette'], 'Laguna');
+    },
+  );
+  testWidgets(
+    'unpaired ebook can select a recording and writes the link on audio only',
+    (t) async {
+      reducedMotion(t);
+      await load(t);
+      s.byId['a']!.remove('link');
+      await t.tap(find.text('Canti').last);
+      await t.pumpAndSettle();
+      expect(find.text('Link an audiobook'), findsOneWidget);
+      expect(find.text('Link an ebook'), findsNothing);
+      await t.ensureVisible(find.text('Link an audiobook'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Link an audiobook'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Recording').last);
+      await t.pumpAndSettle();
+      expect(sent.last, {'op': 'link', 'id': 'a', 'value': 'b'});
+    },
+  );
+
   testWidgets('empty library opens Android picker', (t) async {
     await load(t, empty: true);
     await t.tap(find.text('Add books'));
@@ -183,6 +299,8 @@ void main() {
     t,
   ) async {
     await load(t);
+    reducedMotion(t);
+    await t.pump();
     await t.tap(find.text('Canti').last);
     await t.pumpAndSettle();
     expect(find.text('Linked audiobook'), findsOneWidget);

@@ -43,7 +43,7 @@ class ReaderOverlay extends StatelessWidget {
                     Expanded(
                       child: Text(
                         r.str('title'),
-                        style: serif(24),
+                        style: displayType(context, 24),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -211,6 +211,13 @@ void readerMenu(BuildContext c, Session s) {
             s.send('editPage');
           }),
         ],
+        if (canNarrate(r))
+          tile(
+            Icons.headphones_rounded,
+            r['linked'] == null ? 'Link an audiobook' : 'Linked audiobook',
+            () => linkRecording(ctx, s, s.byId[r['id']] ?? r),
+            info: s.byId[r['linked']]?.str('title'),
+          ),
         if (r['linked'] != null) ...[
           tile(Icons.file_open_outlined, 'Import word timings', () {
             Navigator.pop(ctx);
@@ -221,11 +228,6 @@ void readerMenu(BuildContext c, Session s) {
               Navigator.pop(ctx);
               s.send('transcribe');
             }),
-          tile(
-            Icons.link,
-            'Linked audiobook',
-            () => linkBook(ctx, s, s.byId[r['linked']]!),
-          ),
           const Padding(
             padding: EdgeInsets.all(14),
             child: Text(
@@ -399,47 +401,35 @@ Widget inkControls(BuildContext c, Session s) {
                 child: Tooltip(
                   message: tool,
                   child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
+                    overlayColor: const WidgetStatePropertyAll(
+                      Colors.transparent,
+                    ),
+                    splashFactory: NoSplash.splashFactory,
                     onTap: () => s.send('tool', value: tool),
                     child: SizedBox(
-                      height: 76,
+                      height: 88,
                       child: Stack(
                         clipBehavior: Clip.none,
                         alignment: Alignment.bottomCenter,
                         children: [
-                          AnimatedPositioned(
-                            duration: Duration(
-                              milliseconds: MediaQuery.disableAnimationsOf(c)
-                                  ? 0
-                                  : 180,
+                          Positioned(
+                            bottom: r['tool'] == tool ? 24 : 12,
+                            child: Image.asset(
+                              'assets/tools/$tool.png',
+                              width: 24,
+                              height: 60,
+                              cacheHeight: 180,
                             ),
-                            curve: Curves.easeOutCubic,
-                            bottom: r['tool'] == tool ? 17 : 5,
-                            child: DecoratedBox(
+                          ),
+                          if (r['tool'] == tool)
+                            Container(
+                              width: 28,
+                              height: 4,
                               decoration: BoxDecoration(
-                                color: colors(c).surfaceContainer,
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(4),
-                                child: Image.asset(
-                                  'assets/tools/$tool.png',
-                                  width: 24,
-                                  height: 60,
-                                  cacheHeight: 180,
-                                ),
+                                color: colors(c).primary,
+                                borderRadius: BorderRadius.circular(4),
                               ),
                             ),
-                          ),
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 150),
-                            width: r['tool'] == tool ? 28 : 0,
-                            height: 4,
-                            decoration: BoxDecoration(
-                              color: colors(c).primary,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                          ),
                         ],
                       ),
                     ),
@@ -484,6 +474,10 @@ Widget inkControls(BuildContext c, Session s) {
                         tooltip: '#' + color,
                         style: IconButton.styleFrom(
                           shapeVariant: ButtonShapeVariant.round,
+                          side: BorderSide(
+                            color: colors(ctx).outline,
+                            width: 1.5,
+                          ),
                           backgroundColor: Color(
                             int.parse('ff' + color, radix: 16),
                           ),
@@ -613,7 +607,7 @@ void findInBook(BuildContext c, Session s, {bool highlights = false}) {
             children: [
               Text(
                 highlights ? 'Highlighted phrases' : 'Find in book',
-                style: serif(32),
+                style: displayType(c, 32),
               ),
               const SizedBox(height: 12),
               if (!highlights)

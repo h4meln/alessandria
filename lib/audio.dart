@@ -1,15 +1,28 @@
 part of 'main.dart';
 
-Widget _playButton(Session s, bool paused, double size) => IconButton.filled(
+final _flower = MaterialShapeBorder(shape: MaterialShapes.flower);
+
+Widget _playButton(
+  Session s,
+  bool paused,
+  double size, {
+  VoidCallback? onPressed,
+  bool inverse = false,
+}) => IconButton.filled(
   tooltip: paused ? 'Play' : 'Pause',
   style: IconButton.styleFrom(
-    shape: MaterialShapeBorder(shape: MaterialShapes.flower),
+    shape: _flower,
+    side: BorderSide.none,
+    backgroundColor: inverse ? Colors.white : null,
+    foregroundColor: inverse
+        ? paletteFor(s.prefs, s.prefs.str('palette')).$1
+        : null,
     padding: EdgeInsets.zero,
     fixedSize: Size.square(size),
     iconSize: size * .45,
   ),
   icon: Icon(paused ? Icons.play_arrow_rounded : Icons.pause_rounded),
-  onPressed: () => s.send('media', value: 'toggle'),
+  onPressed: onPressed ?? () => s.send('media', value: 'toggle'),
 );
 
 class MiniPlayer extends StatelessWidget {
@@ -30,7 +43,7 @@ class MiniPlayer extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
           child: Material(
             color: scheme.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(26),
+            shape: const RoundedRectangleBorder(),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: () => s.send('open', id: a.str('id')),
@@ -70,11 +83,13 @@ class MiniPlayer extends StatelessWidget {
                           ),
                           const SizedBox(height: 7),
                           if (length > 0)
-                            LinearProgressIndicator(
-                              borderRadius: BorderRadius.circular(4),
-                              semanticsLabel:
-                                  'Playback position ' + clock(position),
-                              value: (position / length).clamp(0, 1),
+                            Semantics(
+                              label: 'Playback position ' + clock(position),
+                              child: _PlaybackWave(
+                                s,
+                                (position / length).clamp(0, 1),
+                                a.flag('paused'),
+                              ),
                             ),
                         ],
                       ),
@@ -154,30 +169,46 @@ class _TransportState extends State<Transport> {
                   ),
               ],
             ),
-          SliderTheme(
-            data: SliderTheme.of(c).copyWith(
-              trackHeight: 4,
-              trackGap: 6,
-              inactiveTrackColor: colors(c).secondaryContainer,
-              trackShape: _AudioWave(
-                MediaQuery.disableAnimationsOf(c)
-                    ? 0
-                    : a.number('time') / 1.8 % 1,
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              if (_hasWave(s))
+                Positioned(
+                  left: 20,
+                  right: 20,
+                  child: IgnorePointer(
+                    child: _PlaybackWave(
+                      s,
+                      (pos / math.max(1.0, length)).clamp(0.0, 1.0),
+                      paused || preview != null,
+                    ),
+                  ),
+                ),
+              SliderTheme(
+                data: _hasWave(s)
+                    ? SliderTheme.of(c).copyWith(
+                        trackHeight: 0,
+                        activeTrackColor: Colors.transparent,
+                        inactiveTrackColor: Colors.transparent,
+                        thumbColor: colors(c).primary,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                      )
+                    : SliderTheme.of(c),
+                child: Slider(
+                  value: pos.toDouble(),
+                  max: math.max(1.0, length),
+                  label: clock(pos),
+                  semanticFormatterCallback: clock,
+                  onChanged: length <= 0
+                      ? null
+                      : (v) => setState(() => preview = v),
+                  onChangeEnd: (v) {
+                    s.send('seek', value: v);
+                    setState(() => preview = null);
+                  },
+                ),
               ),
-            ),
-            child: Slider(
-              value: pos.toDouble(),
-              max: math.max(1.0, length),
-              label: clock(pos),
-              semanticFormatterCallback: clock,
-              onChanged: length <= 0
-                  ? null
-                  : (v) => setState(() => preview = v),
-              onChangeEnd: (v) {
-                s.send('seek', value: v);
-                setState(() => preview = null);
-              },
-            ),
+            ],
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -308,7 +339,7 @@ class _TransportState extends State<Transport> {
                           valueListenable: s.audio,
                           builder: (c, now, _) => Text(
                             clock(now.number('time')),
-                            style: serif(34),
+                            style: displayType(c, 34),
                             textAlign: TextAlign.center,
                           ),
                         ),
@@ -350,7 +381,7 @@ class AudioScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         leading: action('Library', Icons.arrow_back, () => s.send('close')),
-        title: Text(b.str('title'), style: serif(24)),
+        title: Text(b.str('title'), style: displayType(c, 24)),
         actions: [
           action(
             'Bookmark audio',
@@ -411,7 +442,10 @@ class AudioScreen extends StatelessWidget {
                       : a.str('preview').isNotEmpty
                       ? SingleChildScrollView(
                           padding: const EdgeInsets.all(24),
-                          child: Text(a.str('preview'), style: serif(26)),
+                          child: Text(
+                            a.str('preview'),
+                            style: displayType(c, 26),
+                          ),
                         )
                       : Center(
                           child: Padding(
@@ -594,73 +628,61 @@ class _TranscriptState extends State<Transcript> {
   }
 }
 
-// Keep Material's hit testing, focus, thumb, inactive track and stop.
-// Phase is driven by the existing playback clock, with no second ticker.
-class _AudioWave extends GappedSliderTrackShape {
-  const _AudioWave(this.phase);
-  final double phase;
+bool _hasWave(Session s) => s is NativeSession && Platform.isAndroid;
+
+class _PlaybackWave extends StatefulWidget {
+  const _PlaybackWave(this.session, this.value, this.paused);
+  final Session session;
+  final double value;
+  final bool paused;
   @override
-  void paint(
-    PaintingContext context,
-    Offset offset, {
-    required RenderBox parentBox,
-    required SliderThemeData sliderTheme,
-    required Animation<double> enableAnimation,
-    required TextDirection textDirection,
-    required Offset thumbCenter,
-    Offset? secondaryOffset,
-    bool isDiscrete = false,
-    bool isEnabled = false,
-    double additionalActiveTrackHeight = 2,
-  }) {
-    super.paint(
-      context,
-      offset,
-      parentBox: parentBox,
-      sliderTheme: sliderTheme.copyWith(
-        activeTrackColor: Colors.transparent,
-        disabledActiveTrackColor: Colors.transparent,
-      ),
-      enableAnimation: enableAnimation,
-      textDirection: textDirection,
-      thumbCenter: thumbCenter,
-      secondaryOffset: secondaryOffset,
-      isDiscrete: isDiscrete,
-      isEnabled: isEnabled,
-    );
-    final rect = getPreferredRect(
-      parentBox: parentBox,
-      offset: offset,
-      sliderTheme: sliderTheme,
-      isEnabled: isEnabled,
-      isDiscrete: isDiscrete,
-    );
-    final rtl = textDirection == TextDirection.rtl, dir = rtl ? -1.0 : 1.0;
-    final start = rtl ? rect.right - 2 : rect.left + 2;
-    final length =
-        (thumbCenter.dx - start) * dir - (sliderTheme.trackGap ?? 6) - 2;
-    if (length <= 0) return;
-    final wave = ui.Path()..moveTo(start, rect.center.dy);
-    for (double x = 1; x < length; x += 1.5) {
-      final fade = math.min(1.0, math.min(x, length - x) / 8);
-      wave.lineTo(
-        start + dir * x,
-        rect.center.dy + 3.5 * fade * math.sin(2 * math.pi * (x / 40 - phase)),
-      );
+  State<_PlaybackWave> createState() => _PlaybackWaveState();
+}
+
+class _PlaybackWaveState extends State<_PlaybackWave> {
+  BasicMessageChannel<Object?>? channel;
+  List<Object> sent = const [];
+
+  List<Object> get values => [
+    (widget.value * 10000).round(),
+    colors(context).primary.toARGB32(),
+    colors(context).surfaceContainerHighest.toARGB32(),
+    !widget.paused &&
+        !MediaQuery.disableAnimationsOf(context) &&
+        TickerMode.valuesOf(context).enabled,
+  ];
+
+  void refresh() {
+    final current = values;
+    if (channel != null && !listEquals(sent, current)) {
+      sent = current;
+      channel!.send(current);
     }
-    wave.lineTo(start + dir * length, rect.center.dy);
-    context.canvas.drawPath(
-      wave,
-      Paint()
-        ..color = Color.lerp(
-          sliderTheme.disabledActiveTrackColor,
-          sliderTheme.activeTrackColor,
-          enableAnimation.value,
-        )!
-        ..strokeWidth = 4
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round
-        ..style = PaintingStyle.stroke,
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_hasWave(widget.session))
+      return LinearProgressIndicator(value: widget.value);
+    refresh();
+    return ExcludeSemantics(
+      child: SizedBox(
+        height: 16,
+        width: double.infinity,
+        child: AndroidView(
+          viewType: 'alessandria/wave',
+          creationParamsCodec: const StandardMessageCodec(),
+          creationParams: values,
+          onPlatformViewCreated: (id) {
+            if (!mounted) return;
+            channel = BasicMessageChannel<Object?>(
+              'alessandria/wave/$id',
+              const StandardMessageCodec(),
+            );
+            refresh();
+          },
+        ),
+      ),
     );
   }
 }

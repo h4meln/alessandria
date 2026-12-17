@@ -10,6 +10,127 @@ import 'package:material_ui/material_ui.dart' hide Row;
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'moved repair windows recover a unique passage without rewriting it',
+    () {
+      const phrase = 'river cloud mountain wind shore evening';
+      final cues = [
+        for (final (i, word) in phrase.split(' ').indexed)
+          {
+            'word': word,
+            'offset': phrase.indexOf(word),
+            'start': i + 1.0,
+            'end': i + 1.25,
+          },
+      ];
+      final source = {
+        'repairWindows': [
+          {'ctc': true, 'cues': cues},
+        ],
+        'spokenWordCorrections': [
+          {...cues[2], 'start': 3.14},
+        ],
+      };
+      final track = Narration.build(['\n\n' + phrase], 9000, [], source, []);
+      expect(track.times, [1000, 2000, 3140, 4000, 5000, 6000]);
+      expect(track.rank[2], 10);
+      expect(cues.first['offset'], 0);
+      final repeated = Narration.build(
+        ['\n\n' + phrase + '\n' + phrase],
+        16000,
+        [],
+        source,
+        [],
+      );
+      expect(repeated.evidence, isEmpty);
+    },
+  );
+
+  test(
+    'source-clock pauses correct premature words and keep manual timings',
+    () {
+      const text = 'river cloud. mountain wind shore evening';
+      final words = [
+        for (final (i, word) in text.replaceAll('.', '').split(' ').indexed)
+          {
+            'text': word,
+            'start': [.1, .4, 1.3, 1.6, 3.8, 4.2][i],
+          },
+      ];
+      final track = Narration.build(
+        [text],
+        5000,
+        [
+          {
+            'words': words,
+            'pauses': [
+              [1.0, 3.0],
+            ],
+          },
+        ],
+        {
+          'spokenWordCorrections': [
+            {'word': 'shore', 'offset': text.indexOf('shore'), 'start': 3.7},
+          ],
+        },
+        [],
+      );
+      expect(track.times[2], 3000);
+      expect(track.rank[2], lessThan(2));
+      expect(track.times[4], 3700);
+      expect(track.following(2400), 1);
+      expect(track.following(3000), 2);
+      expect(track.times, orderedEquals(track.times.toList()..sort()));
+    },
+  );
+
+  test('legacy capture pause times are relative to the clip origin', () {
+    final track = Narration.build(
+      ['zero one two three four five'],
+      6000,
+      [],
+      {},
+      [
+        {
+          'origin': 2.0,
+          'result': {
+            'pauses': [
+              [.5, 1.5],
+            ],
+          },
+        },
+      ],
+    );
+    expect(track.times[1], lessThan(2000));
+    expect(track.times[3], 3500);
+    expect(track.evidence, isEmpty);
+  });
+
+  test('a free acoustic decode needs a compact, distinctive phrase', () {
+    const phrase = 'river cloud mountain wind shore evening';
+    final heard = [
+      for (final (i, word) in phrase.split(' ').indexed)
+        {'word': word, 'start': i + 1.0, 'end': i + 1.25},
+    ];
+    Narration read(List words, {bool repeat = false}) => Narration.build(
+      [repeat ? '$phrase $phrase' : 'front ' * 1600 + phrase],
+      900000,
+      [],
+      {
+        'repairWindows': [
+          {'ctc': true, 'decodedWords': words, 'cues': []},
+        ],
+      },
+      [],
+    );
+    expect(read(heard.take(5).toList()).evidence, isEmpty);
+    expect(read(heard, repeat: true).evidence, isEmpty);
+    final recovered = read(heard);
+    expect(recovered.evidence.length, 6);
+    expect(recovered.following(3130), 1602);
+    expect(recovered.rank[1602], 7);
+  });
+
   test('unrelated opening words cannot give a word on page 950 a four-second timestamp', () {
     final sections = [
       'the book begins ' +

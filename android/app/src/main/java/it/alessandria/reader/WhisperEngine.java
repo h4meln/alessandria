@@ -132,10 +132,10 @@ final class WhisperEngine {
 
     // Reuse a single buffer for three opening windows. The zero handle
     // collects only the amplitude envelope. No inference or PCM export.
-    static String openingPauses(Context context, android.net.Uri document) throws Exception {
+    static String openingPauses(Context context, android.net.Uri document, int startSeconds) throws Exception {
         SegmentWindow window = new SegmentWindow(0, "", 1, ignored -> {}, ignored -> {}, null);
         window.firstChunkSize = WINDOW_SAMPLES;
-        decode(null, context, document, window, Double.NaN, 42, 84);
+        decode(null, context, document, window, Double.NaN, startSeconds + 42, 84);
         window.flush();
         return window.pauses.toString();
     }
@@ -354,7 +354,7 @@ final class WhisperEngine {
         long processed, clipSkip;
         java.io.ByteArrayOutputStream clipPcm;
         boolean collectPauses;
-        final JSONArray pauses = new JSONArray();
+        JSONArray pauses = new JSONArray();
         double duration, mediaDuration, origin;
         float weighted, peak;
 
@@ -408,7 +408,9 @@ final class WhisperEngine {
                 return;
             }
             JSONArray batch = new JSONArray();
-            if (collectPauses) recordPauses();
+            // Reuse the decoded PCM. Keep each envelope with its own checkpoint
+            // batch so retries use the same source clock and bounded storage.
+            if (collectPauses || checkpoint != null) recordPauses();
             if (handle != 0 && peak >= 0.001f) {
                 double offset = origin + processed / (double) SAMPLE_RATE;
                 int length = Math.max(count, SAMPLE_RATE);
@@ -428,7 +430,13 @@ final class WhisperEngine {
 
                 }
             }
-            if (checkpoint != null) checkpoint.append(processed + count, batch);
+            if (checkpoint != null) {
+                if (batch.length() > 0 && pauses.length() > 0) {
+                    batch.getJSONObject(0).put("pauses", pauses);
+                }
+                pauses = new JSONArray();
+                checkpoint.append(processed + count, batch);
+            }
             for (int i = 0; i < batch.length(); i++) {
                 JSONObject segment = batch.getJSONObject(i);
                 segments.put(segment);

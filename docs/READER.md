@@ -12,11 +12,13 @@ For older EPUBs the reader looks for the same text around each saved position be
 
 ## Listen and read
 
-Link the audiobook and ebook from the book details. Double-tap a word to seek and play. The solid highlight uses recognized, imported or corrected timing. A lighter highlight with a dotted underline is an estimate. Different editions and omitted passages can cause drift. Manually turning a page suspends following. Double-tap a word to start following again.
+In book details choose **Link an audiobook**, or choose **Link an ebook** from the recording. Both views show the same connection. Double-tap a word to seek and play. The solid highlight uses recognized, imported or corrected timing. A lighter highlight with a dotted underline is an estimate. Different editions and omitted passages can cause drift. Manually turning a page suspends following. Double-tap a word to start following again.
 
 **Automatic transcription** controls whether linked work starts or resumes automatically. Use the player or activity list to pause work already running. A long recording can stay below 0.1% for some time. The elapsed time shows while the recognizer starts. Recognition runs on the device and can be slower than playback.
 
 With automatic transcription on, the reader requests short clips ahead of playback and adjusts the distance to the processing speed. If the optional Italian acoustic pack was installed earlier, the reader can also compare the printed phrase with independently heard words when there is enough free memory. This pack is separate from the APK. Playback does not wait for these checks.
+
+The reader uses pauses in the audio to correct provisional pacing. A newly decoded phrase can move the highlight back into sync. Saved acoustic timings can follow layout changes if several distinctive words identify the same passage. Ambiguous phrases stay unconfirmed. Manually entered word times take priority.
 
 ## Free up storage
 
@@ -30,7 +32,7 @@ Avoid clearing Android app data or uninstalling to free space. Either action can
 
 ## Appearance and updates
 
-Open **Settings → Customize → Themes** to choose system, light, dark or OLED, a palette and contrast. On Android 12 or later the wallpaper icon follows the phone's colors independently of brightness. The palette with the eyedropper accepts a six-digit RGB color. The language selector sets the app locale. Some reader commands and messages are still in English.
+Open **Settings → Customize → Themes** to choose system, light, dark or OLED, a palette and contrast. On supported Android phones, **Settings → Customize → System colors** follows the phone's palette independently of brightness. Turn the switch off to return to the last manual palette. Changing **Reading font** sets the app typeface and the reading default. You can still choose a different font in an individual book. The palette with the eyedropper accepts a six-digit RGB color. The language selector sets the app locale. Some reader commands and messages are still in English.
 
 Install the complete APK over your existing version. Keep the current app installed if Android rejects the package. Clearing app data or uninstalling can remove your private files.
 

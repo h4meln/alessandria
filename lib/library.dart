@@ -200,7 +200,7 @@ class _LibraryState extends State<LibraryScreen> {
                   isDense: true,
                 ),
               )
-            : Text('Alessandria', style: serif(34)),
+            : Text('Alessandria', style: displayType(context, 34)),
         actions: [
           action(
             searching ? 'Close search' : 'Search',
@@ -213,12 +213,12 @@ class _LibraryState extends State<LibraryScreen> {
           ),
           ValueListenableBuilder(
             valueListenable: s.jobs,
-            builder: (c, jobs, _) => Badge(
-              isLabelVisible: jobs.any((j) => j.flag('active')),
-              child: action(
-                'Activity',
-                Icons.history_rounded,
-                () => activity(c, s),
+            builder: (c, jobs, _) => IconButton(
+              tooltip: 'Activity',
+              onPressed: () => activity(c, s),
+              icon: Badge(
+                isLabelVisible: jobs.any((j) => j.flag('active')),
+                child: const Icon(Icons.history_rounded),
               ),
             ),
           ),
@@ -258,7 +258,7 @@ class _LibraryState extends State<LibraryScreen> {
                           const SizedBox(height: 150, child: BookArt()),
                           Text(
                             'Your library',
-                            style: serif(48),
+                            style: displayType(context, 48),
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 14),
@@ -368,6 +368,8 @@ class _LibraryState extends State<LibraryScreen> {
                               action('Sort', Icons.sort_rounded, sort),
                               PopupMenuButton<String>(
                                 tooltip: 'Layout',
+                                position: PopupMenuPosition.under,
+                                offset: const Offset(0, 4),
                                 icon: Icon(
                                   mode == 'Shelves'
                                       ? Icons.view_week_outlined
@@ -517,6 +519,9 @@ class ContinueCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = paletteFor(s.prefs, s.prefs.str('palette'));
+    final recording = b['kind'] == 'audio'
+        ? b
+        : recordingsFor(s, b).firstOrNull;
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Material(
@@ -564,16 +569,36 @@ class ContinueCard extends StatelessWidget {
                               b.str('title'),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: serif(34, italic: true),
+                              style: displayType(context, 34, italic: true),
                             ),
                             const SizedBox(height: 14),
                             Row(
                               children: [
-                                const Icon(
-                                  Icons.arrow_forward_rounded,
-                                  color: Colors.white,
-                                  size: 18,
-                                ),
+                                if (recording != null)
+                                  ValueListenableBuilder(
+                                    valueListenable: s.audio,
+                                    builder: (c, a, _) {
+                                      final loaded = a['id'] == recording['id'];
+                                      return _playButton(
+                                        s,
+                                        !loaded || a.flag('paused'),
+                                        48,
+                                        inverse: true,
+                                        onPressed: () => loaded
+                                            ? s.send('media', value: 'toggle')
+                                            : s.send(
+                                                'resumeAudio',
+                                                id: recording.str('id'),
+                                              ),
+                                      );
+                                    },
+                                  )
+                                else
+                                  const Icon(
+                                    Icons.arrow_forward_rounded,
+                                    color: Colors.white,
+                                    size: 18,
+                                  ),
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(

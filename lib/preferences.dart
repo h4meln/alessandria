@@ -227,16 +227,19 @@ Widget _switch(
   String title, {
   String? info,
   bool fallback = false,
+  bool? selected,
+  ValueChanged<bool>? change,
 }) {
-  final value = s.prefs[key] as bool? ?? fallback;
+  final value = selected ?? s.prefs[key] as bool? ?? fallback;
+  final apply = change ?? (bool v) => s.setPref(key, v);
   return _row(
     c,
     s,
     icon,
     title,
-    () => s.setPref(key, !value),
+    () => apply(!value),
     info: info,
-    end: Switch(value: value, onChanged: (v) => s.setPref(key, v)),
+    end: Switch(value: value, onChanged: apply),
   );
 }
 
@@ -258,6 +261,26 @@ void customize(BuildContext context, Session s) =>
           ),
         ], pill: true),
         _cluster(s, [
+          if (s.prefs.items('systemPalette').length == 5 ||
+              s.prefs['palette'] == 'System colors')
+            _switch(
+              c,
+              s,
+              Icons.wallpaper_rounded,
+              'palette',
+              'System colors',
+              selected: s.prefs['palette'] == 'System colors',
+              change: (enabled) {
+                if (enabled)
+                  s.prefs['manualPalette'] = s.prefs.str('palette', 'Salvia');
+                s.setPref(
+                  'palette',
+                  enabled
+                      ? 'System colors'
+                      : s.prefs.str('manualPalette', 'Salvia'),
+                );
+              },
+            ),
           _row(
             c,
             s,
@@ -507,11 +530,7 @@ void themes(BuildContext context, Session s) =>
                 spacing: 9,
                 runSpacing: 9,
                 children: [
-                  for (final name in [
-                    ...palettes.keys,
-                    if (p.items('systemPalette').length == 5) 'System colors',
-                    'Custom color',
-                  ])
+                  for (final name in [...palettes.keys, 'Custom color'])
                     _swatch(c, s, name),
                 ],
               ),
@@ -588,16 +607,13 @@ Widget _swatch(BuildContext c, Session s, String name) {
                 ),
               ],
             ),
-            if (custom || name == 'System colors')
+            if (custom)
               Center(
                 child: CircleAvatar(
                   radius: 12,
                   backgroundColor: Colors.white,
                   foregroundColor: Colors.black,
-                  child: Icon(
-                    custom ? Icons.colorize : Icons.wallpaper_rounded,
-                    size: 15,
-                  ),
+                  child: Icon(Icons.colorize, size: 15),
                 ),
               ),
           ],

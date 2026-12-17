@@ -1,9 +1,31 @@
 // Pass a log prefix. Only metrics are consumed, never books or audio.
 import {readFileSync} from 'node:fs';
 const all = process.argv.slice(2);
+// Join optional audio references only after the run. The recognizer and
+// gesture probe never see these onsets, even for the first page.
+const reference = new Map();
+if (all[0] === '--onsets') {
+  const file = all.splice(0, 2)[1];
+  for (const line of readFileSync(file, 'utf8').trim().split(/\r?\n/)) {
+    if (!/^\d+,\d+$/.test(line)) throw Error('Expected wordOrdinal,startMs without a header.');
+    const [word, ms] = line.split(',').map(Number);
+    if (reference.has(word)) throw Error('Duplicate word ordinal in reference.');
+    reference.set(word, ms);
+  }
+}
 if(!all.length) throw Error('Expected the prefix of a .log and .mem pair.');
 for (const name of all) {
   const events=readFileSync(name+'.log','utf8').split('\n').filter(s=>s.startsWith('LIVETEST ')).map(s=>JSON.parse(s.slice(9)));
+  if (reference.size) {
+    const count = events.find(e => e.event === 'play')?.words;
+    for (const word of reference.keys()) {
+      if (!count || word >= count) throw Error('Reference outside the book in this run.');
+    }
+    for (const e of events) {
+      const word = e.event === 'dispatch' ? e.wanted : e.word;
+      if (e.reference == null && reference.has(word)) e.reference = reference.get(word);
+    }
+  }
   const select=type=>events.filter(e=>e.event===type);
   const samples=readFileSync(name+'.mem','utf8').split('\n').filter(s=>s.includes('TOTAL PSS:')).map(line=>({
     available:+line.match(/MemAvailable:\s+(\d+)/)?.[1],
@@ -40,6 +62,7 @@ for (const name of all) {
     verifiedTaps:taps.filter(e=>e.verified).length,
     referenceErrorMs:stats(frames.filter(e=>e.reference!=null).map(e=>Math.abs(e.time-e.reference))),
     verifiedErrorMs:stats(frames.filter(e=>e.reference!=null&&e.verified).map(e=>Math.abs(e.time-e.reference))),
+    estimatedErrorMs:stats(frames.filter(e=>e.reference!=null&&!e.verified).map(e=>Math.abs(e.time-e.reference))),
     tapReferenceErrorMs:stats(select('dispatch').filter(e=>e.reference!=null).map(e=>Math.abs(e.dest-e.reference))),
     errors:select('error').length+select('startupError').length}));
 }

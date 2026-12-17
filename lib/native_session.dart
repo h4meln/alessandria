@@ -386,6 +386,20 @@ class NativeSession extends Session with WidgetsBindingObserver {
     }
     highlight.value = i;
     if (i >= 0) repairs.follow(i);
+    if (!extendedOpening &&
+        openingPauses != null &&
+        sample >= 36000 &&
+        sample < 115000 &&
+        visible &&
+        !audio.value.flag('paused') &&
+        sound != null &&
+        speech.book == sound &&
+        !sound!.flag('transcriptionPaused') &&
+        (track.evidence.isEmpty ||
+            track.times[track.evidence.last] < sample + 20000)) {
+      extendedOpening = true;
+      unawaited(extendOpening(sound!, generation));
+    }
   }
 
   Future<void> media(String action, [num value = 0]) async {
@@ -404,12 +418,13 @@ class NativeSession extends Session with WidgetsBindingObserver {
       audioInfo({'seeking': true, if (action == 'word') 'paused': false});
       animate();
     }
+    final activeSound = sound;
     await platform('media', {
       'action': action,
       'value': value.round(),
       'serial': serial,
     });
-    if (action == 'stop') {
+    if (action == 'stop' && activeSound == sound) {
       sound = null;
       soundState = {};
       audio.value = {};
@@ -438,11 +453,43 @@ class NativeSession extends Session with WidgetsBindingObserver {
 
   bool aligning = false, again = false;
   List? openingPauses;
-  bool readingOpening = false;
+  bool readingOpening = false, extendedOpening = false;
+
+  // If transcription is still behind, read just one more envelope on
+  // the I/O worker. Do not retain PCM or hold up a request to seek.
+  Future<void> extendOpening(Data book, int token) async {
+    try {
+      final src = await source(book);
+      if (token != generation || !linked || sound != book || !visible) return;
+      final raw = await platform('openingPauses', {'src': src, 'start': 80});
+      if (raw is! String ||
+          token != generation ||
+          !linked ||
+          sound != book ||
+          openingPauses == null)
+        return;
+      final extra = (jsonDecode(raw) as List).where(
+        (p) => p is List && p.length == 2 && p.first >= 84,
+      );
+      if (extra.isEmpty) return;
+      openingPauses = [...openingPauses!, ...extra];
+      soundState['openingPauses'] = openingPauses;
+      if (sample < 164000) unawaited(align());
+      await store.record(book, soundState);
+    } catch (_) {
+      // Playback and continuous decoding remain independent.
+    }
+  }
+
   Future<void> readOpening(Data audioBook, int token) async {
     final saved = soundState['openingPauses'];
     if (saved is List && saved.isNotEmpty) {
       openingPauses = saved;
+      extendedOpening =
+          saved.last is List &&
+          (saved.last as List).isNotEmpty &&
+          (saved.last as List).first is num &&
+          (saved.last as List).first >= 84;
       return;
     }
     readingOpening = true;
@@ -516,7 +563,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     final token = ++generation;
     final a = selected['kind'] == 'audio'
         ? selected
-        : books.where((b) => b['link'] == selected['id']).firstOrNull;
+        : recordingsFor(this, selected).firstOrNull;
     final b = byId[selected['link']] ?? selected;
     cancelUpdate();
     final linkedBook = a != null && b != a;
@@ -627,6 +674,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     repairs.reset();
     _pointerWindow.stop();
     openingPauses = null;
+    extendedOpening = false;
     readingOpening = false;
     pinned = -1;
     ticker?.cancel();
@@ -769,6 +817,17 @@ class NativeSession extends Session with WidgetsBindingObserver {
       case 'updatePermission':
         requestedPermission = true;
         await platform(op);
+      case 'resumeAudio':
+        final target = byId[id];
+        if (target == null || target['kind'] != 'audio') return;
+        final request = generation + 1;
+        await open(target);
+        if (request == generation &&
+            sound == target &&
+            reader.flag('ready') &&
+            audio.value.flag('paused')) {
+          await media('play');
+        }
       case 'open':
         await open(byId[id]!);
       case 'close':

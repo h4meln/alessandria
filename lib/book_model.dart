@@ -27,27 +27,46 @@ class _InspectionState extends State<BookInspection>
       AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 3500),
-      )..addListener(() {
-        setState(
-          () => yaw = -20 + 360 * Curves.easeInOutCubic.transform(turn.value),
-        );
+      )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && intro) {
+          intro = false;
+          spin();
+        }
       });
-  bool started = false;
+  bool intro = true, reduced = false, holding = false;
+  double get rotation =>
+      yaw +
+      360 * (intro ? Curves.easeInOutCubic.transform(turn.value) : turn.value);
+
+  void spin() {
+    if (reduced || holding || turn.isAnimating) return;
+    if (intro) {
+      turn.forward();
+    } else {
+      turn.repeat(period: const Duration(seconds: 16));
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
+    reduced = MediaQuery.disableAnimationsOf(context);
+    if (reduced) {
       turn.stop();
-    } else if (!started) {
-      turn.forward();
+    } else {
+      spin();
     }
-    started = true;
   }
 
   @override
   void dispose() {
     turn.dispose();
     super.dispose();
+  }
+
+  void resume() {
+    holding = false;
+    spin();
   }
 
   @override
@@ -57,7 +76,14 @@ class _InspectionState extends State<BookInspection>
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       dragStartBehavior: DragStartBehavior.down,
-      onPanDown: (_) => turn.stop(),
+      onPanDown: (_) {
+        holding = true;
+        yaw = rotation % 360;
+        intro = false;
+        turn.reset();
+      },
+      onPanCancel: resume,
+      onPanEnd: (_) => resume(),
       onTap: () => widget.s.send('changeCover', id: widget.b.str('id')),
       onDoubleTap: () => setState(() {
         yaw = -20;
@@ -70,11 +96,16 @@ class _InspectionState extends State<BookInspection>
       child: SizedBox(
         height: 246,
         child: Center(
-          child: BookModel(
-            widget.s,
-            widget.b,
-            yaw: yaw * _deg,
-            pitch: pitch * _deg,
+          child: RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: turn,
+              builder: (context, _) => BookModel(
+                widget.s,
+                widget.b,
+                yaw: rotation * _deg,
+                pitch: pitch * _deg,
+              ),
+            ),
           ),
         ),
       ),
@@ -549,15 +580,12 @@ class _ModelRowState extends State<_ModelRow> {
     if (active != -1) setState(() => active = -1);
   }
 
-  void release({bool open = false}) {
+  bool swept = false;
+  void release() {
     final index = active;
     clear();
-    if (index < 0 || index >= widget.items.length) return;
-    final b = widget.items[index].book;
-    if (open) {
-      widget.s.send('open', id: b.str('id'));
-    } else {
-      details(context, widget.s, b);
+    if (index >= 0 && index < widget.items.length) {
+      details(context, widget.s, widget.items[index].book);
     }
   }
 
@@ -584,9 +612,14 @@ class _ModelRowState extends State<_ModelRow> {
           onTap: release,
           onTapCancel: clear,
           onLongPressStart: (e) {
+            swept = false;
             point(e.localPosition);
-            release(open: true);
           },
+          onLongPressMoveUpdate: (e) {
+            if (e.offsetFromOrigin.dx.abs() > kTouchSlop) swept = true;
+            if (swept) point(e.localPosition);
+          },
+          onLongPressEnd: (_) => swept ? release() : clear(),
           onHorizontalDragStart: (e) => point(e.localPosition),
           onHorizontalDragUpdate: (e) => point(e.localPosition),
           onHorizontalDragEnd: (_) => release(),
@@ -656,8 +689,6 @@ class _ModelRowState extends State<_ModelRow> {
                       button: true,
                       label: slot.book.str('title'),
                       onTap: () => details(context, widget.s, slot.book),
-                      onLongPress: () =>
-                          widget.s.send('open', id: slot.book.str('id')),
                       child: const SizedBox.expand(),
                     ),
                   ),

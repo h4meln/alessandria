@@ -12,3 +12,9 @@ Use an isolated, disposable Android emulator. This runs the actual Flutter pages
 6. Run `node tools/live_reader/report.mjs run` with the prefix of the two log files. Stop the disposable emulator when done.
 
 The probe sends touch events through Flutter's gesture system at the coordinates of a rendered word. The dispatch, Flutter post-frame callback and player acknowledgement are timed from the second pointer-up event. Acknowledgement measures MediaPlayer seek completion reaching Dart. An audible response requires a separate physical audio-output test. A rendered highlight on its expected page checks layout and routing. It cannot establish word accuracy. Compare to the independent reference timestamps for the generated fixture and check that actual recognition results have arrived before judging synchronization. The review event deliberately returns to an already recognized passage during ongoing transcription.
+
+### Checking word timing during live transcription
+
+To compare with separate audio measurements, run `node tools/live_reader/report.mjs --onsets private.csv run` after playback. Each line in this optional CSV contains a zero-based word ordinal in the current extracted edition and a start time in milliseconds, separated by a comma, without a header. Keep it with the ignored logs. Only use references from the same recording and extraction. A different edition can shift all the ordinals.
+
+The report compares the assigned start of each observed word with the reference. Revisited words can appear more than once. The figures separate recognized or corrected words from estimates. A sparse model-generated reference is useful for detecting drift and cannot establish the exact time a listener hears a word.

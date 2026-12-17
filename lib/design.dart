@@ -80,6 +80,18 @@ ThemeData themeFor(Data prefs, bool dark) {
     colorScheme: colors,
     scaffoldBackgroundColor: colors.surface,
     fontFamily: prefs.str('bookFont', 'DM Sans'),
+    textTheme: TextTheme(
+      displaySmall: TextStyle(
+        fontFamily: prefs.str('bookFont', 'Instrument Serif'),
+      ),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbIcon: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? const Icon(Icons.check_rounded)
+            : null,
+      ),
+    ),
     // material_ui 1.14 still defaults to the 2023 track and round thumb.
     // Use the library's gapped track, handle and stop indicator together.
     // ignore: deprecated_member_use
@@ -182,12 +194,13 @@ Widget _choice({
   icon: icon == null ? null : Icon(icon, size: 17),
   label: label,
 );
-TextStyle serif(double size, {bool italic = false}) => TextStyle(
-  fontFamily: 'Instrument Serif',
-  fontSize: size,
-  height: 1.04,
-  fontStyle: italic ? FontStyle.italic : FontStyle.normal,
-);
+TextStyle displayType(BuildContext c, double size, {bool italic = false}) =>
+    TextStyle(
+      fontFamily: Theme.of(c).textTheme.displaySmall?.fontFamily,
+      fontSize: size,
+      height: 1.04,
+      fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+    );
 Widget eyebrow(String title) => Padding(
   padding: const EdgeInsets.only(top: 18, bottom: 9, left: 4),
   child: Text(
@@ -253,7 +266,7 @@ Future<T?> sheet<T>(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(title, style: serif(37)),
+          Text(title, style: displayType(c, 37)),
           const SizedBox(height: 16),
           ...contents(c),
         ],
@@ -325,7 +338,10 @@ class Cover extends StatelessWidget {
                   const SizedBox(height: 10),
                   Text(
                     b.str('title'),
-                    style: serif(20).copyWith(color: Colors.white),
+                    style: displayType(
+                      context,
+                      20,
+                    ).copyWith(color: Colors.white),
                     maxLines: 5,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,

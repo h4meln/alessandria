@@ -28,7 +28,7 @@ Future<String?> chooseFrom(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(title, style: serif(34)),
+              Text(title, style: displayType(c, 34)),
               const SizedBox(height: 12),
               TextField(
                 decoration: const InputDecoration(
@@ -223,16 +223,14 @@ void details(BuildContext context, Session s, Data original) {
   sheet(context, 'Book details', (c) {
     final b = s.byId[id] ?? original;
     final linked = s.byId[b['link']];
-    final recordings = s.books.where(
-      (item) => item['kind'] == 'audio' && item['link'] == id,
-    );
+    final recordings = recordingsFor(s, b).toList();
     return [
       BookInspection(s, b, key: ValueKey(id)),
       const SizedBox(height: 8),
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(b.str('title'), style: serif(28)),
+          Text(b.str('title'), style: displayType(c, 28)),
           const SizedBox(height: 4),
           Text(b.str('author')),
           Text(
@@ -279,16 +277,15 @@ void details(BuildContext context, Session s, Data original) {
             linked == null ? 'Link an ebook' : 'Linked ebook',
             () => linkBook(c, s, b),
             info: linked?.str('title'),
-          ),
-        for (final recording in recordings)
+          )
+        else if (canNarrate(b))
           tile(
             Icons.headphones_rounded,
-            'Linked audiobook',
-            () {
-              Navigator.pop(c);
-              details(context, s, recording);
-            },
-            info: recording.str('title'),
+            recordings.isEmpty ? 'Link an audiobook' : 'Linked audiobook',
+            () => linkRecording(c, s, b),
+            info: recordings.isEmpty
+                ? null
+                : recordings.map((a) => a.str('title')).join(' · '),
             end: const Icon(Icons.chevron_right),
           ),
         for (final entry in metadata.entries)
@@ -386,17 +383,87 @@ void editBook(BuildContext context, Session s, Data b) {
   );
 }
 
-Future<void> linkBook(BuildContext c, Session s, Data audio) async {
+bool canNarrate(Data book) =>
+    const ['pdf', 'epub', 'text'].contains(book['kind']);
+
+Iterable<Data> recordingsFor(Session s, Data book) => s.books.where(
+  (item) => item['kind'] == 'audio' && item['link'] == book['id'],
+);
+
+Future<void> linkRecording(BuildContext c, Session s, Data book) async {
+  final linked = recordingsFor(s, book).toList();
+  if (linked.isNotEmpty) {
+    final pick = await sheet<String>(
+      c,
+      'Linked audiobook',
+      (ctx) => [
+        for (final recording in linked)
+          bookTile(
+            ctx,
+            s,
+            recording,
+            () => Navigator.pop(ctx, recording.str('id')),
+            trailing: action('Unlink audiobook', Icons.link_off, () {
+              Navigator.pop(ctx);
+              s.send('link', id: recording.str('id'));
+            }),
+          ),
+        tile(
+          Icons.add_link,
+          'Link another audiobook',
+          () => Navigator.pop(ctx, ''),
+        ),
+      ],
+    );
+    if (!c.mounted || pick == null) return;
+    if (pick.isNotEmpty) {
+      final item = s.byId[pick];
+      if (item != null) details(c, s, item);
+      return;
+    }
+  }
   final candidates = s.books
-      .where((b) => ['pdf', 'epub', 'text'].contains(b['kind']))
+      .where((a) => a['kind'] == 'audio' && a['link'] != book['id'])
       .toList();
+  if (candidates.isEmpty) {
+    await sheet<void>(
+      c,
+      'Link an audiobook',
+      (ctx) => [
+        tile(Icons.add, 'Import an audiobook', () {
+          Navigator.pop(ctx);
+          s.send('files');
+        }),
+      ],
+    );
+    return;
+  }
+  final index = await chooseFrom(c, 'Link an audiobook', [
+    for (final a in candidates) a.str('title') + ' ' + a.str('author'),
+  ], row: (ctx, i, tap) => bookTile(ctx, s, candidates[i], tap));
+  if (!c.mounted || index == null) return;
+  final audio = candidates[int.parse(index)];
+  final previous = s.byId[audio['link']];
+  if (previous != null &&
+      !await confirm(
+        c,
+        'Change linked ebook?',
+        'This recording is linked to “${previous.str('title')}”. Link it to “${book.str('title')}” instead?',
+        'Change link',
+      ))
+    return;
+  await s.send('link', id: audio.str('id'), value: book['id']);
+}
+
+Future<void> linkBook(BuildContext c, Session s, Data audio) async {
+  final candidates = s.books.where(canNarrate).toList();
   final previous = s.byId[audio['link']];
   if (previous != null) {
     final action = await sheet<String>(
       c,
       'Linked ebook',
       (context) => [
-        bookTile(context, s, previous, () => Navigator.pop(context, 'replace')),
+        bookTile(context, s, previous, () => Navigator.pop(context, 'details')),
         tile(
           Icons.swap_horiz,
           'Choose another ebook',
@@ -410,6 +477,10 @@ Future<void> linkBook(BuildContext c, Session s, Data audio) async {
       ],
     );
     if (action == null || !c.mounted) return;
+    if (action == 'details') {
+      details(c, s, previous);
+      return;
+    }
     if (action == 'remove') {
       s.send('link', id: audio.str('id'));
       return;

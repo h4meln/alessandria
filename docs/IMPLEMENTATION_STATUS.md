@@ -1,5 +1,38 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.6 pre-release
+
+The saved Italian Dune EPUB and MP3 provided a reproduction of word drift after extraction changes. All 255 cue offsets checked in the first 12 acoustic windows had moved by two characters. The reader now votes on displacement using distinct words, rejects competing matches and verifies the text of each moved word. The original annotation, transcript and repair records stay intact. The optional Italian decoder can also find a different passage using at least six ordered matches, a run of four and three distinctive words. It rejects repeated passages.
+
+### Timing replay
+
+A local Dart replay used the 201,665-word edition. The comparison selected 354 word intervals from the first 275 seconds of archived Italian wav2vec2 CTC output, using four-word phrases unique among the first 1,600 printed words and per-word confidence of at least 0.85. It checked the highlighted ordinal at each interval midpoint. The reference overlaps the saved acoustic repairs. These figures measure reconstruction against model output. They cannot establish accuracy against a person's hearing.
+
+| Timing source | 0.6.5 exact | 0.6.6 exact | 0.6.6 within one word |
+|---|---:|---:|---:|
+| Saved Whisper segments | 195 | 206 | 335 |
+| Segments with priority clips | 189 | 227 | 343 |
+| Segments, clips, saved repairs and corrections | 188 | 348 | 354 |
+
+Separate replay of the archived free decoder output recovered 342 of the same 354 intervals. This checks the matching code using a known decode. Live performance without that optional model is recorded below. A trial that used short pauses near commas for timing was discarded because it could propagate an error of several seconds.
+
+### Fresh transcription and playback
+
+The disposable Android 16 x86_64 emulator had two cores and 1.93 GiB RAM. It ran the release-mode Flutter probe with Android MediaPlayer, CPU Whisper tiny Q5_1 on one thread and the same Italian EPUB and 20.5-hour MP3. It used new IDs, no transcript or acoustic pack, a separate memory-pressure process and a RUNNING_CRITICAL trim during playback. Sparse reference onsets were joined to the logged ordinals on the host after playback.
+
+| Observation | Result |
+|---|---|
+| Playback and recognition | 130.2 s of observation, 40 s decoded sequentially plus one priority clip |
+| Highlight samples | 259 on the expected page, zero off page, 17 using recognized timing |
+| Double taps during transcription | All 6 seeks acknowledged on the requested word, including one recognized word |
+| Response after the second release | Dispatch 0–1 ms, next Flutter frame 10–33 ms, Android seek acknowledgement 35–116 ms |
+| Timing against 197 reference samples | Median absolute difference 344 ms, 95th percentile 1,461 ms, maximum 2,570 ms |
+| Memory | Minimum available 300 MiB, reader PSS median 231 MiB and peak 241 MiB, peak swap PSS 6 MiB |
+
+Of the 197 observations with a reference, 182 were provisional and 15 were recognized. Median absolute differences were 344 ms and 313 ms respectively. The five taps with a reference differed by 11–1,053 ms from the reference onset. A fast seek only demonstrates that the player went to the timestamp requested. It does not ensure the timestamp is accurate or measure audible latency. Recognition was slower than playback. The probe covered part of the opening and revisited a recognized passage. Its results cannot establish behavior for an entire book or on the Xiaomi.
+
+Flutter analysis and all 59 tests passed. The signed release APK installed over 0.6.5 (build 193) on the disposable emulator and launched as build 194. The signing certificate matches the previous build.
+
 ## Flutter 0.6.4 pre-release
 
 The local Italian Dune EPUB contains nested block quotations with direct styled text and no paragraph element. The oldest paragraph-only reader missed 2,926 non-whitespace characters, including 84 of 737 candidate verse and italic passages. A failed bookmark migration could select this old parser again. The new reader matched all 1,057,792 non-whitespace source characters in spine order after excluding non-reading elements and image placeholders. All 365 legacy section starts mapped, as did a saved location beside the first song. Edits and ambiguous annotations still require an unambiguous match to change layouts.

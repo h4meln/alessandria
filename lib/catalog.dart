@@ -498,8 +498,9 @@ extension Catalog on NativeSession {
         ).evict();
         b!['cover'] = b.integer('cover') + 1;
       case 'link':
-        if (b == null || b['link'] == value) return;
-        if (value != null && !byId.containsKey(value)) return;
+        if (b == null || b['kind'] != 'audio' || b['link'] == value) return;
+        if (value != null && (byId[value] == null || !canNarrate(byId[value]!)))
+          return;
         final details = await stateOf(b);
         if (b['link'] != null)
           details.putIfAbsent('links', () => <String, dynamic>{})[b['link']] =
@@ -509,7 +510,17 @@ extension Catalog on NativeSession {
             ? null
             : details['links']?[value] ?? {'bookId': value};
         await store.record(b, details);
-        if (reading && (current == b || sound == b)) await open(b);
+        if (reading &&
+            (current == b || sound == b || current?['id'] == value)) {
+          if (value == null && linked && sound == b && current != null) {
+            final book = current!;
+            final token = generation;
+            await media('stop');
+            if (generation == token) await open(book);
+          } else {
+            await open(b);
+          }
+        }
       case 'hide':
         b!['readingHidden'] = true;
         if (store.index['last'] == id) store.index.remove('last');

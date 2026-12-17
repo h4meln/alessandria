@@ -81,7 +81,7 @@ class LocalRepairs {
       i++
     ) {
       final key = track.times[i] ~/ 16000;
-      if (track.rank[i] < 2 && !tried.contains(key)) {
+      if (track.rank[i] < 5 && !tried.contains(key)) {
         bucket = key;
         break;
       }
@@ -127,7 +127,23 @@ class LocalRepairs {
           result['reference'] != reference)
         return;
       final verified = corroboratedCues(reference, base, result);
-      if (verified.isEmpty) return;
+      // When prediction has drifted, recover from the unconstrained
+      // audio decode. Keep only the short timed words, never model logits.
+      final heard = [
+        for (final h in result.rows('heard').take(128))
+          if (h.number('confidence') >= .8 &&
+              h.number('end') > h.number('start') &&
+              (h.number('start') - center).abs() <= 12.5 &&
+              h.str('word').isNotEmpty)
+            {'word': h['word'], 'start': h['start'], 'end': h['end']},
+      ];
+      if (verified.isEmpty && heard.length < 6) return;
+      if (!s.linked ||
+          !s.following ||
+          s.sound != b ||
+          token != s.generation ||
+          (s.sample / 1000 - center).abs() > 105)
+        return;
       final link = s.soundState.putIfAbsent(
         'ebookLink',
         () => <String, dynamic>{'bookId': s.current!['id']},
@@ -139,7 +155,13 @@ class LocalRepairs {
       link['repairWindows'] = [
         ...saved.where((w) => w['rolling'] != true),
         ...recent.skip(math.max(0, recent.length - 47)),
-        {'ctc': true, 'rolling': true, 'bucket': bucket, 'cues': verified},
+        {
+          'ctc': true,
+          'rolling': true,
+          'bucket': bucket,
+          'cues': verified,
+          if (heard.length >= 6) 'decodedWords': heard,
+        },
       ];
       unawaited(s.align());
       await s.store.record(b, s.soundState);

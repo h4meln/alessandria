@@ -729,7 +729,7 @@ void storageSheet(BuildContext context, NativeSession session) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(storageAmount(total), style: serif(42)),
+              Text(storageAmount(total), style: displayType(c, 42)),
               Text('Private app files · $links linked titles'),
               const SizedBox(height: 12),
               group(c, [
