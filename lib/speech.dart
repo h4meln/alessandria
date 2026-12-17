@@ -241,6 +241,7 @@ class Speech {
       }
       clip = null;
     }
+    if (s.sound == b && s.repairs.covers(s.sample)) return;
     buffer();
     while (queued.isNotEmpty && attempted.contains(queued.first ~/ 16)) {
       queued.removeAt(0);

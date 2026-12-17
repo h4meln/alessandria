@@ -1,5 +1,54 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.8 alignment experiment
+
+The standard timing path stays selected on upgrade. The optional [compact model](READER.md#optional-forced-alignment) costs RAM while active. Turning it off ignores its timing windows and leaves the existing transcript, Italian acoustic pack, positions and manual corrections in place.
+
+All 68 Flutter tests passed. Dart analysis reported no issues and the Java synthetic alignment checks passed. An in-place installation of the release APK over 0.6.7 on the isolated Android 16 emulator opened the library. The emulator logged System UI and other system process timeouts at startup, before the comparison. The app had no recorded ANR. The on-device probe used pre-staged model weights. The downloader and hash check were tested separately on the host.
+
+### Alignment method
+
+The reader decodes 24 seconds around a target and runs one thread of CavaAlign v1 through ONNX Runtime. It processes 1.2 seconds at a time with 200 ms of context on each available side. Only the central frames contribute to a single word clock. It releases the session at the end of the window. A 24-second single inference was rejected after reader PSS reached 479 MiB and the pressure helper exited early. A second trial using 2-second steps kept the helper running and peaked at 311 MiB.
+
+A local Viterbi search permits skipped letters and spoken introductions. The match needs a supported word onset, a majority of letters over the matched passage, six words and at least three distinctive longer words. The reader rejects repeated matches in the window. A partial result can move unconfirmed neighbors without granting them the solid highlight. An overlapping result cannot override stronger clocks. Accepted local results update only the affected range of the time index. Source text and positions are checked again on reload.
+
+For audio seeks without a selected word or nearby evidence, the aligner can look up to 4,096 words on each side. It searches for unique sequences of seven letters in the unconstrained acoustic output. Six nonoverlapping fragments must agree on one region, with a majority greater than two thirds. The subsequent alignment needs at least 12 cues. If another seek intervenes or a confirmed anchor arrives, it discards the proposed relocation. Audio playback and the word seek command never wait for the model. The background worker yields between slices when the reader receives a touch.
+
+### Live comparison
+
+The test used the same local Italian Dune EPUB (201,665 words) and 20.5-hour MP3, opened by a release-mode Flutter probe with fresh IDs on every run. Playback used MediaPlayer on an isolated Android 16 x86_64 emulator with two cores and 1.93 GiB RAM. CPU Whisper tiny Q5_1 ran on one thread. The optional 356 MB Italian model was absent. The compact arm added CavaAlign v1 on one CPU thread. The emulator was offline during recognition. A separate disposable process reduced available memory and Android sent RUNNING_CRITICAL trim during playback.
+
+The host matched observed words to the same sparse high-confidence Italian wav2vec2 timestamps used for 0.6.7. Those timestamps never entered the reader. A tap can alter the subsequent playback route. The paired comparison below counts each ordinal only on its first appearance in each run. These are agreements with another speech model, not human measurements of audible latency or a whole-book accuracy claim.
+
+| Live metric | Standard 0.6.7 | 0.6.8 with alignment enabled |
+| --- | ---: | ---: |
+| Median absolute onset error, 120 shared words | 89 ms | 33 ms |
+| 95th percentile on those words | 347 ms | 155 ms |
+| Within 100 ms | 66/120 | 109/120 |
+| Largest paired error | 689 ms | 689 ms |
+| Word changes with the expected page visible | 277/277 | 287/287 |
+| Word changes with strong timing evidence | 11 | 244 |
+| Double taps that resumed on the requested ordinal | 6/6 | 6/6 |
+| Second pointer release to seek dispatch | 0–1 ms | 0–1 ms |
+| Second release to next Flutter frame | 4–22 ms | 4–43 ms |
+| Android seek acknowledgement, median (range) | 43 ms (28–84) | 28 ms (25–95) |
+| Absolute target error for five taps with reference times, median (max) | 155 ms (427) | 33 ms (155) |
+| Reader PSS, median (peak) | 228 MiB (232) | 292 MiB (320) |
+| Peak swap PSS | 29 MiB | 15 MiB |
+| Lowest available system RAM | 319 MiB | 299 MiB |
+
+A device bridge reconnection delayed the pressure helper in the second run until about 25 seconds into playback. Restricting both runs to first visits after 35 seconds leaves 97 common words under sustained pressure. Median error fell from 89 to 33 ms, p95 from 333 to 73 ms, and the number within 100 ms rose from 54 to 95. Under either method the slowest player callback and slowest UI frame after a tap were longer with alignment. A callback measures Android acknowledging the seek. Speaker output was not recorded.
+
+Each run played for about 130 seconds and advanced the sequential Whisper checkpoint by 12 seconds alongside priority work. That first checkpoint took about 47 seconds from Play in the baseline and 55 seconds with alignment. The ten completed compact requests took a median 6.7 seconds each. One additional request was deferred for low memory and retried. In the aligned run the reader followed pages 6 and 8 through 16. The illustrated page 7 had no spoken word. Page consistency only measures whether the highlighted word is visible. It cannot establish that the right word was chosen.
+
+### Distant seeks and earlier reader
+
+On a second 140-second live run with a fresh transcript and alignment enabled, playback jumped to 3,580 then 7,180 seconds. The estimated page was initially wrong. An acoustic match returned after about 33 and 17 seconds respectively. The corrected passage appeared after about 34 and 19 seconds, moving from page 313 to 279 and 580 to 559. The two subsequent double taps were dispatched in 1 ms and acknowledged in 60 and 41 ms. One used an estimated word. Peak PSS was 314 MiB with available memory as low as 300 MiB. No claim of immediate recovery applies to an audio scrub into an unindexed chapter.
+
+For comparison with the older Xiaomi 24091RPADG runs, a separate Windows i7-9750H replay used 24-second MP3 clips around the same hour marks, ONNX Runtime 1.32 CPU, CavaAlign v1 int8 on one thread and the Dart clock. Only the coarse book position was provided. The local search recovered 58 and 63 cues. At the archived reference midpoints the clock picked the expected ordinal 23/26 and 24/29 times. The earlier device with the 356 MB Italian model recorded 23/26 and 27/29. A diagnostic pass using a fresh Italian wav2vec2 CPU decode of the same clips found median clock shifts of 42 and 62 ms. Replacing only unambiguous corresponding reference timings within 300 ms gave 23/26 and 28/29. No offset was added to the app. The raw comparison is mixed and the devices and clocks differ.
+
+**Decision.** Leave standard synchronization on by default. The opt-in model substantially improved the opening sample but used more memory, delayed the first sequential checkpoint and could still take several seconds to correct a distant seek. The live probe and scoring instructions are in [tools/live_reader](../tools/live_reader/README.md). Only synthetic test inputs are checked in.
+
 ## Flutter 0.6.7 pre-release
 
 The [component inventory](MATERIAL_AUDIT.md) covers the Expressive migration and the places where the reader combines components. Android testing used the native Material wave in both player sizes. The contained loader is visual feedback only. A second tap can pause before the morph finishes. All 64 Flutter tests passed and Dart analysis was clean.

@@ -18,3 +18,21 @@ The probe sends touch events through Flutter's gesture system at the coordinates
 To compare with separate audio measurements, run `node tools/live_reader/report.mjs --onsets private.csv run` after playback. Each line in this optional CSV contains a zero-based word ordinal in the current extracted edition and a start time in milliseconds, separated by a comma, without a header. Keep it with the ignored logs. Only use references from the same recording and extraction. A different edition can shift all the ordinals.
 
 The report compares the assigned start of each observed word with the reference. Revisited words can appear more than once. The figures separate recognized or corrected words from estimates. A sparse model-generated reference is useful for detecting drift and cannot establish the exact time a listener hears a word.
+
+### Compact acoustic alignment
+
+For code-only tests from the project root, use a JDK 17 or newer. Create an ignored output directory first.
+
+```powershell
+New-Item -ItemType Directory -Force .reader-npm-cache/live | Out-Null
+javac -encoding UTF-8 -d .reader-npm-cache/live android/app/src/acoustic/java/it/alessandria/reader/TextAlignment.java tools/live_reader/TextAlignmentTest.java
+java -cp .reader-npm-cache/live it.alessandria.reader.TextAlignmentTest
+```
+
+For the Android experiment use the same release-mode probe twice with the same reader files. Build with the optional ONNX Runtime AAR described in [the Android inference notes](../../docs/tasks/01_native_whisper_spike.md). First run without a model in the external files directory. Then check the pinned SHA-256 from the notes and stage only that model as `cavaalign.onnx` next to the probe media. The probe copies it to private storage on launch. This sideload is specific to the disposable test application. The normal application has a separate, verified opt-in download. Each launch creates new book and audio IDs. The probe never imports recognition results from the preceding job.
+
+For a separate long-book test, create an empty file called `long-seeks` next to the media before launching. The probe seeks to 3,580 s and 7,180 s and attempts a double tap in each passage. Use a recording long enough for both seeks. The probe logs when a window requested a passage search, its processing time and the number of proposed matches. A nonempty proposal does not imply the timing was accepted or ready for playback. Check the subsequent highlight records.
+
+Use `node tools/live_reader/report.mjs --onsets private.csv before after` to compare first visits to word ordinals shared by two complete runs. Weighting each common word once limits the effect of different adaptive tap destinations. A run can still skip hard words. Inspect total observations, the count of words with a reference, off-page samples, seek callbacks and memory alongside the paired numbers. Check the pressure helper log for early termination.
+
+For the sustained-pressure subset, use `node tools/live_reader/report.mjs --onsets private.csv --paired-after-ms 35000 before after`. This scores the first observed visit to each shared word after the first 35 seconds of playback in both traces. RAM and tap metrics still describe each whole run. Percentiles use the observation at zero-based index `floor((n - 1) * p)`.

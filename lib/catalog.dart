@@ -102,6 +102,10 @@ extension Catalog on NativeSession {
       await store.load();
       final saved = store.index;
       prefs = saved['prefs'];
+      if (prefs.flag('compactAlignment') &&
+          await platform('getAlignmentPack') != true) {
+        prefs.remove('compactAlignment');
+      }
       await refreshPalette();
       for (final entry in <String, dynamic>{
         'formats': formats.toList(),

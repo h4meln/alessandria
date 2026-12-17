@@ -6,6 +6,8 @@ Alessandria combines a local bookshelf, an ebook and comic reader, and a synchro
 
 Use 64-bit ARM or x86 Android 10 or later. Get the APK from [GitHub Releases](https://github.com/h4meln/alessandria/releases). Install over your current copy to preserve your library. Uninstalling deletes local data.
 
+**Word timing** — Try optional on-device [forced alignment](docs/READER.md#optional-forced-alignment) from **Settings → Data and storage → Word synchronization**. The download is 16 MB. Leave it disabled to keep the previous memory profile and timing method.
+
 See the [Material 3 Expressive component inventory](docs/MATERIAL_AUDIT.md) for the controls, themes and reader-specific drawing used on Android.
 
 **First upgrade from 0.5.0 or earlier** — Keep the app open during the one-time transfer. A separate, temporary Android process uses System WebView to read the old local IndexedDB origin. It copies imported files, annotations, edits, positions and folder references to app storage and exits. Leave enough free storage for another copy of files imported into the old app. Books linked to folders keep their existing permissions. The old database remains intact. Fresh installs and subsequent launches use Flutter directly.

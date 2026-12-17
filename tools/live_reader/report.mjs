@@ -13,7 +13,15 @@ if (all[0] === '--onsets') {
     reference.set(word, ms);
   }
 }
+// Trim only the paired scoring window. Keep full-run RAM and tap statistics.
+let afterMs = 0;
+if (all[0] === '--paired-after-ms') {
+  afterMs = Number(all.splice(0, 2)[1]);
+  if (!Number.isSafeInteger(afterMs) || afterMs < 0 || all.length < 2 || !reference.size)
+    throw Error('Expected --onsets file --paired-after-ms milliseconds before after.');
+}
 if(!all.length) throw Error('Expected the prefix of a .log and .mem pair.');
+const firstVisits = new Map();
 for (const name of all) {
   const events=readFileSync(name+'.log','utf8').split('\n').filter(s=>s.startsWith('LIVETEST ')).map(s=>JSON.parse(s.slice(9)));
   if (reference.size) {
@@ -39,6 +47,18 @@ for (const name of all) {
   }
   const clock=e=>e.wall, start=select('play')[0],end=select('end')[0];
   const frames=select('word').filter(e=>e.busy);
+  if (reference.size && all.length > 1) {
+    // Repeated visits reflect the adaptive taps, so weight each common word once.
+    if (!end || select('ack').length !== select('dispatch').length)
+      throw Error('Paired comparisons require complete playback logs.');
+    const first = new Map();
+    for (const e of frames) {
+      if (afterMs && e.wall <= start.wall + afterMs) continue;
+      if (!first.has(e.word) && reference.has(e.word))
+        first.set(e.word, Math.abs(e.time - reference.get(e.word)));
+    }
+    firstVisits.set(name, first);
+  }
   const taps=select('tap').filter(e=>e.busy);
   const acks=select('ack').filter(e=>e.busy);
   const transitions=frames.filter((e,i)=>i===0||frames[i-1].page!==e.page);
@@ -55,6 +75,8 @@ for (const name of all) {
     recognizedSeconds:Math.max(...events.map(e=>e.through)),segments:Math.max(...events.map(e=>e.segments)),
     firstRecognizedAtMs:events.find(e=>e.segments>0)?.wall,firstVerifiedAtMs:firstWord?.wall,
     memoryMiB:{available:stats(samples.map(e=>e.available),1024),pss:stats(samples.map(e=>e.pss),1024),swap:stats(samples.map(e=>e.swap),1024)},
+    acousticWindows:select('acoustic').filter(e=>e.cues>0).length,
+    acousticLatencyMs:stats(select('acoustic').filter(e=>e.cues>0).map(e=>e.elapsed)),
     frames:frames.length,verified:frames.filter(e=>e.verified).length,offPage:frames.filter(e=>!e.onPage||e.page!==e.expectedPage).length,
     pages:transitions.map(e=>e.page),frameGapMs:stats(gaps),
     attempts:taps.length,dispatchMs:latency('dispatch'),postFrameMs:latency('paint'),ackMs:latency('ack'),
@@ -65,4 +87,15 @@ for (const name of all) {
     estimatedErrorMs:stats(frames.filter(e=>e.reference!=null&&!e.verified).map(e=>Math.abs(e.time-e.reference))),
     tapReferenceErrorMs:stats(select('dispatch').filter(e=>e.reference!=null).map(e=>Math.abs(e.dest-e.reference))),
     errors:select('error').length+select('startupError').length}));
+}
+if (firstVisits.size > 1) {
+  const keys = [...reference.keys()].filter(k => [...firstVisits.values()].every(m => m.has(k)));
+  if (!keys.length) throw Error('No common reference words.');
+  for (const [name, first] of firstVisits) {
+    const errors = keys.map(k => first.get(k)).sort((a,b) => a-b);
+    const at = p => errors[Math.floor((errors.length - 1) * p)];
+    console.log(JSON.stringify({name, afterMs, pairedFirstVisits:errors.length,
+      within100ms:errors.filter(e => e <= 100).length,
+      medianMs:at(.5), p95Ms:at(.95), worstMs:at(1)}));
+  }
 }

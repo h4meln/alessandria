@@ -142,6 +142,116 @@ class Narration {
         : -1;
   }
 
+  bool hasEvidenceNear(int center, int radius) {
+    final prior = floorIndex(
+      evidence.length,
+      (j) => times[evidence[j]] <= center + radius,
+    );
+    return prior >= 0 && times[evidence[prior]] >= center - radius;
+  }
+
+  final _fixedOffsets = <int>{};
+
+  // Apply just the matched interval. A late acoustic result must not
+  // redistribute time over the rest of the book, or move a manual anchor.
+  bool refine(List cues, String Function(int i) wordAt, int duration) {
+    if (cues.length < 6 || cues.length > 136 || times.isEmpty) return false;
+    final points = <int, int>{};
+    int previous = -1, prevTime = -1;
+    for (final c in cues) {
+      if (c is! Map || c['offset'] is! int || c['start'] is! num) return false;
+      final offset = c['offset'] as int;
+      final i = floorIndex(starts.length, (j) => starts[j] <= offset);
+      final ms = _ms(c['start']);
+      if (i <= previous ||
+          starts[i] != offset ||
+          wordAt(i) != c['word'] ||
+          ms <= prevTime ||
+          ms > duration ||
+          (times[i] - ms).abs() > 12000)
+        return false;
+      previous = i;
+      prevTime = ms;
+      points[i] = ms;
+    }
+    int left = points.keys.first, right = points.keys.last;
+    if (right - left > 135) return false;
+    // Allow room for displacement at either end. Changes taper to zero
+    // over a few words. Reject any crossing of a stronger clock.
+    bool locked(int i) => rank[i] >= 5 || _fixedOffsets.contains(starts[i]);
+    final a = points[left]!, b = points[right]!;
+    if (left > 0) {
+      do {
+        left--;
+      } while (left > 0 &&
+          !locked(left) &&
+          times[left] > a - 700 &&
+          points.keys.first - left < 24);
+      if (times[left] >= a) return false;
+      points[left] = times[left];
+    }
+    if (right + 1 < times.length) {
+      do {
+        right++;
+      } while (right + 1 < times.length &&
+          !locked(right) &&
+          times[right] < b + 700 &&
+          right - previous < 24);
+      if (times[right] <= b) return false;
+      points[right] = times[right];
+    }
+    final fresh = <int>{};
+    var last = -1;
+    for (int i = left; i <= right; i++) {
+      if (locked(i)) {
+        points[i] = times[i];
+      } else if (points.containsKey(i) &&
+          i >= points.keys.first &&
+          i <= previous) {
+        fresh.add(i);
+      }
+      final t = points[i];
+      if (t == null) continue;
+      if (t <= last) return false;
+      last = t;
+    }
+    if (fresh.isEmpty) return false;
+    int start = left;
+    for (int i = left + 1; i <= right; i++) {
+      if (!points.containsKey(i)) continue;
+      final from = points[start]!,
+          to = points[i]!,
+          span = times[i] - times[start];
+      for (int k = start + 1; k < i; k++) {
+        final t =
+            from +
+            (to - from) *
+                (span > 0 ? times[k] - times[start] : k - start) ~/
+                (span > 0 ? span : i - start);
+        if (rank[k] >= 2 && (times[k] - t).abs() > 100) rank[k] = 1;
+        times[k] = t;
+      }
+      times[start] = from;
+      start = i;
+    }
+    times[right] = points[right]!;
+    for (final i in fresh) {
+      rank[i] = 5;
+    }
+    final lo = floorIndex(evidence.length, (j) => evidence[j] < left) + 1;
+    final hi = floorIndex(evidence.length, (j) => evidence[j] <= right) + 1;
+    final middle = [
+      for (int i = left; i <= right; i++)
+        if (rank[i] >= 2) i,
+    ];
+    final updated = Int32List(evidence.length - hi + lo + middle.length)
+      ..setRange(0, lo, evidence)
+      ..setAll(lo, middle);
+    updated.setRange(lo + middle.length, updated.length, evidence, hi);
+    evidence = updated;
+    return true;
+  }
+
   static Narration build(
     List<String> sections,
     int duration,
@@ -200,7 +310,7 @@ class Narration {
     }
 
     final sequential = <int>[];
-    final fixedAnchors = <int>{};
+    final fixedAnchors = index._fixedOffsets;
     // Keep an immutable comparison clock only for words that get replaced.
     // A previous repair must not validate the next one.
     final original = <int, (int, int)>{};

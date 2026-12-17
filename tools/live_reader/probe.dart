@@ -40,6 +40,7 @@ class LiveProbe extends NativeSession {
   int firstMeasured = 0;
   Narration? lastTiming;
   bool verifiedTap = false;
+  bool longSeeks = false, secondSeek = false;
   int get now => watch.elapsedMilliseconds;
   void log(String kind, [Data more = const {}]) {
     print(
@@ -88,10 +89,21 @@ class LiveProbe extends NativeSession {
 
       // Java resolves media through a provider. All record IDs are new, so
       // neither previous recognition checkpoints nor resume clocks match.
+      final pack = File('$dir/cavaalign.onnx');
+      final compact = await pack.exists();
+      longSeeks = !synthetic && await File('$dir/long-seeks').exists();
+      if (longSeeks) {
+        attempts
+          ..clear()
+          ..addAll([50000, 117000]);
+      }
+      if (compact) {
+        await pack.copy('${Directory(root).parent.path}/cavaalign-v1.onnx');
+      }
       final textId = uniqueId();
       final state = {
         'last': textId,
-        'prefs': {'resume': true},
+        'prefs': {'resume': true, 'compactAlignment': compact},
         'books': [
           {
             'id': textId,
@@ -137,7 +149,16 @@ class LiveProbe extends NativeSession {
         log('paint', {'delay': now - secondUp, 'wanted': expected});
       });
     }
+    final before = now;
     final result = await super.platform(op, args);
+    if (op == 'speech' && args['action'] == 'compact') {
+      log('acoustic', {
+        'center': args['center'],
+        'locate': args['locate'] == true,
+        'elapsed': now - before,
+        'cues': result is List ? result.length : (result == null ? -1 : -2),
+      });
+    }
     if (op == 'speech' && args['action'] == 'start')
       log('recognizer', {'ok': result});
     if (op == 'speech' && args['action'] == 'clip')
@@ -203,6 +224,7 @@ class LiveProbe extends NativeSession {
         if (!onPage || actual != wanted) misses++;
         log('word', {
           'verified': track.rank[n] >= 2,
+          'rank': track.rank[n],
           'onPage': onPage,
           'expectedPage': wanted + 1,
           'time': track.times[n],
@@ -239,10 +261,15 @@ class LiveProbe extends NativeSession {
           'length': sound!['duration'],
         });
         await send('chrome', value: false);
+        if (longSeeks) await media('seek', 3580000);
         await media('play');
         return;
       }
       final age = now - playedAt;
+      if (longSeeks && !secondSeek && age >= 68000) {
+        secondSeek = true;
+        await media('seek', 7180000);
+      }
       if (timing != null && timing != lastTiming) {
         lastTiming = timing;
         final evidence = timing!.evidence;
@@ -272,7 +299,8 @@ class LiveProbe extends NativeSession {
           tapping = false;
         }
       }
-      if (!verifiedTap &&
+      if (!longSeeks &&
+          !verifiedTap &&
           timing!.evidence.length >= 5 &&
           speech.book != null &&
           !tapping &&
@@ -299,7 +327,8 @@ class LiveProbe extends NativeSession {
         if (await inject(first: truth.isNotEmpty)) taps++;
         tapping = false;
       }
-      if (age >= 600000 ||
+      if (longSeeks && age >= 140000 ||
+          age >= 600000 ||
           age >= 130000 && firstMeasured > 0 && age - firstMeasured > 35000 ||
           age > 10000 && audio.value.flag('paused')) {
         done = true;

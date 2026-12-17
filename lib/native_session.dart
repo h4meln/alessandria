@@ -9,6 +9,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
   late final LocalRepairs repairs = LocalRepairs(this);
   String? startupError, importJob;
   bool importing = false, cancelImport = false;
+  bool alignmentInstalled = false, alignmentBusy = false;
   final confirms = <String, Completer<bool>>{};
   Data? current, sound;
   Data state = {}, soundState = {};
@@ -27,6 +28,9 @@ class NativeSession extends Session with WidgetsBindingObserver {
   // Keep the touched leaf mounted through Flutter's double-tap window.
   // The decoder and highlights within this page continue uninterrupted.
   void retainTouchedPage() {
+    if (linked && repairs.busy && repairs.compact) {
+      unawaited(platform('readerTouch'));
+    }
     if (linked)
       _pointerWindow
         ..reset()
@@ -99,6 +103,10 @@ class NativeSession extends Session with WidgetsBindingObserver {
       prefs.remove('updatedAt');
     }
     prefs[key] = value;
+    if (key == 'compactAlignment') {
+      repairs.reset();
+      if (linked) unawaited(align());
+    }
     changed();
   }
 
@@ -227,7 +235,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
 
   @override
   void didHaveMemoryPressure() {
-    repairs.backOff();
+    repairs.backOff(memory: true);
     PaintingBinding.instance.imageCache.clear();
   }
 
@@ -531,11 +539,18 @@ class NativeSession extends Session with WidgetsBindingObserver {
         segments,
         {
           ...?soundState['ebookLink'] as Data?,
+          if (repairs.compact && soundState.items('compactWindows').isNotEmpty)
+            'repairWindows': [
+              ...?soundState['ebookLink']?['repairWindows'] as List?,
+              for (final w in soundState.rows('compactWindows'))
+                if (w['bookId'] == current?['id'] && w.flag('recovered')) w,
+            ],
           if (opening != null) 'openingPauses': opening,
         },
         soundState.items('recognizedClips'),
       );
       if (token != generation || !linked) return;
+      repairs.restore(index);
       timing = index;
       if (opening != null) readingOpening = false;
       if (!audio.value.flag('seeking')) {
@@ -547,7 +562,11 @@ class NativeSession extends Session with WidgetsBindingObserver {
             index.times[index.evidence.last] >= pinnedAt)
           pinned = -1;
         syncTime();
-        if (highlight.value >= 0) repairs.follow(highlight.value);
+        if (highlight.value >= 0) {
+          repairs.follow(highlight.value);
+        } else if (repairs.compact && index.openingWord >= 0) {
+          repairs.follow(index.openingWord);
+        }
       }
       paintRevision.value++;
       animate();

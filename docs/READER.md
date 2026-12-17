@@ -20,6 +20,14 @@ In book details choose **Link an audiobook**, or choose **Link an ebook** from t
 
 With automatic transcription on, the reader requests short clips ahead of playback and adjusts the distance to the processing speed. If the optional Italian acoustic pack was installed earlier, the reader can also compare the printed phrase with independently heard words when there is enough free memory. This pack is separate from the APK. Playback does not wait for these checks.
 
+### Optional forced alignment
+
+Open **Settings → Data and storage → Word synchronization → Download and enable** to try [CavaAlign v1](https://huggingface.co/cava-reader/cavaalign-v1). Alessandria downloads 16 MB of model weights from Hugging Face and checks their SHA-256 digest. The APK does not contain the weights. The model runs on your device. It receives short sections of the audio and text while automatic transcription is enabled, the reader is open, and playback is following the text. Books and recordings stay local.
+
+The model needs additional RAM and CPU time. The app skips new requests if the device reports low memory or overheating. When the wording differs, a passage repeats, or speech runs ahead of recognition, the reader can still show estimates. A dotted underline marks those words. Manual corrections take priority.
+
+Turn off **Forced alignment** to use the previous synchronization method. **Remove alignment model** also frees the space occupied by the model. The latest 32 matched windows per recording can be reused after re-enabling. They are separate from transcription checkpoints, manual corrections and reading positions.
+
 The reader uses pauses in the audio to correct provisional pacing. A newly decoded phrase can move the highlight back into sync. Saved acoustic timings can follow layout changes if several distinctive words identify the same passage. Ambiguous phrases stay unconfirmed. Manually entered word times take priority.
 
 ## Free up storage

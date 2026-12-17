@@ -16,6 +16,10 @@ Xiaomi 24091RPADG, Android 16, arm64. The isolated Java worker loaded the produc
 
 Adreno 735 Vulkan initialized and allocated model and compute buffers. Android killed the isolated process before a transcript or peak-memory measurement was returned. The kill cause is unverified. Verdict is NO-GO for promoting this configuration to continuous production inference on this tablet. Keep the shipped tiny model. A smaller model or sparse look-ahead still needs a sustained accuracy and speed benchmark. The isolated JNI entry point is tools/whisper-spike/WhisperEngine.java; it operates on a local model and fixture without a server.
 
+## Compact forced alignment
+
+The same optional ONNX Runtime build flag below also enables the compact aligner in 0.6.8. The app can download [Cava Reader's CavaAlign v1](https://huggingface.co/cava-reader/cavaalign-v1/tree/8f8b0fafe5800d4d259feaf4af16eb7efd2a3d66) separately, with explicit opt-in. The model is published under [AGPL-3.0](https://huggingface.co/cava-reader/cavaalign-v1/blob/8f8b0fafe5800d4d259feaf4af16eb7efd2a3d66/LICENSE). The APK contains the runtime and Alessandria's own alignment algorithm. The download is pinned to 16,020,441 bytes with SHA-256 `79b0aeafd305ba663a399251e61b3f98be608f16edefa40b73b6e67eddc548be`. No model weights or third-party alignment code are in this repository.
+
 ## Optional Italian acoustic alignment test build
 
 The Android variant adds the local acoustic backend when Gradle receives `-PitalianAcousticRuntime=<absolute path to onnxruntime-android-1.32.0.aar>`. The tested Maven artifact is com.microsoft.onnxruntime:onnxruntime-android:1.32.0, SHA-256 8e8dbb412ed4939675a157702f0c1e3621b436a645af7f7244536ac20bfad628.

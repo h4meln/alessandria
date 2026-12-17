@@ -297,6 +297,135 @@ void _updates(BuildContext context, Session s) =>
         ],
       ];
     });
+Future<void> _alignmentOptions(BuildContext context, NativeSession s) async {
+  final installed = await s.platform('getAlignmentPack') == true;
+  if (!context.mounted) return;
+  s.alignmentInstalled = installed;
+  _page(context, s, 'Word synchronization', (c) {
+    final active = s.alignmentInstalled && s.prefs.flag('compactAlignment');
+    Future<void> changePack(bool install) async {
+      if (s.alignmentBusy) return;
+      if (!install &&
+          !await s.confirmAction(
+            tr(c, 'Remove alignment model?'),
+            tr(
+              c,
+              'Your books, transcripts and corrections will stay on this device.',
+            ),
+            tr(c, 'Remove'),
+          ))
+        return;
+      if (!c.mounted || s.alignmentBusy) return;
+      final failure = tr(
+        c,
+        install
+            ? 'Could not download and verify the model.'
+            : 'Could not remove the model.',
+      );
+      s.alignmentBusy = true;
+      s.announce();
+      try {
+        final ok = await s.platform(
+          install ? 'installAlignmentPack' : 'removeAlignmentPack',
+        );
+        if (s.disposed) return;
+        if (ok != true) throw StateError('Alignment pack unavailable');
+        s.alignmentInstalled = install;
+        s.setPref('compactAlignment', install);
+      } catch (_) {
+        if (!s.disposed) s.notice(failure);
+      } finally {
+        s.alignmentBusy = false;
+        if (!s.disposed) s.announce();
+      }
+    }
+
+    return [
+      _cluster(s, [
+        if (s.alignmentBusy)
+          _row(
+            c,
+            s,
+            Icons.graphic_eq,
+            'Word synchronization',
+            null,
+            info: tr(
+              c,
+              s.alignmentInstalled
+                  ? 'Removing model…'
+                  : 'Downloading and verifying…',
+            ),
+            end: const LoadingIndicator.contained(),
+          )
+        else if (!s.alignmentInstalled)
+          _row(
+            c,
+            s,
+            Icons.download_outlined,
+            'Download and enable',
+            () => changePack(true),
+            info: 'CavaAlign v1 · 16 MB · Hugging Face',
+            primary: true,
+          )
+        else ...[
+          _switch(
+            c,
+            s,
+            Icons.graphic_eq,
+            'compactAlignment',
+            'Forced alignment',
+            selected: active,
+            info: 'Use the audio to time the printed words.',
+          ),
+          _row(
+            c,
+            s,
+            Icons.delete_outline,
+            'Remove alignment model',
+            () => changePack(false),
+            info: '16 MB',
+          ),
+        ],
+      ]),
+      if (active && s.prefs['autoSpeech'] == false)
+        _cluster(s, [
+          _switch(
+            c,
+            s,
+            Icons.transcribe,
+            'autoSpeech',
+            'Automatic transcription',
+            info: 'Enable transcription for new alignment work.',
+          ),
+        ]),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Text(
+          tr(
+            c,
+            'Alignment runs on this device alongside transcription. It needs extra memory. Turn it off to use the original word timings.',
+          ),
+          style: Theme.of(c).textTheme.bodyMedium,
+        ),
+      ),
+      const SizedBox(height: 16),
+      _cluster(s, [
+        _row(
+          c,
+          s,
+          Icons.open_in_new,
+          'CavaAlign v1',
+          () => s.send(
+            'external',
+            value: 'https://huggingface.co/cava-reader/cavaalign-v1',
+          ),
+          info: 'Cava Reader · AGPL-3.0',
+        ),
+      ]),
+    ];
+  });
+}
+
 void _data(BuildContext context, Session s) =>
     _page(context, s, 'Data and storage', (c) {
       final p = s.prefs,
@@ -356,6 +485,17 @@ void _data(BuildContext context, Session s) =>
             fallback: true,
             info: 'Start or resume recognition with a linked audiobook.',
           ),
+          if (s is NativeSession)
+            _row(
+              c,
+              s,
+              Icons.graphic_eq,
+              'Word synchronization',
+              () => _alignmentOptions(c, s),
+              info: s.prefs.flag('compactAlignment')
+                  ? 'Forced alignment'
+                  : 'Standard timing',
+            ),
           _row(
             c,
             s,

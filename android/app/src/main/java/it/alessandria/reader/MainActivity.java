@@ -23,6 +23,13 @@ public final class MainActivity extends FlutterActivity {
     private final ExecutorService updates=Executors.newSingleThreadExecutor();
     volatile boolean autoInstall;
     volatile java.net.HttpURLConnection updateRequest;
+    private volatile long yieldUntil;
+    // Touch feedback and the media service take priority over another
+    // alignment slice. This hook runs only on the background worker.
+    private void yieldToPlayback() {
+        long left = yieldUntil - android.os.SystemClock.elapsedRealtime();
+        if (left > 0) android.os.SystemClock.sleep(Math.min(350, left));
+    }
     private void pauseUpdate(){
         autoInstall=false;
         java.net.HttpURLConnection request=updateRequest;
@@ -85,7 +92,8 @@ public final class MainActivity extends FlutterActivity {
                 if(!root.isDirectory()&&!root.mkdir())throw new IOException("Cannot create library");
                 reply.success(root.getPath());return;
             case "external":
-                if(!src.startsWith("https://github.com/h4meln/alessandria"))throw new IOException("Unexpected link");
+                if(!src.startsWith("https://github.com/h4meln/alessandria") &&
+                   !src.equals("https://huggingface.co/cava-reader/cavaalign-v1"))throw new IOException("Unexpected link");
                 startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(src)));
                 reply.success(null);return;
             case "share":
@@ -141,7 +149,12 @@ public final class MainActivity extends FlutterActivity {
             case "prepare":
                 session.prepare(id,arg(call,"title"),source(src),number(call,"time").longValue(),number(call,"rate").doubleValue());
                 reply.success(null);return;
+            case "readerTouch":
+                yieldUntil = android.os.SystemClock.elapsedRealtime()+350;
+                reply.success(null);return;
             case "media":
+                if ("word".equals(arg(call,"action")))
+                    yieldUntil = android.os.SystemClock.elapsedRealtime()+240;
                 session.command(arg(call,"action"),number(call,"value").longValue(),number(call,"serial").longValue());
                 reply.success(null);return;
             case "resetTime":getSharedPreferences("audio",0).edit().remove(id).apply();reply.success(null);return;
@@ -154,6 +167,12 @@ public final class MainActivity extends FlutterActivity {
             case "checkUpdate":
                 autoInstall=true;
                 background(updates,reply,()->AppUpdates.check(this,Boolean.TRUE.equals(call.argument("previews")),Boolean.TRUE.equals(call.argument("manual"))));return;
+            case "getAlignmentPack":
+                background(io,reply,()->AlignmentPack.file(getFilesDir()).length() == AlignmentPack.SIZE);return;
+            case "installAlignmentPack":
+                background(updates,reply,()->AlignmentPack.install(getFilesDir()));return;
+            case "removeAlignmentPack":
+                background(io,reply,()->AlignmentPack.remove(getFilesDir()));return;
             case "storage":background(io, reply, () -> LibraryStorage.measure(this));return;
             case "openingPauses":
                 background(io, reply, () -> {
@@ -178,7 +197,10 @@ public final class MainActivity extends FlutterActivity {
                 }else{LibraryWorkService.active=false;LibraryWorkService.owner=null;LibraryWorkService.stopWhenIdle();}
                 reply.success(null);return;
             case "speech":
-                background("ctc".equals(arg(call,"action")) ? io : recognition,reply,()->speech(call,id,src));return;
+                background(switch (arg(call,"action")) {
+                    case "ctc", "compact" -> io;
+                    default -> recognition;
+                },reply,()->speech(call,id,src));return;
             default:reply.notImplemented();
             }
         }catch(Exception error){if(picker==reply)picker=null;reply.error("reader",error.getMessage(),null);}
@@ -198,6 +220,22 @@ public final class MainActivity extends FlutterActivity {
             case "cancel":w.pauseAndDetach(id);break;
             case "discard":w.discard(id);break;
             case "done":w.acknowledge(id);break;
+            case "compact": {
+                File pack = AlignmentPack.file(getFilesDir());
+                if (pack.length() != AlignmentPack.SIZE) return null;
+                var info = new android.app.ActivityManager.MemoryInfo();
+                getSystemService(android.app.ActivityManager.class).getMemoryInfo(info);
+                if (w.batteryPaused() || info.lowMemory || info.availMem < info.threshold + (88L << 20) ||
+                        getSystemService(android.os.PowerManager.class).getCurrentThermalStatus() >=
+                        android.os.PowerManager.THERMAL_STATUS_MODERATE) return "";
+                yieldToPlayback();
+                var pcm = WhisperEngine.extractCtcClip(this, source(src), number(call,"center").doubleValue());
+                yieldToPlayback();
+                var align = Class.forName("it.alessandria.reader.CompactAlignment")
+                    .getMethod("align", File.class, byte[].class, double.class, String.class, boolean.class, Runnable.class);
+                return align.invoke(null, pack, pcm.pcm(), pcm.origin(), arg(call,"reference"),
+                    Boolean.TRUE.equals(call.argument("locate")), (Runnable)this::yieldToPlayback);
+            }
             case "ctc":
                 File model=new File(getFilesDir(),"italian-ctc-94009e74.onnx");
                 if(!model.isFile())return null;
