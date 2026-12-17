@@ -22,6 +22,12 @@ public final class MainActivity extends FlutterActivity {
     private final ExecutorService recognition=Executors.newSingleThreadExecutor();
     private final ExecutorService updates=Executors.newSingleThreadExecutor();
     volatile boolean autoInstall;
+    volatile java.net.HttpURLConnection updateRequest;
+    private void pauseUpdate(){
+        autoInstall=false;
+        java.net.HttpURLConnection request=updateRequest;
+        if(request!=null && !io.isShutdown())io.execute(request::disconnect);
+    }
     @Override protected void onResume(){super.onResume();AppUpdates.active(this);}
     @Override protected void onPause(){AppUpdates.inactive(this);super.onPause();}
 
@@ -141,7 +147,8 @@ public final class MainActivity extends FlutterActivity {
             case "updatePermission":
                 startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));
                 reply.success(null);return;
-            case "cancelUpdate":autoInstall=false;reply.success(null);return;
+            case "takeUpdateResult":reply.success(AppUpdates.takeResult(this));return;
+            case "cancelUpdate":pauseUpdate();reply.success(null);return;
             case "checkUpdate":
                 autoInstall=true;
                 background(updates,reply,()->AppUpdates.check(this,Boolean.TRUE.equals(call.argument("previews")),Boolean.TRUE.equals(call.argument("manual"))));return;
@@ -224,7 +231,7 @@ public final class MainActivity extends FlutterActivity {
         if(channel!=null)channel.setMethodCallHandler(null);
         channel=null;
         if(session!=null)session.detach(this);
-        autoInstall=false;updates.shutdown();io.shutdown();recognition.shutdown();
+        pauseUpdate();updates.shutdown();io.shutdown();recognition.shutdown();
         super.cleanUpFlutterEngine(engine);
     }
 }

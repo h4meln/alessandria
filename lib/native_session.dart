@@ -121,12 +121,32 @@ class NativeSession extends Session with WidgetsBindingObserver {
   }
 
   bool requestedPermission = false, disposed = false;
+  bool _pauseRequested = false;
+  int _installResults = 0;
   void cancelUpdate() {
-    if (update.value.flag('busy')) unawaited(platform('cancelUpdate'));
+    if (update.value.flag('busy') && !_pauseRequested) {
+      _pauseRequested = true;
+      update.value = {
+        ...update.value,
+        'message': 'Pausing update…',
+        'pausing': true,
+      };
+      unawaited(platform('cancelUpdate'));
+    }
   }
 
   Future<void> checkUpdate({bool manual = false}) async {
-    if (disposed || !ready || update.value.flag('busy')) return;
+    if (disposed || !ready) return;
+    if (!manual) {
+      final before = _installResults;
+      final pending = await platform('takeUpdateResult');
+      if (disposed || before != _installResults) return;
+      if (pending is String && pending.isNotEmpty) {
+        await receive(MethodCall('updateResult', pending));
+        return;
+      }
+    }
+    if (update.value.flag('busy')) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     if (!manual &&
         (prefs['automaticUpdates'] != true ||
@@ -140,6 +160,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
       return;
     }
     final version = update.value.str('version');
+    final results = _installResults;
+    _pauseRequested = false;
     update.value = {
       'version': version,
       'busy': true,
@@ -152,8 +174,15 @@ class NativeSession extends Session with WidgetsBindingObserver {
           'previews': prefs['prereleases'] != false,
         }),
       );
-      if (disposed) return;
+      if (disposed || results != _installResults) return;
       update.value = {'version': version, ...response};
+      if (response.flag('paused')) {
+        if (_pauseRequested) {
+          prefs['updatedAt'] = now;
+          await store.save();
+        }
+        return;
+      }
       if (!manual &&
           response['available'] != null &&
           response.flag('permission'))
@@ -161,12 +190,21 @@ class NativeSession extends Session with WidgetsBindingObserver {
       prefs['updatedAt'] = now;
       await store.save();
     } catch (e) {
-      if (!disposed)
+      if (!disposed && results == _installResults)
         update.value = {
           'version': version,
-          'message': e is PlatformException
-              ? e.message ?? 'Update failed'
+          'message': _pauseRequested
+              ? 'Update paused. Resume when the reader is idle.'
+              : e is PlatformException
+              ? (e.message ?? 'Update failed').replaceFirst(
+                  RegExp(r'^[\w.$]+Exception: '),
+                  '',
+                )
               : 'Could not check GitHub',
+          'paused':
+              _pauseRequested ||
+              update.value['stage'] == 'download' ||
+              update.value['stage'] == 'retry',
         };
     }
   }
@@ -237,7 +275,28 @@ class NativeSession extends Session with WidgetsBindingObserver {
   @override
   Future<void> receive(MethodCall event) async {
     switch (event.method) {
+      case 'updateProgress':
+        if (!update.value.flag('busy') || _pauseRequested) return;
+        final info = Map<String, dynamic>.from(event.arguments);
+        final stage = info.str('stage');
+        final version = info.str('available');
+        final size = info.integer('size');
+        final bytes = info.integer('bytes');
+        final ratio = size > 0 ? (bytes / size).clamp(0.0, 1.0) : 0.0;
+        final label = switch (stage) {
+          'verify' => 'Verifying version $version…',
+          'install' => 'Preparing installation…',
+          'retry' => 'Reconnecting…',
+          _ => 'Downloading $version · ${(ratio * 100).floor()}%',
+        };
+        update.value = {
+          ...update.value,
+          ...info,
+          'message': label,
+          'progress': ratio,
+        };
       case 'updateResult':
+        _installResults++;
         update.value = {
           'version': update.value['version'],
           'message': event.arguments,
@@ -705,6 +764,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
         await platform(op, {'src': value});
       case 'checkUpdate':
         await checkUpdate(manual: true);
+      case 'pauseUpdate':
+        cancelUpdate();
       case 'updatePermission':
         requestedPermission = true;
         await platform(op);

@@ -222,7 +222,10 @@ void _contact(BuildContext context, Session s) => _page(
 );
 void _updates(BuildContext context, Session s) =>
     _page(context, s, 'Updates', (c) {
-      final busy = s.update.value.flag('busy');
+      final status = s.update.value;
+      final busy = status.flag('busy');
+      final downloading =
+          busy && (status['stage'] == 'download' || status['stage'] == 'retry');
       return [
         _cluster(s, [
           _switch(
@@ -248,7 +251,11 @@ void _updates(BuildContext context, Session s) =>
             c,
             s,
             Icons.install_mobile,
-            'Check now',
+            busy
+                ? 'Updating Alessandria'
+                : status.flag('paused')
+                ? 'Resume update'
+                : 'Check now',
             busy ? null : () => s.send('checkUpdate'),
             info: s.update.value.str(
               'message',
@@ -264,7 +271,30 @@ void _updates(BuildContext context, Session s) =>
               () => s.send('updatePermission'),
             ),
         ]),
-        if (busy) const LinearProgressIndicator(),
+        if (busy) ...[
+          LinearProgressIndicator(
+            value: downloading ? status.number('progress') : null,
+          ),
+          const SizedBox(height: 12),
+          if (downloading)
+            Text(
+              storageAmount(status.integer('bytes')) +
+                  ' / ' +
+                  storageAmount(status.integer('size')),
+              textAlign: TextAlign.center,
+              style: Theme.of(c).textTheme.labelLarge,
+            ),
+          if (status['stage'] != 'install')
+            Center(
+              child: TextButton.icon(
+                icon: const Icon(Icons.pause_rounded),
+                label: Text(tr(c, 'Pause update')),
+                onPressed: status.flag('pausing')
+                    ? null
+                    : () => s.send('pauseUpdate'),
+              ),
+            ),
+        ],
       ];
     });
 void _data(BuildContext context, Session s) =>

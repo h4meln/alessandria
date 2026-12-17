@@ -32,4 +32,10 @@ Avoid clearing Android app data or uninstalling to free space. Either action can
 
 Open **Settings → Customize → Themes** to choose system, light, dark or OLED, a palette and contrast. On Android 12 or later the wallpaper icon follows the phone's colors independently of brightness. The palette with the eyedropper accepts a six-digit RGB color. The language selector sets the app locale. Some reader commands and messages are still in English.
 
-Install this APK once over an older version. **Settings → Updates** can check GitHub on launch or resume when the library is idle. Automatic checks run at most daily. Disable prereleases to follow stable releases. **Check now** checks and installs an available upgrade. Grant Android permission to install updates from Alessandria if prompted. Android may still ask for confirmation. There is no separate download to manage. If installation fails, keep the current app installed and check free space, connectivity and Android permissions.
+Install the complete APK over your existing version. Keep the current app installed if Android rejects the package. Clearing app data or uninstalling can remove your private files.
+
+**Settings → Updates** checks GitHub when the library is idle. Automatic checks run on launch or resume. Disable prereleases to follow stable releases. Use **Check now** to request an upgrade and confirm the installation when prompted. Android may require permission to install from Alessandria.
+
+From 0.6.5 the update screen shows the version, percentage and transferred size. **Pause update** keeps the partial APK in private cache. **Resume update** checks GitHub again and requests the remaining bytes for the same file. A new release, a cleared cache or a server that ignores a range request can restart the transfer. Before installation, Alessandria verifies the size, SHA-256 digest, app ID, version and signing certificate. A rejected installer session can report an Android error code in the Updates screen.
+
+Older versions show **Checking GitHub…** throughout the download and discard a partial download when you leave the app. For the first upgrade, keep the app open or download the APK directly from the [release page](https://github.com/h4meln/alessandria/releases). Wait for the download to finish before opening it.

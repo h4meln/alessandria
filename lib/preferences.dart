@@ -98,6 +98,9 @@ const _translations = <String, String>{
   'Start or resume recognition with a linked audiobook.':
       'Avvia o riprendi la trascrizione con un audiolibro collegato.',
   'Paused jobs can resume from their checkpoint. Removing a checkpoint restarts recognition from the beginning.': 'Le trascrizioni sospese possono riprendere dal punto salvato. Se lo elimini la trascrizione dovrà ricominciare.',
+  'Updating Alessandria': 'Aggiornamento di Alessandria',
+  'Resume update': 'Riprendi aggiornamento',
+  'Pause update': 'Sospendi aggiornamento',
   'Add books': 'Aggiungi libri|पुस्तकें जोड़ें|Ajouter des livres|Añadir libros|Добавить книги|Adicionar livros|Bücher hinzufügen|Boeken toevoegen',
   'Search': 'Cerca|खोजें|Rechercher|Buscar|Поиск|Pesquisar|Suchen|Zoeken',
 };
