@@ -78,6 +78,7 @@ ThemeData themeFor(Data prefs, bool dark) {
         ? VisualDensity.compact
         : VisualDensity.standard,
     colorScheme: colors,
+    typography: Typography.material2025(colorScheme: colors),
     scaffoldBackgroundColor: colors.surface,
     fontFamily: prefs.str('bookFont', 'DM Sans'),
     textTheme: TextTheme(
@@ -98,20 +99,25 @@ ThemeData themeFor(Data prefs, bool dark) {
     sliderTheme: const SliderThemeData(year2023: false),
     // ignore: deprecated_member_use
     progressIndicatorTheme: const ProgressIndicatorThemeData(year2023: false),
+    textButtonTheme: const TextButtonThemeData(
+      variant: StyleVariant.material3Expressive,
+    ),
+    elevatedButtonTheme: const ElevatedButtonThemeData(
+      variant: StyleVariant.material3Expressive,
+    ),
+    outlinedButtonTheme: const OutlinedButtonThemeData(
+      variant: StyleVariant.material3Expressive,
+    ),
+    floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      variant: StyleVariant.material3Expressive,
+    ),
     filledButtonTheme: const FilledButtonThemeData(
       variant: StyleVariant.material3Expressive,
     ),
     iconButtonTheme: const IconButtonThemeData(
       variant: StyleVariant.material3Expressive,
     ),
-    inputDecorationTheme: InputDecorationThemeData(
-      filled: true,
-      fillColor: colors.surfaceContainerHigh,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(20),
-        borderSide: BorderSide.none,
-      ),
-    ),
+    inputDecorationTheme: const InputDecorationThemeData(filled: true),
     appBarTheme: AppBarThemeData(
       backgroundColor: colors.surface,
       scrolledUnderElevation: 0,
@@ -185,13 +191,9 @@ Widget _choice({
 }) => FilledButton.tonalIcon(
   key: key,
   isSelected: selected,
-  style: FilledButton.styleFrom(
-    shapeVariant: ButtonShapeVariant.round,
-    padding: EdgeInsets.symmetric(horizontal: icon == null ? 16 : 12),
-    minimumSize: const Size(48, 40),
-  ),
+
   onPressed: () => onSelected(!selected),
-  icon: icon == null ? null : Icon(icon, size: 17),
+  icon: icon == null ? null : Icon(icon),
   label: label,
 );
 TextStyle displayType(BuildContext c, double size, {bool italic = false}) =>
@@ -233,12 +235,12 @@ Widget group(BuildContext context, List<Widget> children) => Column(
     for (int i = 0; i < children.length; i++)
       Padding(
         padding: const EdgeInsets.only(bottom: 2),
-        child: Material(
+        child: Card.filled(
+          margin: EdgeInsets.zero,
           color: colors(context).surfaceContainer,
           clipBehavior: Clip.antiAlias,
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(i == 0 ? 24 : 5),
-            bottom: Radius.circular(i == children.length - 1 ? 24 : 5),
+          shape: RoundedRectangleBorder(
+            borderRadius: _corners(24, i, children.length),
           ),
           child: children[i],
         ),

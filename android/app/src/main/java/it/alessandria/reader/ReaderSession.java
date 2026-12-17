@@ -64,6 +64,7 @@ final class ReaderSession {
         Map<String,Object> value=new HashMap<>();
         value.put("id",id);value.put("ms",playbackPosition);value.put("length",playbackDuration);
         value.put("paused",!running);value.put("ready",ready);value.put("rate",(double)speed);
+        value.put("starting",wantPlay && !running && !ready);
         value.put("seeking",seeking);value.put("serial",serial);
         main.post(()->{MainActivity a=owner;if(a!=null)a.emit("clock",value);});
     }

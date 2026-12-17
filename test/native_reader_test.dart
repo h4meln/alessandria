@@ -356,6 +356,114 @@ void main() {
     expect(measured.times[96], 41000);
     expect(measured.evidence, [96]);
   });
+  test(
+    'a priority clip stretched across breaths loses only its drifting tail',
+    () {
+      final words = List.generate(3000, (i) => 'word$i');
+      final sections = [
+        '',
+        'Title',
+        '',
+        'Author',
+        'legal ' * 70,
+        'dedication ' * 24,
+        words.join(' '),
+      ];
+      final pauses = [
+        [1, 2],
+        [4, 5],
+        [13, 16],
+        [22, 23],
+        [27, 28],
+        [33, 34],
+        [39, 40],
+        [45, 46],
+        [55, 56],
+        [63, 64],
+      ];
+      final link = {'openingPauses': pauses};
+      final initial = Narration.build(sections, 1200000, [], link, []);
+      final first = initial.openingWord + 22;
+      expect(initial.openingWord, 96);
+      final clip = {
+        'segments': [
+          {
+            'words': [
+              for (int i = 0; i < 20; i++)
+                {
+                  'word': words[22 + i],
+                  'start':
+                      initial.times[first + i] / 1000 +
+                      (i < 10 ? 0.0 : (i - 9) * .45),
+                },
+            ],
+          },
+        ],
+      };
+      final updated = Narration.build(sections, 1200000, [], link, [clip]);
+      expect(updated.rank[first + 4], 3);
+      expect(updated.times[first + 4], initial.times[first + 4]);
+      expect(updated.rank[first + 19], lessThan(2));
+      expect(
+        (updated.times[first + 19] - initial.times[first + 19]).abs(),
+        lessThan(1000),
+      );
+      expect(updated.evidence, isNot(contains(first + 19)));
+      final manual = Narration.build(
+        sections,
+        1200000,
+        [],
+        {
+          ...link,
+          'spokenWordCorrections': [
+            {
+              'offset': initial.starts[first + 19],
+              'word': words[41],
+              'start': (initial.times[first + 19] + 4200) / 1000,
+            },
+          ],
+        },
+        [clip],
+      );
+      expect(manual.times[first + 19], initial.times[first + 19] + 4200);
+    },
+  );
+  test('repeated silence windows refine only estimates between later anchors', () {
+    const passage =
+        'begin one two three. Blue gray red. Four five six. Seven eight nine. Stop';
+    final gaps = [
+      [202.1, 203.0],
+      [204.1, 205.0],
+      [206.1, 207.0],
+      [208.1, 209.0],
+    ];
+    Narration build(List pauses) => Narration.build(
+      [passage],
+      211000,
+      [],
+      {
+        'spokenWordCorrections': [
+          {'word': 'begin', 'offset': 0, 'start': 201.0},
+          {'word': 'Stop', 'offset': passage.indexOf('Stop'), 'start': 209.8},
+        ],
+        'repairWindows': [
+          {'pauses': pauses},
+        ],
+      },
+      [],
+    );
+    final single = build(gaps), repeated = build([...gaps.reversed, ...gaps]);
+    expect(repeated.times, single.times);
+    expect(single.times.first, 201000);
+    expect(single.times.last, 209800);
+    expect(single.evidence, [0, 13]);
+    expect(single.times[4], 203000);
+    expect(single.times[7], 205000);
+    expect(single.times[10], 207000);
+    for (int i = 1; i < single.times.length; i++) {
+      expect(single.times[i], greaterThanOrEqualTo(single.times[i - 1]));
+    }
+  });
   test('storage uses binary sizes for private files', () {
     expect(storageAmount(0), '0 B');
     expect(storageAmount(3 * 1024 * 1024), '3.00 MiB');

@@ -33,42 +33,42 @@ class ReaderOverlay extends StatelessWidget {
             left: 0,
             right: 0,
             top: 0,
-            child: Material(
-              color: bar,
-              child: SafeArea(
-                bottom: false,
-                child: Row(
-                  children: [
-                    action('Library', Icons.arrow_back, () => s.send('close')),
-                    Expanded(
-                      child: Text(
-                        r.str('title'),
-                        style: displayType(context, 24),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (ready && r.flag('text'))
-                      action(
-                        'Appearance',
-                        Icons.text_fields_rounded,
-                        () => appearance(context, s),
-                      ),
-                    if (ready)
-                      action(
-                        r.flag('marked') ? 'Remove bookmark' : 'Add bookmark',
-                        r.flag('marked')
-                            ? Icons.bookmark
-                            : Icons.bookmark_outline,
-                        () => s.send('bookmark'),
-                      ),
-                    action(
-                      'Hide controls',
-                      Icons.close,
-                      () => s.send('chrome', value: false),
-                    ),
-                  ],
+            child: SizedBox(
+              height: kToolbarHeight + MediaQuery.paddingOf(context).top,
+              child: AppBar(
+                backgroundColor: bar,
+                leading: action(
+                  'Library',
+                  Icons.arrow_back,
+                  () => s.send('close'),
                 ),
+                titleSpacing: 0,
+                title: Text(
+                  r.str('title'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                actions: [
+                  if (ready && r.flag('text'))
+                    action(
+                      'Appearance',
+                      Icons.text_fields_rounded,
+                      () => appearance(context, s),
+                    ),
+                  if (ready)
+                    action(
+                      r.flag('marked') ? 'Remove bookmark' : 'Add bookmark',
+                      r.flag('marked')
+                          ? Icons.bookmark
+                          : Icons.bookmark_outline,
+                      () => s.send('bookmark'),
+                    ),
+                  action(
+                    'Hide controls',
+                    Icons.close,
+                    () => s.send('chrome', value: false),
+                  ),
+                ],
               ),
             ),
           ),
@@ -77,12 +77,12 @@ class ReaderOverlay extends StatelessWidget {
               left: 0,
               right: 0,
               bottom: 0,
-              child: Material(
-                color: bar,
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(26),
-                ),
-                child: SafeArea(
+              child: BottomSheet(
+                backgroundColor: bar,
+                enableDrag: false,
+                showDragHandle: false,
+                onClosing: () => s.send('chrome', value: false),
+                builder: (_) => SafeArea(
                   top: false,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(maxHeight: height * .66),
@@ -396,43 +396,42 @@ Widget inkControls(BuildContext c, Session s) {
         children: [
           for (final tool in const ['pen', 'pencil', 'marker', 'eraser'])
             Expanded(
-              child: Semantics(
-                selected: r['tool'] == tool,
-                child: Tooltip(
-                  message: tool,
-                  child: InkWell(
-                    overlayColor: const WidgetStatePropertyAll(
-                      Colors.transparent,
-                    ),
-                    splashFactory: NoSplash.splashFactory,
-                    onTap: () => s.send('tool', value: tool),
-                    child: SizedBox(
-                      height: 88,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        alignment: Alignment.bottomCenter,
-                        children: [
-                          Positioned(
-                            bottom: r['tool'] == tool ? 24 : 12,
-                            child: Image.asset(
-                              'assets/tools/$tool.png',
-                              width: 24,
-                              height: 60,
-                              cacheHeight: 180,
-                            ),
-                          ),
-                          if (r['tool'] == tool)
-                            Container(
-                              width: 28,
-                              height: 4,
-                              decoration: BoxDecoration(
-                                color: colors(c).primary,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            ),
-                        ],
+              child: IconButton(
+                tooltip: tool,
+                isSelected: r['tool'] == tool,
+                style: IconButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(48, 88),
+                  overlayColor: Colors.transparent,
+                  splashFactory: NoSplash.splashFactory,
+                ),
+                onPressed: () => s.send('tool', value: tool),
+                icon: SizedBox(
+                  width: 32,
+                  height: 88,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.bottomCenter,
+                    children: [
+                      Positioned(
+                        bottom: r['tool'] == tool ? 24 : 12,
+                        child: Image.asset(
+                          'assets/tools/$tool.png',
+                          width: 24,
+                          height: 60,
+                          cacheHeight: 180,
+                        ),
                       ),
-                    ),
+                      if (r['tool'] == tool)
+                        Container(
+                          width: 28,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: colors(c).primary,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -611,19 +610,15 @@ void findInBook(BuildContext c, Session s, {bool highlights = false}) {
               ),
               const SizedBox(height: 12),
               if (!highlights)
-                TextField(
-                  autofocus: true,
+                SearchBar(
+                  autoFocus: true,
                   textInputAction: TextInputAction.search,
                   onChanged: (v) => term = v,
                   onSubmitted: search,
-                  decoration: InputDecoration(
-                    hintText: 'Word or phrase',
-                    suffixIcon: action(
-                      'Search',
-                      Icons.search,
-                      () => search(term),
-                    ),
-                  ),
+                  hintText: 'Word or phrase',
+                  trailing: [
+                    action('Search', Icons.search, () => search(term)),
+                  ],
                 ),
               if (hits != null) eyebrow(hits!.length.toString() + ' results'),
               Expanded(

@@ -119,7 +119,7 @@ void _page(
           appBar: AppBar(
             title: Text(
               tr(c, name),
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 23),
+              style: Theme.of(c).textTheme.titleLargeEmphasized,
             ),
             centerTitle: false,
           ),
@@ -182,10 +182,7 @@ Widget _row(
     color: primary ? scheme.primary : scheme.surfaceContainer,
     child: ListTile(
       horizontalTitleGap: 12,
-      contentPadding: EdgeInsets.only(
-        left: compact ? 10 : 14,
-        right: end is Switch ? 8 : 16,
-      ),
+      contentPadding: EdgeInsets.only(left: compact ? 10 : 14, right: 16),
       minTileHeight: compact ? 60 : 72,
       minVerticalPadding: compact ? 4 : 8,
       leading: CircleAvatar(
@@ -196,11 +193,8 @@ Widget _row(
       ),
       title: Text(
         tr(c, name),
-        style: TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-          color: primary ? accent : scheme.onSurface,
-        ),
+        style: Theme.of(c).textTheme.titleMediumEmphasized
+            ?.copyWith(color: primary ? accent : scheme.onSurface),
       ),
       subtitle: info == null
           ? null
@@ -232,14 +226,36 @@ Widget _switch(
 }) {
   final value = selected ?? s.prefs[key] as bool? ?? fallback;
   final apply = change ?? (bool v) => s.setPref(key, v);
-  return _row(
-    c,
-    s,
-    icon,
-    title,
-    () => apply(!value),
-    info: info,
-    end: Switch(value: value, onChanged: apply),
+  final compact = s.prefs.flag('compact'), scheme = colors(c);
+  return Material(
+    color: scheme.surfaceContainer,
+    child: SwitchListTile(
+      value: value,
+      onChanged: apply,
+      contentPadding: EdgeInsetsDirectional.only(
+        start: compact ? 10 : 14,
+        end: 8,
+        top: compact ? 0 : 4,
+        bottom: compact ? 0 : 4,
+      ),
+      secondary: CircleAvatar(
+        radius: compact ? 19 : 23,
+        backgroundColor: scheme.surface,
+        foregroundColor: scheme.primary,
+        child: Icon(icon),
+      ),
+      title: Text(
+        tr(c, title),
+        style: Theme.of(c).textTheme.titleMediumEmphasized,
+      ),
+      subtitle: info == null
+          ? null
+          : Text(
+              tr(c, info),
+              style: Theme.of(c).textTheme.bodySmall
+                  ?.copyWith(color: scheme.primary),
+            ),
+    ),
   );
 }
 
@@ -455,101 +471,94 @@ void themes(BuildContext context, Session s) =>
           ),
         ),
         const SizedBox(height: 18),
-        Container(
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainer,
+        Card.filled(
+          margin: EdgeInsets.zero,
+          color: scheme.surfaceContainer,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(p.number('radius', 32)),
           ),
-          padding: const EdgeInsets.fromLTRB(19, 18, 19, 19),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              header('Mode'),
-              LayoutBuilder(
-                builder: (context, bounds) => Wrap(
-                  spacing: bounds.maxWidth < 280 ? 5 : 12,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final (value, icon) in const [
-                      ('System', Icons.brightness_auto_outlined),
-                      ('Light', Icons.light_mode_outlined),
-                      ('Dark', Icons.dark_mode_outlined),
-                    ])
-                      IconButton.filledTonal(
-                        key: ValueKey('mode-$value'),
-                        tooltip: tr(c, value),
-                        isSelected: mode == value,
-                        icon: Icon(icon),
-                        style: IconButton.styleFrom(
-                          shapeVariant: ButtonShapeVariant.round,
-                          fixedSize: const Size.square(48),
-                          backgroundColor: mode == value
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(19, 18, 19, 19),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                header('Mode'),
+                LayoutBuilder(
+                  builder: (context, bounds) => Wrap(
+                    spacing: bounds.maxWidth < 280 ? 5 : 12,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final (value, icon) in const [
+                        ('System', Icons.brightness_auto_outlined),
+                        ('Light', Icons.light_mode_outlined),
+                        ('Dark', Icons.dark_mode_outlined),
+                      ])
+                        IconButton.filledTonal(
+                          key: ValueKey('mode-$value'),
+                          tooltip: tr(c, value),
+                          isSelected: mode == value,
+                          icon: Icon(icon),
+                          onPressed: () => s.setPref('brightness', value),
+                        ),
+                      FilledButton.tonalIcon(
+                        key: const ValueKey('mode-OLED'),
+                        isSelected: mode == 'OLED',
+                        icon: const Icon(Icons.brightness_2, size: 18),
+                        label: const Text('OLED'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(86, 48),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: bounds.maxWidth < 280 ? 9 : 18,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(15),
+                          ),
+                          foregroundColor: mode == 'OLED'
                               ? scheme.primary
+                              : scheme.onSurface,
+                          backgroundColor: mode == 'OLED'
+                              ? Colors.black
                               : scheme.surface,
-                          foregroundColor: mode == value
-                              ? scheme.onPrimary
-                              : scheme.primary,
+                          side: BorderSide(
+                            width: mode == 'OLED' ? 2 : 1,
+                            color: mode == 'OLED'
+                                ? scheme.primary
+                                : scheme.outlineVariant,
+                          ),
                         ),
-                        onPressed: () => s.setPref('brightness', value),
+                        onPressed: () => s.setPref('brightness', 'OLED'),
                       ),
-                    FilledButton.tonalIcon(
-                      key: const ValueKey('mode-OLED'),
-                      isSelected: mode == 'OLED',
-                      icon: const Icon(Icons.brightness_2, size: 18),
-                      label: const Text('OLED'),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(86, 48),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: bounds.maxWidth < 280 ? 9 : 18,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(15),
-                        ),
-                        foregroundColor: mode == 'OLED'
-                            ? scheme.primary
-                            : scheme.onSurface,
-                        backgroundColor: mode == 'OLED'
-                            ? Colors.black
-                            : scheme.surface,
-                        side: BorderSide(
-                          width: mode == 'OLED' ? 2 : 1,
-                          color: mode == 'OLED'
-                              ? scheme.primary
-                              : scheme.outlineVariant,
-                        ),
-                      ),
-                      onPressed: () => s.setPref('brightness', 'OLED'),
-                    ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                header('Palette'),
+                Wrap(
+                  spacing: 9,
+                  runSpacing: 9,
+                  children: [
+                    for (final name in [...palettes.keys, 'Custom color'])
+                      _swatch(c, s, name),
                   ],
                 ),
-              ),
-              const SizedBox(height: 16),
-              header('Palette'),
-              Wrap(
-                spacing: 9,
-                runSpacing: 9,
-                children: [
-                  for (final name in [...palettes.keys, 'Custom color'])
-                    _swatch(c, s, name),
-                ],
-              ),
-              const SizedBox(height: 16),
-              header('Contrast'),
-              Wrap(
-                spacing: 7,
-                runSpacing: 6,
-                children: [
-                  for (final level in const ['Standard', 'Medium', 'High'])
-                    _choice(
-                      key: ValueKey('contrast-$level'),
-                      label: Text(tr(c, level)),
-                      selected: p.str('contrast', 'Standard') == level,
-                      onSelected: (_) => s.setPref('contrast', level),
-                    ),
-                ],
-              ),
-            ],
+                const SizedBox(height: 16),
+                header('Contrast'),
+                Wrap(
+                  spacing: 7,
+                  runSpacing: 6,
+                  children: [
+                    for (final level in const ['Standard', 'Medium', 'High'])
+                      _choice(
+                        key: ValueKey('contrast-$level'),
+                        label: Text(tr(c, level)),
+                        selected: p.str('contrast', 'Standard') == level,
+                        onSelected: (_) => s.setPref('contrast', level),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ];

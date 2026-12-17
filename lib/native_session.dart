@@ -303,10 +303,11 @@ class NativeSession extends Session with WidgetsBindingObserver {
         };
         notice(event.arguments.toString());
       case 'error':
+        endPlayFeedback();
         notice(event.arguments.toString());
         ticker?.cancel();
         ticker = null;
-        audioInfo({'paused': true});
+        audioInfo({'paused': true, 'starting': false});
       case 'stopWork':
         cancelImport = true;
       case 'clock':
@@ -326,6 +327,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
           ..start();
         audioInfo({
           'paused': m['paused'],
+          'starting': m.flag('starting'),
           'rate': m['rate'],
           'seeking': m['seeking'],
         });
@@ -425,6 +427,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       'serial': serial,
     });
     if (action == 'stop' && activeSound == sound) {
+      endPlayFeedback();
       sound = null;
       soundState = {};
       audio.value = {};

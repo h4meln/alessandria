@@ -55,6 +55,15 @@ int floorIndex(int n, bool Function(int) fits) {
   return lo - 1;
 }
 
+typedef _PausePoint = ({
+  int word,
+  int wallMs,
+  int speechMs,
+  int predictedMs,
+  double score,
+  int parent,
+});
+
 // The playback path keeps only packed offsets and timestamps. Recognition
 // and string matching run off the UI isolate and never block a seek.
 class Narration {
@@ -283,11 +292,13 @@ class Narration {
       );
     }
 
+    final priorityRuns = <List<int>>[];
     void align(
       List rows, {
       int strength = 4,
       int origin = 0,
       bool acoustic = false,
+      List<int>? priorityRun,
     }) {
       final decoded = <(int, int, int)>[];
       // Use surrounding words to reattach after omissions, prefaces and
@@ -463,6 +474,12 @@ class Narration {
           if (acoustic) {
             if (priority != 1 && end > t) decoded.add((best, t, end));
           } else {
+            if (priorityRun != null &&
+                priority == 3 &&
+                rank[best] < priority &&
+                t <= 164000 &&
+                best < 1400)
+              priorityRun.add(best);
             record(best, t, priority, end);
           }
           cursor = best + 1;
@@ -605,10 +622,17 @@ class Narration {
     for (final clip in clips.reversed) {
       if (clip is! Map) continue;
       final cached = clip['result'];
+      final run = <int>[];
+      priorityRuns.add(run);
       if (clip['segments'] is List) {
-        align(clip['segments'], strength: 3);
+        align(clip['segments'], strength: 3, priorityRun: run);
       } else if (cached is Map && cached['segments'] is List) {
-        align(cached['segments'], strength: 3, origin: _ms(clip['origin']));
+        align(
+          cached['segments'],
+          strength: 3,
+          priorityRun: run,
+          origin: _ms(clip['origin']),
+        );
       }
     }
     // Audio editions often skip printed front matter. The long quiet
@@ -697,6 +721,46 @@ class Narration {
       weights[i] = total;
     }
     int units(int i) => i <= 0 ? 0 : weights[i - 1];
+    // A clip may match the right text but stretch the last few seconds of
+    // speech over long pauses. Check its pace independently of its own
+    // anchors. Only the opening has a separate, continuous silence map.
+    if (spokenStart >= 0 &&
+        opening != null &&
+        rank[spokenStart] == 1 &&
+        opening.length >= 8 &&
+        priorityRuns.any((run) => run.length >= 6)) {
+      final limit = math.min(count, spokenStart + 1024);
+      final start = times[spokenStart];
+      final origin = units(spokenStart);
+      final span = math.max(1, total - origin);
+      final reference = Narration(
+        bases,
+        starts,
+        ends,
+        Int32List(limit),
+        Uint8List(limit),
+      );
+      reference.rank[spokenStart] = 1;
+      for (int i = spokenStart; i < limit; i++) {
+        reference.times[i] =
+            start + (duration - start) * (units(i) - origin) ~/ span;
+      }
+      final through = reference._applyOpening(
+        text,
+        spokenStart,
+        opening,
+        weights,
+      );
+      for (final run in priorityRuns) {
+        reference._checkClip(run, index, through);
+      }
+      int kept = 0;
+      for (int j = 0; j < size; j++) {
+        final i = accepted[j];
+        if (rank[i] > 0) accepted[kept++] = i;
+      }
+      size = kept;
+    }
     for (int j = 0; j <= size; j++) {
       final next = j == size ? count : accepted[j];
       final a = prev < 0 ? 0 : times[prev], first = math.max(0, prev);
@@ -719,9 +783,7 @@ class Narration {
       prev = next;
     }
     if (spokenStart >= 0 && opening != null) {
-      index.openingWord = spokenStart;
-      index._paceOpening(spokenStart, opening);
-      index._matchPauses(text, spokenStart, opening);
+      index._applyOpening(text, spokenStart, opening, weights);
     }
     // The full decoder, priority clips and older captured windows can
     // cover the same silence. Apply each interval once on the source clock.
@@ -823,6 +885,36 @@ class Narration {
         times[j] = t;
       }
     }
+    int merged = 0;
+    for (final (start, end) in pauses) {
+      if (merged > 0 && start <= pauses[merged - 1].$2) {
+        final earlier = pauses[merged - 1];
+        pauses[merged - 1] = (earlier.$1, math.max(end, earlier.$2));
+      } else {
+        pauses[merged++] = (start, end);
+      }
+    }
+    pauses.length = merged;
+    // Later in the book only refine bounded runs of estimates between
+    // known words. Walk the two sorted sequences once, including clips
+    // captured out of order or more than once.
+    int cursor = 0;
+    for (int j = 1; j < size && cursor < merged; j++) {
+      final left = accepted[j - 1], right = accepted[j];
+      if (rank[left] < 2 ||
+          rank[right] < 2 ||
+          right - left < 5 ||
+          right - left > 1024 ||
+          times[right] - times[left] > 164000 ||
+          (spokenStart >= 0 && times[left] < 164000))
+        continue;
+      while (cursor < merged && pauses[cursor].$1 < times[left]) cursor++;
+      final first = cursor;
+      while (cursor < merged && pauses[cursor].$2 < times[right]) cursor++;
+      if (cursor - first >= 3) {
+        index._refinePauses(text, left, pauses.sublist(first, cursor), weights);
+      }
+    }
     // An omission must still refer to the identical printed word and
     // must not replace newly recognized evidence.
     for (final item in link['omissions'] ?? const []) {
@@ -905,6 +997,236 @@ class Narration {
         next++;
       if (times[next] <= best + 70 * (next - i)) continue;
       adjust(i, best - times[i]);
+    }
+  }
+
+  // Three close onsets establish agreement. Require three consecutive
+  // outliers on the same side of the estimate before discarding a drifted
+  // run. A uniformly shifted edition or one odd syllable is inconclusive.
+  void _checkClip(List<int> run, Narration target, int through) {
+    int confirmed = 0, direction = 0, outside = 0, start = 0;
+    for (int j = 0; j < run.length; j++) {
+      final i = run[j];
+      if (i <= openingWord ||
+          i >= times.length ||
+          times[i] > through ||
+          target.rank[i] != 3)
+        continue;
+      final delta = target.times[i] - times[i];
+      if (delta.abs() < 700) {
+        confirmed++;
+        direction = outside = 0;
+        continue;
+      }
+      if (confirmed < 3) continue;
+      if (direction != delta.sign) {
+        start = j;
+        direction = delta.sign;
+        outside = 0;
+      }
+      if (delta.abs() < 1500) {
+        outside = 0;
+      } else if (++outside >= 3) {
+        for (int k = start; k <= j; k++) {
+          final pos = run[k];
+          if (pos < times.length &&
+              pos > openingWord &&
+              target.rank[pos] == 3 &&
+              (target.times[pos] - times[pos]) * direction >= 700) {
+            target.rank[pos] = 0;
+          }
+        }
+        start = j + 1;
+      }
+    }
+  }
+
+  int _applyOpening(
+    String text,
+    int spokenStart,
+    List opening,
+    Int32List weights,
+  ) {
+    _paceOpening(spokenStart, opening);
+    _matchPauses(text, spokenStart, opening);
+    final breaks = <(int, int)>[];
+    for (final pair in opening) {
+      if (pair is! List || pair.length != 2) continue;
+      final a = _ms(pair.first), b = _ms(pair.last);
+      if (a >= times[spokenStart] &&
+          b - a >= 250 &&
+          b <= 164000 &&
+          (breaks.isEmpty || a >= breaks.last.$2)) {
+        breaks.add((a, b));
+      }
+    }
+    openingWord = spokenStart;
+    _refinePauses(text, spokenStart, breaks, weights);
+    return breaks.length < 3 ? 0 : breaks.last.$2;
+  }
+
+  // Match a sequence of printed boundaries to recorded silences. A
+  // locally plausible pause can be the wrong one for the next sentence.
+  // Compare intervals on a clock that excludes silence. Only change
+  // estimates between anchors, never the evidence used to build them.
+  void _refinePauses(
+    String text,
+    int first,
+    List<(int, int)> breaks,
+    Int32List weights,
+  ) {
+    if (breaks.length < 3) return;
+    final limit = breaks.last.$2;
+    int voice(int t) {
+      int removed = 0;
+      for (final (start, end) in breaks) {
+        if (t <= start) break;
+        removed += math.min(t, end) - start;
+      }
+      return t - removed;
+    }
+
+    int wall(int t) {
+      for (final (start, end) in breaks) {
+        if (t < start) break;
+        t += end - start;
+      }
+      return t;
+    }
+
+    final strong = RegExp(r'[.!?…:]'), weak = RegExp(r'[,;]');
+    int from = first;
+    while (from < times.length - 1 && times[from] < limit) {
+      int to = from + 1;
+      while (to < times.length - 1 &&
+          rank[to] == 0 &&
+          times[to] < limit + 8000 &&
+          to - from < 1024)
+        to++;
+      if (to - from >= 5) {
+        // Cache both clocks so predecessor comparisons are constant time.
+        final startVoice = voice(times[from]);
+        final originWeight = from == 0 ? 0 : weights[from - 1];
+        final rate =
+            (voice(times[to]) - startVoice) / (weights[to - 1] - originWeight);
+        final points = <_PausePoint>[
+          (
+            word: from,
+            wallMs: times[from],
+            speechMs: startVoice,
+            predictedMs: startVoice,
+            score: 0.0,
+            parent: -1,
+          ),
+        ];
+        int best = 0;
+        for (int i = from + 1; i < to && times[i] < limit + 1500; i++) {
+          final gap = text.substring(ends[i - 1], starts[i]);
+          final level = gap.contains('\n')
+              ? 3
+              : strong.hasMatch(gap)
+              ? 2
+              : weak.hasMatch(gap)
+              ? 1
+              : 0;
+          if (level == 0) continue;
+          for (final (a, b) in breaks) {
+            final distance = (b - times[i]).abs();
+            if (a <= times[from] ||
+                b >= times[to] ||
+                distance > (level == 1 ? 1850 : 4400) ||
+                b - a < (level == 1 ? 300 : 400) ||
+                (level == 1 && b - a > 1250))
+              continue;
+            final bonus = level == 1
+                ? 1.1
+                : level == 2
+                ? 2.2
+                : 3.2;
+            // The rough clock can drift during a run of short sentences.
+            // Cap its influence so consistent phrase lengths can recover.
+            final reward =
+                bonus +
+                math.min(1.0, (b - a) / 1200) * (level - 1) -
+                math.min(distance, 1200) / 2400;
+            final end = voice(b),
+                prediction =
+                    startVoice +
+                    ((weights[i - 1] - originWeight) * rate).round();
+            double score = double.negativeInfinity;
+            int parent = -1;
+            // Bound work even in verse with very short lines.
+            for (
+              int j = points.length - 1;
+              j >= math.max(0, points.length - 64);
+              j--
+            ) {
+              final earlier = points[j], pos = earlier.word;
+              if (pos >= i || earlier.wallMs >= a) continue;
+              final duration = end - earlier.speechMs;
+              final expected = prediction - earlier.predictedMs;
+              if (duration < (i - pos) * 105 || expected <= 0) continue;
+              final deviation =
+                  (duration - expected).abs() / (155 + .12 * expected);
+              final candidate =
+                  earlier.score + reward - deviation * deviation * 0.68;
+              if (candidate > score) {
+                score = candidate;
+                parent = j;
+              }
+            }
+            if (parent >= 0 && score > 0) {
+              if (score > points[best].score) best = points.length;
+              points.add((
+                word: i,
+                wallMs: b,
+                speechMs: end,
+                predictedMs: prediction,
+                score: score,
+                parent: parent,
+              ));
+            }
+          }
+        }
+        // Two compatible breaks are required. Beyond the last supported
+        // break leave the original estimate alone, except for continuity
+        // when the matched onset is later than the next word.
+        if (best > 0 && points[best].parent > 0) {
+          int right = points[best].word, end = points[best].wallMs;
+          if (end > times[right]) {
+            int after = right + 1;
+            while (after < to && times[after] < end + 3000) after++;
+            final span = times[after] - times[right];
+            if (span > 0) {
+              for (int j = right + 1; j < after; j++) {
+                times[j] =
+                    end +
+                    (times[j] - times[right]) * (times[after] - end) ~/ span;
+              }
+            }
+          }
+          times[right] = end;
+          for (int k = points[best].parent; k >= 0; k = points[k].parent) {
+            final left = points[k].word, start = points[k].wallMs;
+            final span = voice(end) - voice(start);
+            final origin = left == 0 ? 0 : weights[left - 1],
+                units = weights[right - 1] - origin;
+            if (span <= 0) {
+              for (int i = left + 1; i < right; i++) times[i] = end;
+            } else if (units > 0) {
+              final t = voice(start);
+              for (int i = left + 1; i < right; i++) {
+                times[i] = wall(t + span * (weights[i - 1] - origin) ~/ units)
+                    .clamp(start, end);
+              }
+            }
+            times[left] = start;
+            right = left;
+            end = start;
+          }
+        }
+      }
+      from = to;
     }
   }
 

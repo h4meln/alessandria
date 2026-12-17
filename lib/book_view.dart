@@ -806,7 +806,7 @@ class _BookViewState extends State<BookView> {
   @override
   Widget build(BuildContext context) {
     final r = s.reader, d = s.doc;
-    if (d == null) return const Center(child: CircularProgressIndicator());
+    if (d == null) return const Center(child: LoadingIndicator());
     final white = s.prefs.flag('whitePage'), warm = s.prefs.flag('night');
     final bg = white
         ? Colors.white
@@ -854,8 +854,7 @@ class _BookViewState extends State<BookView> {
                 flow(d, size, style, id);
               });
             }
-            if (d.pages.isEmpty)
-              return const Center(child: CircularProgressIndicator());
+            if (d.pages.isEmpty) return const Center(child: LoadingIndicator());
             final i = r.integer('page').clamp(0, d.pages.length - 1);
             final reading = r['tool'] == 'read';
             return GestureDetector(
@@ -1167,7 +1166,7 @@ class _LeafState extends State<LeafView> {
   Widget build(BuildContext context) {
     if (failure != null) return Center(child: Text(failure.toString()));
     if (text == null && image == null)
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: LoadingIndicator());
     final size = widget.size;
     var canvas = size;
     if (image != null) {

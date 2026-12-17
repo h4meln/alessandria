@@ -157,19 +157,17 @@ class _LibraryState extends State<LibraryScreen> {
     context,
     'Sort library',
     (c) => [
-      group(c, [
-        for (final row in s.library.items('sorts'))
-          tile(
-            row[0] == s.prefs['sort']
-                ? Icons.radio_button_checked
-                : Icons.radio_button_off,
-            row[1],
-            () {
-              s.setPref('sort', row[0]);
-              Navigator.pop(c);
-            },
-          ),
-      ]),
+      RadioGroup<String>(
+        groupValue: s.prefs.str('sort', 'recent'),
+        onChanged: (value) {
+          if (value != null) s.setPref('sort', value);
+          Navigator.pop(c);
+        },
+        child: group(c, [
+          for (final row in s.library.items('sorts'))
+            RadioListTile<String>(value: row[0], title: Text(row[1])),
+        ]),
+      ),
     ],
   );
   @override
@@ -186,19 +184,24 @@ class _LibraryState extends State<LibraryScreen> {
         folder == null &&
         field == '';
     final cs = colors(context);
+    const layouts = {
+      'Shelves': Icons.view_week_outlined,
+      'Covers': Icons.grid_view_rounded,
+      'List': Icons.view_list_outlined,
+      'Full 3D': Icons.view_in_ar_outlined,
+    };
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 20,
         title: searching
-            ? TextField(
+            ? SearchBar(
                 controller: search,
-                autofocus: true,
+                autoFocus: true,
+                leading: const Icon(Icons.search),
+                textInputAction: TextInputAction.search,
+                hintText: 'Search library',
                 onChanged: (v) =>
                     setState(() => query = v.trim().toLowerCase()),
-                decoration: const InputDecoration(
-                  hintText: 'Search library',
-                  isDense: true,
-                ),
               )
             : Text('Alessandria', style: displayType(context, 34)),
         actions: [
@@ -211,22 +214,24 @@ class _LibraryState extends State<LibraryScreen> {
               search.clear();
             }),
           ),
-          ValueListenableBuilder(
-            valueListenable: s.jobs,
-            builder: (c, jobs, _) => IconButton(
-              tooltip: 'Activity',
-              onPressed: () => activity(c, s),
-              icon: Badge(
-                isLabelVisible: jobs.any((j) => j.flag('active')),
-                child: const Icon(Icons.history_rounded),
+          if (!searching)
+            ValueListenableBuilder(
+              valueListenable: s.jobs,
+              builder: (c, jobs, _) => IconButton(
+                tooltip: 'Activity',
+                onPressed: () => activity(c, s),
+                icon: Badge(
+                  isLabelVisible: jobs.any((j) => j.flag('active')),
+                  child: const Icon(Icons.history_rounded),
+                ),
               ),
             ),
-          ),
-          action(
-            tr(context, 'Settings'),
-            Icons.tune_rounded,
-            () => settings(context, s),
-          ),
+          if (!searching)
+            action(
+              tr(context, 'Settings'),
+              Icons.tune_rounded,
+              () => settings(context, s),
+            ),
           const SizedBox(width: 8),
         ],
       ),
@@ -309,7 +314,15 @@ class _LibraryState extends State<LibraryScreen> {
                                 ])
                                   Padding(
                                     padding: const EdgeInsets.only(right: 6),
-                                    child: _choice(
+                                    child: FilterChip(
+                                      showCheckmark: false,
+                                      shape: kind == k
+                                          ? const RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.all(
+                                                Radius.circular(12),
+                                              ),
+                                            )
+                                          : const StadiumBorder(),
                                       key: kind == k ? selectedFilter : null,
                                       label: Text(k),
                                       selected: kind == k,
@@ -366,54 +379,37 @@ class _LibraryState extends State<LibraryScreen> {
                                 ),
                               ),
                               action('Sort', Icons.sort_rounded, sort),
-                              PopupMenuButton<String>(
-                                tooltip: 'Layout',
-                                position: PopupMenuPosition.under,
-                                offset: const Offset(0, 4),
-                                icon: Icon(
-                                  mode == 'Shelves'
-                                      ? Icons.view_week_outlined
-                                      : mode == 'Full 3D'
-                                      ? Icons.view_in_ar_outlined
-                                      : mode == 'List'
-                                      ? Icons.view_list_outlined
-                                      : Icons.grid_view_rounded,
+                              MenuAnchor(
+                                style: const MenuStyle(
+                                  alignment: AlignmentDirectional.bottomStart,
                                 ),
-                                onSelected: (v) => s.setPref('shelfMode', v),
-                                itemBuilder: (_) => [
-                                  for (final k in [
-                                    'Shelves',
-                                    'Covers',
-                                    'List',
-                                    'Full 3D',
-                                  ])
-                                    PopupMenuItem(
-                                      value: k,
-                                      child: ListTile(
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                            ),
-                                        dense: true,
-                                        selected: k == mode,
-                                        selectedTileColor:
-                                            cs.secondaryContainer,
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
-                                        ),
-                                        leading: Icon(switch (k) {
-                                          'Shelves' => Icons.view_week_outlined,
-                                          'Full 3D' =>
-                                            Icons.view_in_ar_outlined,
-                                          'List' => Icons.view_list_outlined,
-                                          _ => Icons.grid_view_rounded,
-                                        }),
-                                        title: Text(k),
+                                alignmentOffset: const Offset(0, 4),
+                                menuChildren: [
+                                  for (final entry in layouts.entries)
+                                    Semantics(
+                                      selected: entry.key == mode,
+                                      child: MenuItemButton(
+                                        leadingIcon: Icon(entry.value),
+                                        style: entry.key == mode
+                                            ? MenuItemButton.styleFrom(
+                                                backgroundColor:
+                                                    cs.secondaryContainer,
+                                                foregroundColor:
+                                                    cs.onSecondaryContainer,
+                                              )
+                                            : null,
+                                        onPressed: () =>
+                                            s.setPref('shelfMode', entry.key),
+                                        child: Text(entry.key),
                                       ),
                                     ),
                                 ],
+                                builder: (_, menu, _) => action(
+                                  'Layout',
+                                  layouts[mode] ?? Icons.grid_view_rounded,
+                                  () =>
+                                      menu.isOpen ? menu.close() : menu.open(),
+                                ),
                               ),
                             ],
                           ),
@@ -524,10 +520,11 @@ class ContinueCard extends StatelessWidget {
         : recordingsFor(s, b).firstOrNull;
     return Padding(
       padding: const EdgeInsets.only(top: 10),
-      child: Material(
+      child: Card.filled(
+        margin: EdgeInsets.zero,
         color: p.$1,
         clipBehavior: Clip.antiAlias,
-        borderRadius: BorderRadius.circular(30),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
         child: InkWell(
           onTap: () => s.send('open', id: b.str('id')),
           onLongPress: () => details(context, s, b),
@@ -581,15 +578,10 @@ class ContinueCard extends StatelessWidget {
                                       final loaded = a['id'] == recording['id'];
                                       return _playButton(
                                         s,
+                                        recording.str('id'),
                                         !loaded || a.flag('paused'),
-                                        48,
-                                        inverse: true,
-                                        onPressed: () => loaded
-                                            ? s.send('media', value: 'toggle')
-                                            : s.send(
-                                                'resumeAudio',
-                                                id: recording.str('id'),
-                                              ),
+                                        resume: !loaded,
+                                        tonal: true,
                                       );
                                     },
                                   )
@@ -709,7 +701,7 @@ class Shelves extends StatelessWidget {
                       child: Semantics(
                         button: true,
                         label: b.str('title'),
-                        child: GestureDetector(
+                        child: InkWell(
                           onTap: () => details(ctx, s, b),
                           onLongPress: () => s.send('open', id: b.str('id')),
                           child: Container(

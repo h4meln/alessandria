@@ -589,7 +589,9 @@ void activity(BuildContext context, Session s) => sheet(context, 'Activity', (
                                 children: [
                                   Text(
                                     j.str('title'),
-                                    style: Theme.of(ctx).textTheme.titleSmall,
+                                    style: Theme.of(ctx)
+                                        .textTheme
+                                        .titleSmallEmphasized,
                                   ),
                                   const SizedBox(height: 3),
                                   Text(
@@ -619,8 +621,6 @@ void activity(BuildContext context, Session s) => sheet(context, 'Activity', (
                           Padding(
                             padding: const EdgeInsets.fromLTRB(4, 12, 8, 4),
                             child: LinearProgressIndicator(
-                              minHeight: 6,
-                              borderRadius: BorderRadius.circular(6),
                               value: j['percent'] == null
                                   ? null
                                   : (j.number('percent') / 100).clamp(0, 1),
@@ -663,15 +663,23 @@ void activity(BuildContext context, Session s) => sheet(context, 'Activity', (
               s.send('open', id: b.str('id'));
             },
             subtitle: b.str('position'),
-            trailing: PopupMenuButton<String>(
-              onSelected: (op) => s.send(op, id: b.str('id')),
-              itemBuilder: (_) => const [
-                PopupMenuItem(
-                  value: 'reset',
-                  child: Text('Clear saved position'),
-                ),
-                PopupMenuItem(value: 'hide', child: Text('Hide from history')),
+            trailing: MenuAnchor(
+              menuChildren: [
+                for (final (op, label, icon) in const [
+                  ('reset', 'Clear saved position', Icons.restart_alt),
+                  ('hide', 'Hide from history', Icons.visibility_off_outlined),
+                ])
+                  MenuItemButton(
+                    leadingIcon: Icon(icon),
+                    onPressed: () => s.send(op, id: b.str('id')),
+                    child: Text(label),
+                  ),
               ],
+              builder: (_, menu, _) => action(
+                'History options',
+                Icons.more_vert,
+                () => menu.isOpen ? menu.close() : menu.open(),
+              ),
             ),
           ),
       ]),

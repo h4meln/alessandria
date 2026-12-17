@@ -1,5 +1,42 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.7 pre-release
+
+The [component inventory](MATERIAL_AUDIT.md) covers the Expressive migration and the places where the reader combines components. Android testing used the native Material wave in both player sizes. The contained loader is visual feedback only. A second tap can pause before the morph finishes. All 64 Flutter tests passed and Dart analysis was clean.
+
+### Timing replay
+
+Alessandria compares consecutive printed phrase boundaries with silences on the audio clock. It calculates the expected phrase duration using the existing word weights and elapsed speech with quiet intervals removed. A matching sequence needs two compatible breaks. The search considers at most 64 earlier candidates per point. After the opening, only bounded gaps between recognized cues are eligible. Timing inferred from a pause stays provisional. User timings and recognition retain their distinct priority.
+
+A Windows Dart replay indexed all 201,665 words of the local Italian Dune EPUB. The reference consists of the same high-confidence wav2vec2 Italian CTC intervals as in 0.6.6. Rows below use absolute onset error. The first two use just the waveform pauses from the matching MP3, with no decoded words in the matcher.
+
+| Available input | Reference onsets | 0.6.6 median | 0.6.7 median | 0.6.6 p95 | 0.6.7 p95 |
+|---|---:|---:|---:|---:|---:|
+| First 84 seconds of silences | 114 | 414 ms | 86 ms | 1,705 ms | 303 ms |
+| First 164 seconds of silences | 214 | 735 ms | 90 ms | 3,587 ms | 821 ms |
+| Two initial Whisper segments with priority clips, first 84 seconds | 114 | 181 ms | 127 ms | 1,117 ms | 843 ms |
+
+The 164-second replay matched the exact printed word at 133 of 214 reference midpoints. The largest onset error in that interval was 1,511 ms. On the full 354-word reference set the saved Whisper, priority clip and repaired cases retained their 0.6.6 results of 206, 227 and 348 exact words respectively. The repaired case was within one word for all 354. The stored repairs overlap the reference. These results measure agreement with decoder output for one edition and recording. No independent human reference was available.
+
+### Transcribing during playback
+
+The first two fresh Android test runs exposed a failure that the archived material missed. In one 24-second priority clip, the first matched words tracked the recording and the last part drifted across several pauses. A double-tap correctly sought to the stored position of 63.719 s, while the reference onset was 60.073 s. The reader now uses an independent, bounded opening estimate to check for drift. After three agreeing words it requires three consecutive large errors in the same direction. It drops the unreliable timings from the active index, keeps the original clip intact and lets the affected words use estimated timing. Manual corrections and stronger sources retain priority.
+
+Full-index replays of the two test jobs checked the same 102 model onsets from 42–94 s. The failing job's median error fell from 3,226 ms to 165 ms and p95 from 4,338 ms to 1,356 ms. The tapped word became an estimate at 60.029 s. The other job held at a 136 ms median and 1,217 ms p95. This check is limited to the independently sampled opening. Later passages still need sufficiently reliable decoded text or acoustic corrections.
+
+The final run used an isolated two-core x86_64 Android 16 emulator with 1.93 GiB RAM. It opened the Italian Dune EPUB and corresponding 20.5-hour MP3 with fresh record IDs and no saved transcript, using MediaPlayer, CPU Whisper tiny Q5_1 on one thread and no optional acoustic model. A separate disposable process held memory while Android delivered RUNNING_CRITICAL trim during playback. The probe received no reference onsets until the logs were scored offline.
+
+| Observation | Result |
+|---|---|
+| Time and recognition | 130.18 seconds of playback observation, 40 seconds decoded sequentially plus one priority clip |
+| Highlight samples | 268 on the expected page, zero off page, 29 using recognized timing |
+| Double-tap actions | All six reached the requested word and kept playing, including a recognized word |
+| Response after the second release | Dispatch 0–4 ms, next Flutter frame 3–16 ms, Android seek acknowledgement 29–72 ms with a median of 51 ms |
+| Timing on 205 samples with model references | Median absolute difference 106 ms, p95 728 ms, maximum 1,372 ms |
+| Memory | Minimum available 301 MiB, reader PSS median 238 MiB and peak 243 MiB, maximum swap PSS 4 MiB |
+
+Of the 205 samples with references, 178 were provisional and 27 used recognition. The median absolute differences were 98 ms and 131 ms respectively. The five double taps with references differed by 11–298 ms from the reference onset. The Android acknowledgement measures the seek callback. It cannot measure the first audible sample. The test traversed part of the opening and revisited a recognized page. A different clip location can give different results. Recognition still ran slower than playback. The measured median and peak PSS were 7 and 2 MiB higher respectively than the prior emulator run. These figures do not establish a memory saving or predict behavior on a physical low-end phone.
+
 ## Flutter 0.6.6 pre-release
 
 The saved Italian Dune EPUB and MP3 provided a reproduction of word drift after extraction changes. All 255 cue offsets checked in the first 12 acoustic windows had moved by two characters. The reader now votes on displacement using distinct words, rejects competing matches and verifies the text of each moved word. The original annotation, transcript and repair records stay intact. The optional Italian decoder can also find a different passage using at least six ordered matches, a run of four and three distinctive words. It rejects repeated passages.

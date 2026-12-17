@@ -12,6 +12,8 @@ For older EPUBs the reader looks for the same text around each saved position be
 
 ## Listen and read
 
+Tap the scalloped **Play** button to resume from the library, mini-player or reader. Playback starts as soon as the player is ready. The brief animation shows that the tap registered. You can tap again to pause while it animates. Android's reduced-motion setting skips the animation.
+
 In book details choose **Link an audiobook**, or choose **Link an ebook** from the recording. Both views show the same connection. Double-tap a word to seek and play. The solid highlight uses recognized, imported or corrected timing. A lighter highlight with a dotted underline is an estimate. Different editions and omitted passages can cause drift. Manually turning a page suspends following. Double-tap a word to start following again.
 
 **Automatic transcription** controls whether linked work starts or resumes automatically. Use the player or activity list to pause work already running. A long recording can stay below 0.1% for some time. The elapsed time shows while the recognizer starts. Recognition runs on the device and can be slower than playback.

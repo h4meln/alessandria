@@ -201,7 +201,7 @@ void main() {
       await t.pumpWidget(const SizedBox());
     },
   );
-  testWidgets('home resume uses the Material flower, font and audio target', (
+  testWidgets('home resume uses the stock scallop and contained loader', (
     t,
   ) async {
     await load(t);
@@ -215,15 +215,47 @@ void main() {
       of: find.byType(ContinueCard),
       matching: find.byType(IconButton),
     );
-    expect(
-      t.widget<IconButton>(button).style!.shape!.resolve({}),
-      isA<MaterialShapeBorder>(),
-    );
+    final style = t.widget<IconButton>(button).style!;
+    final shape = style.shape!.resolve({}) as MaterialShapeBorder;
+    expect(shape.shape, same(MaterialShapes.cookie9Sided));
+    expect(style.fixedSize, isNull);
+    expect(style.iconSize, isNull);
+    final before = t.getSize(button);
     await t.tap(button);
     await t.pump();
     expect(sent.last['op'], 'resumeAudio');
     expect(sent.last['id'], 'a');
+    expect(find.byType(LoadingIndicator), findsOneWidget);
+    expect(t.getSize(find.byType(LoadingIndicator)), before);
+    await t.pump(const Duration(milliseconds: 810));
+    expect(find.byType(LoadingIndicator), findsNothing);
   });
+  testWidgets('sort and layout use Material selection controls', (t) async {
+    await load(t);
+    await t.tap(find.byTooltip('Sort'));
+    await t.pumpAndSettle();
+    expect(find.byType(RadioListTile<String>), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Layout'));
+    await t.pumpAndSettle();
+    expect(find.byType(MenuItemButton), findsNWidgets(4));
+  });
+  testWidgets(
+    'Material Expressive is enabled for every supported button family',
+    (t) async {
+      final theme = themeFor({}, false);
+      expect([
+        theme.iconButtonTheme.variant,
+        theme.filledButtonTheme.variant,
+        theme.textButtonTheme.variant,
+        theme.elevatedButtonTheme.variant,
+        theme.outlinedButtonTheme.variant,
+        theme.floatingActionButtonTheme.variant,
+      ], everyElement(StyleVariant.material3Expressive));
+      expect(theme.textTheme.titleMediumEmphasized, isNotNull);
+    },
+  );
   testWidgets(
     'system palette is a checked Customize switch and restores the manual palette',
     (t) async {
@@ -446,6 +478,15 @@ void main() {
     await t.tap(find.byTooltip('Play'));
     await t.pump();
     expect(sent.single['value'], 'toggle');
+    expect(find.byType(LoadingIndicator), findsOneWidget);
+    // When the native clock arrives quickly the loader must never eat Pause.
+    await event('audio', {...s.audio.value, 'paused': false});
+    await t.pump(const Duration(milliseconds: 80));
+    expect(find.byType(LoadingIndicator), findsOneWidget);
+    await t.tap(find.byTooltip('Pause'));
+    await t.pump();
+    expect(sent.map((v) => v['value']), ['toggle', 'toggle']);
+    expect(find.byType(LoadingIndicator), findsNothing);
     await t.tap(find.byTooltip('Next page'));
     await t.pump();
     expect(sent.last['op'], 'turnPage');
@@ -455,6 +496,27 @@ void main() {
     await t.tap(find.text('Sans'));
     await t.pumpAndSettle();
     expect(sent.last['value'], 'sans');
+  });
+  testWidgets('mini player supports reduced motion without delaying play', (
+    t,
+  ) async {
+    reducedMotion(t);
+    await load(t);
+    await event('audio', {
+      'id': 'a',
+      'paused': true,
+      'duration': 165,
+      'time': 5,
+    });
+    await t.pumpAndSettle();
+    final mini = find.descendant(
+      of: find.byType(MiniPlayer),
+      matching: find.byTooltip('Play'),
+    );
+    await t.tap(mini);
+    await t.pump();
+    expect(sent.last['value'], 'toggle');
+    expect(find.byType(LoadingIndicator), findsNothing);
   });
   testWidgets('activity and standalone audio player render', (t) async {
     await load(t);
@@ -475,6 +537,18 @@ void main() {
     await t.tap(find.byTooltip('Play'));
     await t.pump();
     expect(sent.last['value'], 'toggle');
+    expect(find.byType(LoadingIndicator), findsOneWidget);
+    await event('audio', {...s.audio.value, 'starting': true});
+    await t.pump(const Duration(seconds: 1));
+    expect(find.byType(LoadingIndicator), findsOneWidget);
+    expect(find.byTooltip('Pause'), findsOneWidget);
+    await event('audio', {
+      ...s.audio.value,
+      'starting': false,
+      'paused': false,
+    });
+    await t.pump();
+    expect(find.byType(LoadingIndicator), findsNothing);
     await event('reader', null);
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('Activity'));

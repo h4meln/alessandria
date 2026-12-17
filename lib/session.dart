@@ -20,6 +20,23 @@ abstract class Session extends ChangeNotifier {
   }
   final MethodChannel channel;
   final audio = ValueNotifier<Data>({});
+  // Share the feedback across the resume card, mini-player and reader. Let
+  // Material complete one morph even if the player starts on the same frame.
+  // This timer controls only the visual, never playback or word seeking.
+  final playFeedback = ValueNotifier<String?>(null);
+  Timer? _feedbackTimer;
+
+  void beginPlayFeedback(String id) {
+    _feedbackTimer?.cancel();
+    playFeedback.value = id;
+    _feedbackTimer = Timer(const Duration(milliseconds: 760), endPlayFeedback);
+  }
+
+  void endPlayFeedback() {
+    _feedbackTimer?.cancel();
+    playFeedback.value = null;
+  }
+
   final update = ValueNotifier<Data>({});
   final jobs = ValueNotifier<List<Data>>([]);
   bool ready = false;
@@ -53,6 +70,8 @@ abstract class Session extends ChangeNotifier {
   @override
   void dispose() {
     channel.setMethodCallHandler(null);
+    _feedbackTimer?.cancel();
+    playFeedback.dispose();
     jobs.dispose();
     audio.dispose();
     update.dispose();

@@ -30,11 +30,10 @@ Future<String?> chooseFrom(
             children: [
               Text(title, style: displayType(c, 34)),
               const SizedBox(height: 12),
-              TextField(
-                decoration: const InputDecoration(
-                  hintText: 'Search',
-                  prefixIcon: Icon(Icons.search),
-                ),
+              SearchBar(
+                leading: const Icon(Icons.search),
+                hintText: 'Search',
+                textInputAction: TextInputAction.search,
                 onChanged: (v) => set(() => query = v.trim().toLowerCase()),
               ),
               if (indexes.isEmpty)

@@ -213,9 +213,7 @@ class _AppState extends State<Alessandria> {
                 else if (!s.ready)
                   const ColoredBox(
                     color: Color(0xff244d40),
-                    child: Center(
-                      child: CircularProgressIndicator(color: Colors.white),
-                    ),
+                    child: Center(child: LoadingIndicator(color: Colors.white)),
                   )
                 else if (!s.reading)
                   LibraryScreen(s)
