@@ -77,6 +77,46 @@ void main() {
     );
   }
 
+  testWidgets(
+    'page numbers have no progress track and the selected tool clears the rim',
+    (t) async {
+      await load(t);
+      Future<void> show(String tool, bool chrome) async {
+        await event('reader', {
+          'id': 'b',
+          'title': 'Canti',
+          'ready': true,
+          'chrome': chrome,
+          'tool': tool,
+          'text': true,
+          'count': 90,
+          'page': 8,
+        });
+        await t.pumpAndSettle();
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+      }
+
+      await show('read', false);
+      await show('read', true);
+      expect(find.text('9 / 90'), findsOneWidget);
+      for (final tool in ['pencil', 'pen', 'eraser', 'marker']) {
+        await show(tool, true);
+        final rim = t.getTopLeft(find.byKey(const ValueKey('ink-case'))).dy;
+        for (final other in ['pencil', 'pen', 'eraser', 'marker']) {
+          final image = find.byKey(ValueKey('tool-$other'));
+          final top = t.getTopLeft(image).dy;
+          expect(top, other == tool ? lessThan(rim - 20) : greaterThan(rim));
+          expect(
+            t.getBottomLeft(image).dy,
+            lessThan(t.getTopLeft(find.byType(Slider)).dy - 12),
+          );
+        }
+        expect(find.byType(ImageFiltered), findsOneWidget);
+        expect(t.takeException(), isNull);
+      }
+    },
+  );
+
   testWidgets('Android navigation follows surface, system and OLED at 320 dp', (
     t,
   ) async {

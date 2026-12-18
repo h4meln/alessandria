@@ -102,6 +102,22 @@ for (const name of all) {
         !e.paused && e.word===tap.wanted && e.verified && e.onPage),
       correctedPlayerMs:steps.find(e=>e.event==='correctionAck' && e.wanted===tap.wanted)?.received};
   });
+  // Measure the native stopped clock and its first running acknowledgement.
+  // A new gesture superseding the hold is a cancellation, never a recovery.
+  const holds = select('transportAck').filter(e=>e.held && e.paused).map(pause=>{
+    const command = events.find(e=>e.wall >= pause.wall && e.event==='transport' &&
+      (e.action==='play' || e.serial!==pause.serial));
+    const resume = command?.action==='play' && command.serial===pause.serial ?
+      events.find(e=>e.wall >= command.wall && e.event==='transportAck' &&
+        e.serial===pause.serial && !e.paused) : null;
+    const pending = frames.filter(e=>e.wall>pause.wall &&
+      e.wall < (command?.wall ?? end?.wall ?? Infinity));
+    return {serial:pause.serial, positionMs:pause.ms,
+      heldMs:resume ? resume.wall-pause.wall : null,
+      resumeDriftMs:resume ? resume.ms-pause.ms : null,
+      interrupted:!!command && command.serial!==pause.serial,
+      highlightsWhileHeld:pending.length};
+  });
   // A page can follow the wrong chapter perfectly. Report the wait for
   // a reference in the playing passage, including a failed recovery.
   const scrubChecks = select('scrub').map(scrub => {
@@ -122,6 +138,7 @@ for (const name of all) {
   });
   console.log(JSON.stringify({name,finished:!!end,words:start?.words,
     ...(scrubChecks.length ? {scrubChecks} : {}),
+    ...(holds.length ? {holds} : {}),
     observedMillis:(end??events.at(-1))?.wall-start?.wall,
     recognizedSeconds:Math.max(...events.map(e=>e.through)),segments:Math.max(...events.map(e=>e.segments)),
     ...(seeded ? {seededRows:seeded} : {}),

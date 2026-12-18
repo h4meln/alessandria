@@ -6,6 +6,8 @@ Choose **Add books**. A connected folder lets Alessandria open books in place. K
 
 Open a title to read. Tap the left or right edge, or swipe, to turn a page. Manga can reverse the direction. Tap the middle for controls. Use the text icon for size, line spacing and margins. **Auto** uses the reading font in **Settings → Customize**. Tap a footnote reference to open the note. For annotations, each drawing tool remembers its own size.
 
+The page selector shows the current page and total when layout is complete. You can enter a page while the reader is still counting. The reader opens it once it has the complete page list. The active drawing tool rises above the case and keeps its own width setting.
+
 The page appearance sliders preview both side and vertical margins. On very narrow screens and two-page spreads the reader limits the padding to keep the text visible. EPUBs can set their own paragraph indents, centered headings, inset verse, and right-aligned credits within those margins.
 
 For older EPUBs the reader looks for the same text around each saved position before changing layout. An ambiguous annotation or an edited section that changed can keep the earlier layout active. Keep the existing library and its annotations.
@@ -24,11 +26,17 @@ With automatic transcription on, the reader requests short clips ahead of playba
 
 The selected word lights up immediately. Keep automatic transcription enabled for audio checks. With **Forced alignment** enabled, a manual correction or a word already confirmed in a located passage plays directly. For an uncertain word, the player prepares the estimated position and waits there silently. A stored transcript can be wrong even when it contains the exact words.
 
-The reader checks up to five short clips. The counter shows the current attempt. It can move forward or backward through the recording to find your phrase. When the evidence matches, playback starts at the corrected word. A short gap between measured words can still have an estimated time, shown with a dotted underline. **Play now** skips the wait and plays the current estimate. **Cancel** ends the check. A new tap or manual navigation also cancels it.
+The reader checks up to five short clips. The counter shows the current attempt. It can move forward or backward through the recording to find your phrase. When the evidence matches, playback starts at the corrected word. A short gap between measured words can still have an estimated time, shown with a dotted underline. **Play now** skips the wait and plays the current estimate with word following off. **Cancel** ends the check. A new tap or manual navigation also cancels it.
 
 If the check fails, playback stays paused and a message explains what happened. Repeated or omitted passages can prevent a match. When the device is short of memory, the reader can wait for resources and retry. A new search can take several seconds or longer.
 
-With forced alignment off, playback starts at the available timestamp. During transcription, a verified phrase can correct a missed estimate by more than 900 ms. During ordinary listening the reader can move the page and highlight to the recognized passage without rewinding the recording. The compact model checks again as the recording progresses, even after transcription finishes.
+With forced alignment off, ongoing transcription can check uncertain words using the standard recognizer. Matching can take longer. If transcription is disabled, the reader can use existing word times.
+
+### When speech and text lose sync
+
+During linked reading with automatic matching, the player pauses and the reader clears the moving highlight when there is no supported phrase at the playback position. The page stays in place. The reader checks the stopped position in the recording. Only a match at that position can restart both playback and highlighting. **Cancel** leaves the player paused. **Listen only** continues the audio with word following off. Double-tap a word to start following again.
+
+When a few words are missing inside an otherwise matched phrase, the reader can bridge the gap using the verified words on both sides. A dotted underline marks those estimates. A long gap, a one-sided estimate, or a stale transcript alone in forced alignment mode cannot carry the highlight onto an unrelated page. If the reader cannot find the passage, playback stays paused. This can happen in opening credits, songs, or material missing from one edition.
 
 ### Optional forced alignment
 

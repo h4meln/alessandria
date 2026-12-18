@@ -35,9 +35,8 @@ class ReaderDocument {
     }),
   );
   bool measuring = false;
-  int measuredSections = 0;
+  int? requestedPage;
   bool prioritizeCount = false;
-  double get progress => measuredSections / math.max(1, sections.length);
   List<Leaf> Function(int)? measure;
   // A provisional leaf represents a whole section. If playback arrives
   // before the background layout pass, resolve the exact fragment now.
@@ -808,7 +807,6 @@ class _BookViewState extends State<BookView> {
       ) {
         layout(j);
       }
-      doc.measuredSections = 0;
       doc.measuring = true;
       doc.measure = layout;
       doc.pages = [
@@ -827,13 +825,6 @@ class _BookViewState extends State<BookView> {
       } else {
         pages.add(Leaf(i));
       }
-      if (doc.measuring) {
-        final before = (doc.progress * 20).floor();
-        doc.measuredSections = i + 1;
-        if ((doc.progress * 20).floor() != before && s.reader.flag('chrome')) {
-          s.announce();
-        }
-      }
       if (budget.elapsedMilliseconds >= (doc.prioritizeCount ? 10 : 6)) {
         if (s.speech.book != null && s.linked && !doc.prioritizeCount)
           await Future<void>.delayed(const Duration(milliseconds: 12));
@@ -846,6 +837,12 @@ class _BookViewState extends State<BookView> {
     doc.prioritizeCount = false;
     doc.measure = null;
     doc.pages = pages;
+    final requested = doc.requestedPage;
+    doc.requestedPage = null;
+    if (requested != null && requested < pages.length) {
+      s.jump(requested);
+      return;
+    }
     final offset = s.current!.integer('pageOffset');
     final index = doc.pageAt(s.current!.integer('page'), offset);
     s.jump(index, position: offset, automatic: true);

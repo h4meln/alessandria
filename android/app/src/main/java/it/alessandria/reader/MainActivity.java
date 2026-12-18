@@ -168,7 +168,8 @@ public final class MainActivity extends FlutterActivity {
                 }
                 if ("word".equals(control))
                     yieldUntil = android.os.SystemClock.elapsedRealtime()+240;
-                session.command("word".equals(control) && Boolean.TRUE.equals(call.argument("bufferWord")) ? "cue" : control,
+                session.command(("word".equals(control) || "seek".equals(control)) &&
+                    Boolean.TRUE.equals(call.argument("bufferWord")) ? "cue" : control,
                     number(call,"value").longValue(),number(call,"serial").longValue());
                 reply.success(null);return;
             case "resetTime":getSharedPreferences("audio",0).edit().remove(id).apply();reply.success(null);return;

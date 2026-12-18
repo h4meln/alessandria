@@ -197,7 +197,10 @@ class Speech {
     final target = q == null || q.waiting ? null : q.center / 1000;
     // Leave the short-clip worker free while the acoustic locator is
     // preparing an explicit tap. The sequential transcript keeps running.
-    if (s.repairs.check?.buffered == true && s.sound == b) return;
+    if (s.repairs.acousticCheck &&
+        (s.repairs.check?.buffered == true || s.repairs.holding) &&
+        s.sound == b)
+      return;
     if (clip != null) {
       final key = clip!;
       final time = b.number('time');

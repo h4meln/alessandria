@@ -8,8 +8,11 @@ class _CheckingAudio extends StatelessWidget {
   Widget build(BuildContext context) {
     final attempt = audio.integer('checkAttempt');
     final waiting = audio.flag('waitingForWord');
+    final passage = audio.flag('waitingForPassage');
     final label = attempt == 0
         ? 'Waiting for device resources'
+        : passage
+        ? 'Paused · Matching audio…'
         : attempt == 1
         ? 'Checking audio…'
         : 'Finding the selected word…';
@@ -35,7 +38,7 @@ class _CheckingAudio extends StatelessWidget {
                   child: attempt == 0
                       ? const Icon(Icons.hourglass_empty)
                       : Text(
-                          '$attempt/5',
+                          '$attempt/${passage ? 3 : 5}',
                           style: Theme.of(context).textTheme.labelMedium
                               ?.copyWith(color: colors(context).primary),
                         ),
@@ -51,6 +54,11 @@ class _CheckingAudio extends StatelessWidget {
                 ),
               ),
             ),
+            if (passage)
+              TextButton(
+                onPressed: session.repairs.listenOnly,
+                child: Text(tr(context, 'Listen only')),
+              ),
             if (waiting)
               TextButton(
                 onPressed: session.repairs.playEstimate,
@@ -59,10 +67,7 @@ class _CheckingAudio extends StatelessWidget {
             IconButton(
               tooltip: tr(context, 'Cancel'),
               icon: const Icon(Icons.close),
-              onPressed: () {
-                session.repairs.cancelCheck();
-                session.pinned = -1;
-              },
+              onPressed: session.repairs.cancelWaiting,
             ),
           ],
         ),
@@ -99,18 +104,6 @@ class ReaderOverlay extends StatelessWidget {
                 builder: (context, a, _) => a.flag('checkingWord')
                     ? _CheckingAudio(s as NativeSession, a)
                     : const SizedBox.shrink(),
-              ),
-            ),
-          ),
-        if (!showing && count > 1)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: IgnorePointer(
-              child: LinearProgressIndicator(
-                minHeight: 2,
-                value: ((page + 1) / count).clamp(0, 1),
               ),
             ),
           ),
@@ -164,7 +157,9 @@ class ReaderOverlay extends StatelessWidget {
               right: 0,
               bottom: 0,
               child: BottomSheet(
-                backgroundColor: bar,
+                backgroundColor: drawing ? Colors.transparent : bar,
+                elevation: drawing ? 0 : null,
+                clipBehavior: drawing ? Clip.none : null,
                 enableDrag: false,
                 showDragHandle: false,
                 onClosing: () => s.send('chrome', value: false),
@@ -185,12 +180,20 @@ class ReaderOverlay extends StatelessWidget {
                           : Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                if (linked && s is NativeSession)
+                                  ValueListenableBuilder(
+                                    valueListenable: s.audio,
+                                    builder: (context, a, _) =>
+                                        a.flag('checkingWord')
+                                        ? _CheckingAudio(s as NativeSession, a)
+                                        : const SizedBox.shrink(),
+                                  ),
                                 if (linked)
                                   ValueListenableBuilder(
                                     valueListenable: s.audio,
                                     builder: (c, a, _) => a['id'] == r['linked']
                                         ? Transport(s, a, linked: true)
-                                        : const LinearProgressIndicator(),
+                                        : const SizedBox.shrink(),
                                   ),
                                 Row(
                                   mainAxisAlignment:
@@ -210,7 +213,7 @@ class ReaderOverlay extends StatelessWidget {
                                                           .doc
                                                           ?.measuring ==
                                                       true
-                                              ? '${((s as NativeSession).doc!.progress * 100).floor()}%'
+                                              ? tr(context, 'Page')
                                               : '${page + 1} / $count',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
@@ -471,138 +474,192 @@ class _ScrubState extends State<Scrub> {
   }
 }
 
-Widget inkControls(BuildContext c, Session s) {
-  final r = s.reader;
-  return Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          for (final tool in const ['pen', 'pencil', 'marker', 'eraser'])
-            Expanded(
-              child: IconButton(
-                tooltip: tool,
-                isSelected: r['tool'] == tool,
-                style: IconButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  minimumSize: const Size(48, 88),
-                  overlayColor: Colors.transparent,
-                  splashFactory: NoSplash.splashFactory,
+class _InkTool extends StatelessWidget {
+  const _InkTool(this.tool, this.selected, this.choose);
+  final String tool;
+  final bool selected;
+  final VoidCallback choose;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = colors(context);
+    final height = selected ? 82.0 : 60.0;
+    Widget image({Color? color}) => Image.asset(
+      'assets/tools/$tool.png',
+      width: 34,
+      height: height,
+      cacheHeight: 246,
+      color: color,
+      excludeFromSemantics: true,
+    );
+    return IconButton(
+      tooltip: tool,
+      isSelected: selected,
+      style: IconButton.styleFrom(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(48, 120),
+        overlayColor: Colors.transparent,
+        splashFactory: NoSplash.splashFactory,
+      ),
+      onPressed: choose,
+      icon: SizedBox(
+        width: 48,
+        height: 120,
+        child: Stack(
+          alignment: Alignment.topCenter,
+          children: [
+            // The mask extends the same material above the rim, following
+            // the actual transparent tool silhouette. No animated fill.
+            if (selected)
+              Positioned(
+                top: 8,
+                child: ImageFiltered(
+                  imageFilter: ui.ImageFilter.dilate(radiusX: 6, radiusY: 6),
+                  child: image(color: scheme.surfaceContainer),
                 ),
-                onPressed: () => s.send('tool', value: tool),
-                icon: SizedBox(
-                  width: 32,
-                  height: 88,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    alignment: Alignment.bottomCenter,
-                    children: [
-                      Positioned(
-                        bottom: r['tool'] == tool ? 24 : 12,
-                        child: Image.asset(
-                          'assets/tools/$tool.png',
-                          width: 24,
-                          height: 60,
-                          cacheHeight: 180,
-                        ),
-                      ),
-                      if (r['tool'] == tool)
-                        Container(
-                          width: 28,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: colors(c).primary,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        ),
-                    ],
+              ),
+            Positioned(
+              top: selected ? 8 : 46,
+              child: KeyedSubtree(key: ValueKey('tool-$tool'), child: image()),
+            ),
+            if (selected)
+              Positioned(
+                bottom: 8,
+                child: Container(
+                  width: 28,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    borderRadius: BorderRadius.circular(4),
                   ),
                 ),
               ),
-            ),
-          action('Undo stroke', Icons.undo, () => s.send('undo')),
-          action(
-            'Finish drawing',
-            Icons.check,
-            () => s.send('tool', value: 'read'),
-          ),
-        ],
+          ],
+        ),
       ),
-      const SizedBox(height: 16),
-      Row(
+    );
+  }
+}
+
+Widget inkControls(BuildContext c, Session s) {
+  final r = s.reader;
+  return Stack(
+    children: [
+      Positioned.fill(
+        top: 36,
+        child: Material(
+          key: const ValueKey('ink-case'),
+          color: colors(c).surfaceContainer,
+          borderRadius: BorderRadius.circular(28),
+        ),
+      ),
+      Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          action(
-            'Ink color',
-            Icons.palette_outlined,
-            () => sheet(
-              c,
-              'Ink color',
-              (ctx) => [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final color in [
-                      'b64f34',
-                      'ecbc40',
-                      '89b35d',
-                      '3d8969',
-                      '4874ad',
-                      '944f95',
-                      'e6799a',
-                      '181818',
-                      'eeeeee',
-                    ])
-                      IconButton.filled(
-                        isSelected: r['color'] == '#' + color,
-                        tooltip: '#' + color,
-                        style: IconButton.styleFrom(
-                          shapeVariant: ButtonShapeVariant.round,
-                          side: BorderSide(
-                            color: colors(ctx).outline,
-                            width: 1.5,
-                          ),
-                          backgroundColor: Color(
-                            int.parse('ff' + color, radix: 16),
-                          ),
-                        ),
-                        onPressed: () {
-                          s.send('ink', value: {'color': '#' + color});
-                          Navigator.pop(ctx);
-                        },
-                        icon: const SizedBox.square(dimension: 24),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  initialValue: r.str('color').replaceAll('#', ''),
-                  decoration: const InputDecoration(
-                    labelText: 'Custom color',
-                    prefixText: '#',
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              for (final tool in const ['pen', 'pencil', 'marker', 'eraser'])
+                Expanded(
+                  child: _InkTool(
+                    tool,
+                    r['tool'] == tool,
+                    () => s.send('tool', value: tool),
                   ),
-                  onFieldSubmitted: (v) {
-                    if (RegExp(r'^[a-fA-F0-9]{6}$').hasMatch(v)) {
-                      s.send('ink', value: {'color': '#' + v});
-                      Navigator.pop(ctx);
-                    }
-                  },
                 ),
+              Padding(
+                padding: const EdgeInsets.only(top: 36),
+                child: action('Undo stroke', Icons.undo, () => s.send('undo')),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 36),
+                child: action(
+                  'Finish drawing',
+                  Icons.check,
+                  () => s.send('tool', value: 'read'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.only(left: 6, bottom: 8),
+            child: Row(
+              children: [
+                action(
+                  'Ink color',
+                  Icons.palette_outlined,
+                  () => sheet(
+                    c,
+                    'Ink color',
+                    (ctx) => [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final color in [
+                            'b64f34',
+                            'ecbc40',
+                            '89b35d',
+                            '3d8969',
+                            '4874ad',
+                            '944f95',
+                            'e6799a',
+                            '181818',
+                            'eeeeee',
+                          ])
+                            IconButton.filled(
+                              isSelected: r['color'] == '#' + color,
+                              tooltip: '#' + color,
+                              style: IconButton.styleFrom(
+                                shapeVariant: ButtonShapeVariant.round,
+                                side: BorderSide(
+                                  color: colors(ctx).outline,
+                                  width: 1.5,
+                                ),
+                                backgroundColor: Color(
+                                  int.parse('ff' + color, radix: 16),
+                                ),
+                              ),
+                              onPressed: () {
+                                s.send('ink', value: {'color': '#' + color});
+                                Navigator.pop(ctx);
+                              },
+                              icon: const SizedBox.square(dimension: 24),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        initialValue: r.str('color').replaceAll('#', ''),
+                        decoration: const InputDecoration(
+                          labelText: 'Custom color',
+                          prefixText: '#',
+                        ),
+                        onFieldSubmitted: (v) {
+                          if (RegExp(r'^[a-fA-F0-9]{6}$').hasMatch(v)) {
+                            s.send('ink', value: {'color': '#' + v});
+                            Navigator.pop(ctx);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Scrub(
+                    r.number('width', 4),
+                    2,
+                    32,
+                    30,
+                    (v) => s.send('ink', value: {'width': v}),
+                  ),
+                ),
+                Text(r.integer('width').toString() + ' px'),
+                const SizedBox(width: 16),
               ],
             ),
           ),
-          Expanded(
-            child: Scrub(
-              r.number('width', 4),
-              2,
-              32,
-              30,
-              (v) => s.send('ink', value: {'width': v}),
-            ),
-          ),
-          Text(r.integer('width').toString() + ' px'),
-          const SizedBox(width: 16),
         ],
       ),
     ],
@@ -628,15 +685,7 @@ Future<void> pages(BuildContext c, Session s) async {
         Navigator.popUntil(ctx, (route) => route.isFirst);
       }
 
-      if (!audio && doc != null && doc.measuring) {
-        return [
-          LinearProgressIndicator(value: doc.progress),
-          const SizedBox(height: 12),
-          Text(
-            '${doc.measuredSections} / ${doc.sections.length} · ${(doc.progress * 100).floor()}%',
-          ),
-        ];
-      }
+      final pending = doc?.measuring == true;
       final currentMarks = native != null && !audio
           ? ((native.state['marks'] as Data).keys.map(native.markPage).toList()
               ..sort())
@@ -644,27 +693,35 @@ Future<void> pages(BuildContext c, Session s) async {
       return [
         if (!audio) ...[
           TextFormField(
-            initialValue: (page + 1).toString(),
+            initialValue: pending ? '' : (page + 1).toString(),
             keyboardType: TextInputType.number,
             textInputAction: TextInputAction.go,
             decoration: InputDecoration(
               labelText: tr(ctx, 'Page'),
-              suffixText: '/ $count',
+              suffixText: pending ? null : '/ $count',
+              hintText: pending ? null : (page + 1).toString(),
             ),
             onFieldSubmitted: (v) {
               final p = int.tryParse(v);
-              if (p != null && p > 0 && p <= count) jump(p - 1);
+              if (p == null || p < 1) return;
+              if (doc?.measuring == true) {
+                doc!.requestedPage = p - 1;
+                Navigator.pop(ctx);
+              } else if (p <= count) {
+                jump(p - 1);
+              }
             },
           ),
           eyebrow('Bookmarks'),
         ],
         if (currentMarks.isEmpty) const Text('No bookmarks yet.'),
-        for (final m in currentMarks)
-          tile(
-            Icons.bookmark_border,
-            audio ? clock(m) : 'Page ' + (m + 1).toString(),
-            () => jump(m),
-          ),
+        if (!pending)
+          for (final m in currentMarks)
+            tile(
+              Icons.bookmark_border,
+              audio ? clock(m) : 'Page ' + (m + 1).toString(),
+              () => jump(m),
+            ),
       ];
     }, listen: s);
   } finally {

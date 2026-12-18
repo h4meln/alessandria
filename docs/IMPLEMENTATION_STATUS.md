@@ -1,5 +1,36 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.11 · Pausing both audio and highlighting
+
+### Why karaoke could run ahead
+
+The previous reader moved along an estimated timeline even if the spoken phrase had ended. A saved transcript could also supply the initial word for a new slider position before verification. In the 0.6.10 stress test this displayed the wrong passage for about 17 seconds.
+
+When matching is active, the reader now prepares an unconfirmed slider destination silently. If speech runs out of matched text during playback, Android pauses and supplies the actual stopped position. The reader clears the moving highlight and checks that position. A new play command requires local evidence at the same clock position. Intervening taps, a pause, turning pages, leaving the reader or canceling the check supersede that request. Listen only opts out of following.
+
+Forced alignment requires local acoustic evidence or a manual timing. A short gap inside a supported phrase may contain up to six unmeasured words between confirmed timings at most 3.2 seconds apart. Those words retain their dotted underline. This prevents a false stop inside the reported Halleck sentence. The tighter checks for a word selected by double tap still apply. The standard path uses recognized speech during transcription.
+
+### Live validation
+
+The release-mode reader probe ran on a two-core Android 16 x86_64 emulator with 1.93 GiB RAM. It played the private 20.5-hour Italian Dune MP3 with Android MediaPlayer and the 201,665-word EPUB while Whisper tiny Q5_1 transcribed on a single CPU thread. CavaAlign v1 int8 used ONNX Runtime Android 1.32 with one CPU thread. The test included 74 synthetic transcript rows, the low-memory helper and a critical memory trim. The external reference used Italian wav2vec2 int8 and ONNX Runtime CPU 1.31.1 on a Windows i7-9750H with two threads. These model estimates measure differences from the media clock. They exclude physical speaker latency.
+
+Both taps dispatched in 1–2 ms. The two deliberately incorrect saved positions were 60.352 and 61.112 seconds early. The reader kept audio paused during the searches. Confirmed playback began after 25.291 and 10.916 seconds, with clocks 32 and 52 ms earlier than the independent model's estimates. Words with already confirmed timings have a direct path.
+
+| Playback check | Observed behavior |
+| --- | --- |
+| First jump through the Halleck sentence | Pages 351–355 in order. The next clip finished during a 116 ms pause at 5,734.867 seconds. Android resumed at exactly the stopped clock. |
+| Second word jump | Pages 220–224 in order with one-word steps. |
+| Slider seek with deliberately wrong timing | Playback and highlights waited at 7,180.000 seconds for 7.539 seconds. Android reported the same clock when playback restarted. The reader followed pages 443–447 without first displaying an unrelated passage. |
+| Initial check at the start of the recording | Superseded by the first deliberate tap. The canceled check never resumed the opening audio. |
+
+No highlights advanced during a confirmed hold. Across the three passages, the median absolute differences between the player clock at a highlight change and the reference were 83, 80 and 82 ms respectively. The 95th percentiles were 232, 182 and 164 ms. The largest observed difference was 1.032 seconds. The reference covered 131, 153 and 142 observations respectively. The 225-second run logged 459 highlight changes and zero off-page samples. App PSS peaked at 303 MiB with a minimum 295 MiB of available memory. The sequential transcription checkpoint reached 40 seconds.
+
+This is a stress test of specific passages. It cannot establish whole-book accuracy or physical-phone performance. The Xiaomi was unavailable. The measured run used forced alignment. Standard recognition and cancellation behavior also have automated tests.
+
+### Reader controls
+
+Page navigation no longer shows a progress track or layout percentage. The selected drawing tool rises through the rim of the case with a contour in the same color. Widget tests check all four tools at 320 dp. A 360 dp Flutter rendering was also inspected.
+
 ## Flutter 0.6.10 · Word checks with a saved transcript
 
 ### Cause and fix

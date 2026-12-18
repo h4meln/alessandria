@@ -318,6 +318,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
         };
         notice(event.arguments.toString());
       case 'error':
+        repairs.cancelCheck();
         endPlayFeedback();
         notice(event.arguments.toString());
         ticker?.cancel();
@@ -346,7 +347,10 @@ class NativeSession extends Session with WidgetsBindingObserver {
           'rate': m['rate'],
           'seeking': m['seeking'],
         });
-        if (!m.flag('seeking')) syncTime();
+        if (!m.flag('seeking')) {
+          repairs.pausedClock();
+          syncTime();
+        }
         animate();
     }
   }
@@ -370,9 +374,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
   void syncTime() {
     final track = timing;
     if (track == null || !linked || !following) return;
+    if (repairs.holding) {
+      repairs.reconcileHeld(track);
+      return;
+    }
     // Keep an unspoken copyright page still while the first pause map is
     // decoded. Explicit seeks and measured words always remain available.
     if (readingOpening &&
+        audio.value.flag('paused') &&
         sample < 28000 &&
         pinned < 0 &&
         track.evidence.isEmpty)
@@ -398,6 +407,18 @@ class NativeSession extends Session with WidgetsBindingObserver {
       selected: pinned,
       selectedAt: pinnedAt,
     );
+    if (audio.value.flag('seeking')) return;
+    if ((!audio.value.flag('paused') || repairs.canSearch) &&
+        !repairs.supports(track, i, sample + extra)) {
+      if (!audio.value.flag('paused') && repairs.canSearch) {
+        serial++;
+        repairs.hold(rolling: true);
+        unawaited(platform('media', {'action': 'pause', 'serial': serial}));
+      } else {
+        highlight.value = -1;
+      }
+      return;
+    }
     if (i >= 0) repairs.follow(i);
     if (highlight.value == i) return;
     showWord(track, i);
@@ -440,6 +461,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     bool bufferWord = false,
   ]) async {
     if (sound == null) return;
+    final wasPlaying = !audio.value.flag('paused');
     if ([
       'seek',
       'back',
@@ -458,6 +480,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
       if (!following && action != 'word') highlight.value = -1;
       following = true;
     }
+    final index = timing;
+    final start = action == 'play' || action == 'toggle' && !wasPlaying;
+    final scrub = action == 'seek' && wasPlaying;
+    final waitForPassage =
+        (start || scrub) &&
+        repairs.canSearch &&
+        index != null &&
+        !repairs.coversPosition(index, scrub ? value.round() : sample);
     if (['word', 'seek'].contains(action)) {
       serial++;
       sample = value.round();
@@ -466,11 +496,15 @@ class NativeSession extends Session with WidgetsBindingObserver {
       audioInfo({'seeking': true, if (action == 'word') 'paused': bufferWord});
       animate();
     }
+    if (waitForPassage) {
+      if (start) serial++;
+      repairs.hold();
+    }
     final activeSound = sound;
     await platform('media', {
-      'action': action,
+      'action': waitForPassage && start ? 'pause' : action,
       'value': value.round(),
-      if (bufferWord) 'bufferWord': true,
+      if (bufferWord || waitForPassage && scrub) 'bufferWord': true,
       'serial': serial,
     });
     if (action == 'stop' && activeSound == sound) {
@@ -492,7 +526,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     pinned = i;
     pinnedAt = track.times[i];
     highlight.value = i;
-    final wait = repairs.acousticCheck && repairs.needsCheck(track, i);
+    final wait = repairs.needsCheck(track, i);
     media('word', track.times[i], wait);
     repairs.beginCheck(track, i, buffered: wait);
     if (reader.flag('chrome')) {
@@ -826,6 +860,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       d.resolve(i + 1, null);
     }
     if (!automatic) {
+      d.requestedPage = null;
       repairs.cancelCheck();
       pinned = -1;
       following = false;

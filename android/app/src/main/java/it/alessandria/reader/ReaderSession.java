@@ -160,7 +160,7 @@ final class ReaderSession {
                     case "play":play();break;
                     case "pause":
                         wantPlay=false;
-                        if(ready){player.pause();if(!seeking)playbackPosition=player.getCurrentPosition();}
+                        if(ready && running){player.pause();if(!seeking)playbackPosition=player.getCurrentPosition();}
                         running=false;save();break;
                     case "seek":seek(value);break;
                     case "cue":

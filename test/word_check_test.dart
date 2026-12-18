@@ -3,6 +3,7 @@ import 'package:alessandria/documents.dart'
 import 'package:flutter/widgets.dart' show TextStyle, Size;
 import 'package:alessandria/main.dart';
 import 'package:alessandria/narration.dart';
+import 'package:flutter/services.dart' show MethodCall;
 import 'package:flutter_test/flutter_test.dart';
 
 class _SeekSession extends NativeSession {
@@ -93,6 +94,115 @@ void main() {
       expect(LocalRepairs.recoveryCenter(136, 111900, 1, 200), 136);
     },
   );
+
+  Future<void> clockEvent(
+    _SeekSession s,
+    int serial,
+    int t, {
+    bool paused = true,
+  }) => s.receive(
+    MethodCall('clock', {
+      'id': 'sound',
+      'ms': t,
+      'length': 480000,
+      'serial': serial,
+      'paused': paused,
+      'seeking': false,
+    }),
+  );
+
+  test(
+    'unmatched audio pauses once and resumes only at the stopped phrase',
+    () async {
+      final s = session();
+      s.audioInfo({'paused': false});
+      s.sample = 281400;
+      s.highlight.value = 42;
+      s.syncTime();
+      expect(s.commands.single['action'], 'pause');
+      expect(s.highlight.value, -1);
+      expect(s.repairs.holding, isTrue);
+      final owner = s.serial;
+      s.timing = clock(594, 279000);
+      s.syncTime(); // even a matching clip must wait for the real pause
+      expect(s.commands, hasLength(1));
+      await clockEvent(s, owner - 1, 281400, paused: false);
+      expect(s.commands, hasLength(1));
+      s.timing = clock(594, 245000);
+      await clockEvent(s, owner, 281430);
+      expect(s.repairs.holding, isTrue);
+      expect(s.highlight.value, -1);
+      expect(s.reader['page'], 0);
+      s.timing = clock(594, 279000);
+      s.syncTime();
+      expect(s.commands.map((v) => v['action']), ['pause', 'play']);
+      expect(s.highlight.value, 600);
+      expect(s.repairs.holding, isFalse);
+      expect(s.sample, 281430);
+      await clockEvent(s, owner, 281430, paused: false);
+      expect(s.commands, hasLength(2));
+      await clockEvent(s, owner, 286500, paused: false);
+      expect(s.commands.last['action'], 'pause');
+      expect(s.highlight.value, -1);
+    },
+  );
+
+  test('a slider jump prepares a paused destination and never follows a stale clock', () async {
+    final s = session();
+    s.audioInfo({'paused': false});
+    s.highlight.value = 599;
+    await s.media('seek', 281400);
+    expect(s.commands.single['bufferWord'], true);
+    expect(s.highlight.value, -1);
+    await clockEvent(s, s.serial, 281410);
+    expect(s.commands, hasLength(1));
+    expect(s.repairs.holding, isTrue);
+    s.timing = clock(594, 279000);
+    s.syncTime();
+    expect(s.commands.last['action'], 'play');
+    expect(s.highlight.value, 600);
+  });
+
+  test(
+    'an old match cannot resume a user pause, page turn or replacement seek',
+    () async {
+      for (final action in ['pause', 'page', 'seek', 'cancel']) {
+        final s = session();
+        s.audioInfo({'paused': false});
+        s.sample = 281400;
+        s.syncTime();
+        await clockEvent(s, s.serial, 281400);
+        if (action == 'page') {
+          s.state = {'marks': <String, dynamic>{}};
+          s.doc!.measuring = true;
+          s.jump(0);
+        } else if (action == 'cancel') {
+          s.repairs.cancelWaiting();
+        } else {
+          await s.media(action, 45000);
+        }
+        s.timing = clock(594, 279000);
+        s.syncTime();
+        expect(s.repairs.holding, isFalse);
+        expect(s.commands.where((v) => v['action'] == 'play'), isEmpty);
+      }
+    },
+  );
+
+  test('a narrow supported gap may follow but an isolated word may not', () {
+    final s = session();
+    final index = clock(594, 279000);
+    index.rank[600] = 0;
+    expect(s.repairs.supports(index, 600, 281400), isTrue);
+    expect(s.repairs.supports(index, 605, 290000), isFalse);
+    index.rank.fillRange(597, 602, 0);
+    expect(s.repairs.supports(index, 600, 281400), isTrue);
+    index.rank.fillRange(602, 606, 0);
+    expect(s.repairs.supports(index, 600, 281400), isFalse);
+    index.rank.fillRange(594, 610, 0);
+    index.rank[600] = 9;
+    expect(s.repairs.supports(index, 600, 281400), isFalse);
+  });
 
   test('a lone timestamp does not suppress automatic phrase recovery', () {
     final t = clock(594, 279000);

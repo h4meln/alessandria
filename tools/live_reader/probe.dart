@@ -163,6 +163,14 @@ class LiveProbe extends NativeSession {
       });
       return root;
     }
+    if (op == 'media' && started && !done) {
+      log('transport', {
+        'action': args['action'],
+        'serial': args['serial'],
+        'buffered': args['bufferWord'] == true,
+        'held': repairs.holding,
+      });
+    }
     if (op == 'media' && args['action'] == 'word') {
       if (wordTargets.isNotEmpty && !tapping) {
         correctedSerial = args['serial'];
@@ -232,6 +240,18 @@ class LiveProbe extends NativeSession {
     if (event.method != 'clock' || done) return;
     final m = event.arguments;
     if (m['ready'] == true) prepared = true;
+    if (started &&
+        m['serial'] == serial &&
+        m['seeking'] == false &&
+        (m['paused'] != lastPause || lastSerial != serial)) {
+      lastPause = m['paused'];
+      lastSerial = serial;
+      log('transportAck', {
+        'serial': serial,
+        'paused': lastPause,
+        'held': repairs.holding,
+      });
+    }
     if (awaiting != 0 && m['serial'] == awaiting && m['seeking'] == false) {
       log('ack', {
         'delay': now - secondUp,
@@ -272,6 +292,9 @@ class LiveProbe extends NativeSession {
     lastClock = now;
     lastPosition = sample;
   }
+
+  int lastSerial = -1;
+  bool? lastPause;
 
   void listen() {
     highlight.addListener(() {
@@ -363,6 +386,7 @@ class LiveProbe extends NativeSession {
           'checking': repairs.checking,
           'checkCenter': repairs.check?.center,
           'checkAttempt': repairs.check?.attempts,
+          'held': repairs.holding,
           'activeRepair': repairs.busy,
           'deferred': repairs.retry?.isAfter(DateTime.now()) ?? false,
         });
@@ -427,7 +451,11 @@ class LiveProbe extends NativeSession {
           longSeeks && age >= 140000 ||
           age >= 600000 ||
           age >= 130000 && firstMeasured > 0 && age - firstMeasured > 35000 ||
-          age > 10000 && audio.value.flag('paused') && !repairs.checking) {
+          age > 10000 &&
+              !tapping &&
+              awaiting == 0 &&
+              audio.value.flag('paused') &&
+              !repairs.checking) {
         done = true;
         timer.cancel();
         log('end', {'frames': frames, 'misses': misses, 'taps': taps});
