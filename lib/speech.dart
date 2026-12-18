@@ -23,6 +23,12 @@ class Speech {
   double lead = 7;
   double? requested;
   int? queuedAt;
+  bool updatingNear(int ms) =>
+      clip != null &&
+      !_redirect &&
+      priority != null &&
+      (priority! * 1000 - ms).abs() <= 12000;
+
   void dispose() {
     timer?.cancel();
     epoch++;
@@ -199,10 +205,11 @@ class Speech {
       var cursor = (t * 1000).round();
       final end = (math.min(length, until) * 1000).round();
       while (cursor < end && queued.length < 5) {
-        final gap = s.repairs.firstGap(index, cursor, end);
+        final gap = s.repairs.firstGap(index, cursor, end, continuous: true);
         if (gap == null) break;
         // A 24 s clip starts six seconds before the hole. Overlap the
-        // next one by eight seconds to avoid relying on a clipped word.
+        // next one by eight seconds, or five on a slow decoder so more
+        // of the shared worker's time goes to speech we haven't heard.
         final center = math.min(length, gap / 1000 + 6);
         if (!recentGaps.contains(center ~/ 4)) {
           queued.add(center);
@@ -212,7 +219,7 @@ class Speech {
           final retry = math.max(0.0, center - 7);
           if (!recentGaps.contains(retry ~/ 4)) queued.add(retry);
         }
-        cursor = gap + 16000;
+        cursor = gap + (lead >= 18 ? 19000 : 16000);
       }
       return;
     }
@@ -239,7 +246,18 @@ class Speech {
         ? s.repairs.active
         : null;
     final standard = s.sound == b && s.linked && !s.repairs.compact;
-    final held = standard && s.repairs.holding ? s.repairs.heldClip : null;
+    // Let a window around the next sentence finish before replacing it
+    // with three probes of a gap we may already be able to bridge.
+    final finishing =
+        clip != null &&
+        heldOwner == null &&
+        !_redirect &&
+        priority != null &&
+        priority! >= s.sample / 1000 - 8 &&
+        priority! <= s.sample / 1000 + 21;
+    final held = standard && s.repairs.holding && !finishing
+        ? s.repairs.heldClip
+        : null;
     final word = q != null && !q.waiting;
     final short = word && !q.fullWindow;
     final target = word ? q.center / 1000 : held?.$2;
@@ -379,7 +397,7 @@ class Speech {
               if (short) 'checkWord': true,
               if (target != null ||
                   standard &&
-                      center <= b.number('time') + math.max(38.0, lead + 15))
+                      center <= b.number('time') + math.max(55.0, lead + 24))
                 'urgent': true,
             }) ==
             true &&

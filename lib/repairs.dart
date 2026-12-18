@@ -191,7 +191,7 @@ class LocalRepairs {
       s.sample + target,
       (s.sound!.number('duration') * 1000).round(),
     );
-    final gap = firstGap(t, s.sample, end);
+    final gap = firstGap(t, s.sample, end, continuous: true);
     if (gap == null) return true;
     final ahead = math.max(0, gap - s.sample);
     // A slow decoder can still be on its first clip after a minute.
@@ -311,7 +311,79 @@ class LocalRepairs {
         t.times[b + 2] - t.times[b] <= 1800;
   }
 
-  bool coversPosition(Narration t, int ms) => supports(t, t.at(ms), ms);
+  // Four measured words in a small neighbourhood, including a consecutive
+  // pair. An isolated cue in the middle of a gap is not another anchor.
+  int _phraseEdge(Narration t, int i, int direction, int minimum) {
+    int edge = -1, last = -1, hits = 0;
+    bool pair = false, distinctive = false;
+    for (
+      int j = i;
+      j >= 0 && j < t.times.length && (j - i).abs() <= 54;
+      j += direction
+    ) {
+      if (t.rank[j] < minimum) continue;
+      if (edge < 0 ||
+          (t.times[edge] - t.times[j]).abs() > 3500 ||
+          (edge - j).abs() > 7) {
+        edge = j;
+        hits = 0;
+        pair = distinctive = false;
+      }
+      if (hits > 0 && (j - last).abs() == 1) pair = true;
+      if (t.ends[j] - t.starts[j] >= 4) distinctive = true;
+      last = j;
+      if (++hits >= 4 && pair && distinctive) return edge;
+    }
+    return -1;
+  }
+
+  // Different recordings can bracket an omission. This is permission to
+  // follow on the *existing* audio clock, never to skip to the next cue.
+  // A tapped word needs much tighter brackets and a completed probe.
+  bool _betweenPhrases(Narration t, int i, int ms, {bool tap = false}) {
+    if (i < 0 ||
+        i + 1 >= t.times.length ||
+        ms < t.times[i] ||
+        ms >= t.times[i + 1])
+      return false;
+    final minimum = compact ? (tap ? 9 : 5) : 3;
+    final a = _phraseEdge(t, i, -1, minimum);
+    if (a < 0 || ms - t.times[a] > (tap ? 2400 : 18000)) return false;
+    final b = _phraseEdge(t, i + 1, 1, minimum);
+    if (b < 0 || b - a > (tap ? 8 : 48)) return false;
+    final span = t.times[b] - t.times[a];
+    return span >= (b - a) * 105 &&
+        span <= (tap ? 3200 : math.min(18000, 4500 + (b - a) * 750));
+  }
+
+  bool coversPosition(Narration t, int ms) {
+    final i = t.at(ms);
+    return supports(t, i, ms) || _betweenPhrases(t, i, ms);
+  }
+
+  // Give an in-flight window time to land. Always count from a measured
+  // phrase, never from the previous estimate. Scrubs, pauses and a new
+  // destination cannot borrow this grace period.
+  bool canFollow(Narration t, int i, int ms) {
+    if (supports(t, i, ms) || _betweenPhrases(t, i, ms)) return true;
+    final last = s.highlight.value;
+    if (i < 0 ||
+        i >= t.times.length ||
+        last < 0 ||
+        i < last ||
+        i - last > 4 ||
+        s.audio.value.flag('paused') ||
+        !canSearch ||
+        checking ||
+        (compact ? !busy : !s.speech.updatingNear(ms)))
+      return false;
+    final a = _phraseEdge(t, i, -1, compact ? 5 : 3);
+    if (a < 0 || a > last || i - a > 24) return false;
+    final span = ms - t.times[a];
+    return span >= (i - a) * 105 &&
+        span <= 8000 &&
+        (ms - t.times[i]).abs() <= 1800;
+  }
 
   void hold({bool rolling = false, bool coldPlay = false}) {
     cancelCheck();
@@ -375,7 +447,7 @@ class LocalRepairs {
     }
     final duration = s.sound!.number('duration');
     final at = s.sample / 1000;
-    var center = at + const [5.0, -3.0, 8.0][_passes];
+    var center = at + const [5.0, -3.0, 15.0][_passes];
     if (at < 10) center = 12.0 + _passes * 4;
     if (duration > 24 && at > duration - 10)
       center = duration - 12 - _passes * 4;
@@ -389,19 +461,21 @@ class LocalRepairs {
 
   // Locate the first hole in continuous support. Interpolated words inside
   // a short, bounded phrase stay estimates and do not consume another pass.
-  int? firstGap(Narration t, int from, int until) {
+  int? firstGap(Narration t, int from, int until, {bool continuous = false}) {
     if (from > until || t.times.isEmpty) return null;
+    bool covered(int i, int ms) =>
+        supports(t, i, ms) || continuous && _betweenPhrases(t, i, ms);
     var i = t.at(from);
-    if (!supports(t, i, from)) return from;
+    if (!covered(i, from)) return from;
     for (; i < t.times.length; i++) {
       final edge = t.times[i] + 1801;
       if (edge > from &&
           edge <= until &&
           (i + 1 == t.times.length || t.times[i + 1] > edge) &&
-          !supports(t, i, edge))
+          !covered(i, edge))
         return edge;
       if (i + 1 == t.times.length || t.times[i + 1] > until) break;
-      if (!supports(t, i + 1, t.times[i + 1])) return t.times[i + 1];
+      if (!covered(i + 1, t.times[i + 1])) return t.times[i + 1];
     }
     return null;
   }
@@ -462,8 +536,9 @@ class LocalRepairs {
     final i = t.at(s.sample);
     // A shifted word boundary alone can make the stopped timestamp look
     // valid for one tick. Avoid a burst of sound followed by another hold.
-    if (!supports(t, i, s.sample) ||
-        !compact && firstGap(t, s.sample, s.sample + 550) != null) {
+    if (!coversPosition(t, s.sample) ||
+        !compact &&
+            firstGap(t, s.sample, s.sample + 550, continuous: true) != null) {
       if (buffering) {
         buffering = false;
         _bufferDeadline?.cancel();
@@ -638,9 +713,10 @@ class LocalRepairs {
             completed == q &&
                 q.waiting &&
                 (target - q.center).abs() <= 15000) &&
-        index.timedWord(q.word, minimumRank: minimum) &&
-        index.hasPhraseNear(target, minimumRank: minimum) &&
-        supports(index, q.word, target)) {
+        (index.timedWord(q.word, minimumRank: minimum) &&
+                index.hasPhraseNear(target, minimumRank: minimum) &&
+                supports(index, q.word, target) ||
+            q.buffered && _betweenPhrases(index, q.word, target, tap: true))) {
       cancelCheck();
       if (q.buffered || (target - q.initial).abs() > 900) {
         s.pinned = q.word;
@@ -650,7 +726,7 @@ class LocalRepairs {
             q.buffered &&
             !compact &&
             canSearch &&
-            firstGap(index, target, target + 38000) != null;
+            firstGap(index, target, target + 38000, continuous: true) != null;
         unawaited(s.media('word', target, prepare));
         if (prepare) {
           hold();
@@ -869,7 +945,8 @@ class LocalRepairs {
       // A tiny hole inside a located phrase can wait. Decode the next
       // unsupported audio before spending the buffer on an old bucket.
       final missing =
-          track.rank[i] < 5 && (!fast || !supports(track, i, track.times[i]));
+          track.rank[i] < 5 &&
+          (!fast || !coversPosition(track, track.times[i]));
       final auditDue = fast && track.rank[i] < 9 && key % 8 == 0 && key >= 10;
       if (missing || auditDue) {
         bucket = key;
@@ -909,7 +986,7 @@ class LocalRepairs {
       }
       // Listen around the stopped clock. Rolling look-ahead would search
       // the next sentence and leave the actual gap unresolved.
-      center = math.max(0, s.sample ~/ 1000 + const [2, -4, 7][_passes]);
+      center = math.max(0, s.sample ~/ 1000 + const [2, -4, 15][_passes]);
       // Near file boundaries the decoder clamps a 24 s clip to the
       // same range. Search a different overlapping window on each retry.
       final duration = b.number('duration').floor();

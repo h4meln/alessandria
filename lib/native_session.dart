@@ -410,7 +410,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     );
     if (audio.value.flag('seeking')) return;
     if ((!audio.value.flag('paused') || repairs.canSearch) &&
-        !repairs.supports(track, i, sample + extra)) {
+        !repairs.canFollow(track, i, sample + extra)) {
       // Losing the worker (completed or paused transcript, unavailable
       // model) must never turn linked reading into audio-only playback.
       if (!audio.value.flag('paused') && visible) {

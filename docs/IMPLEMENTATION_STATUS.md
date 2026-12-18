@@ -1,5 +1,35 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.17 · Repeated words and gaps in speech
+
+### Matching and playback
+
+A short recognition window compares overlapping three-word sequences across decoder segments. Each sequence votes once per candidate position. Nearby votes can agree even if the recognizer added or dropped a word. When two distant passages have equal support the reader can try another window. A successful search still needs word timings or close phrases on both sides of the tapped word. Verified taps keep their direct seek path.
+
+The playback and read-ahead checks now recognize short gaps between separate recordings. Each side needs a cluster of at least four timed words. The distance, pace and duration must agree, with upper limits of 48 words and 18 seconds. Playback follows the existing audio clock through the gap. It never jumps over the recording. A pending recognition window can also give ongoing playback up to eight seconds from the last measured phrase. Neither rule promotes an estimate to a verified cue. Longer unsupported stretches still pause audio and highlighting together.
+
+Standard timing lets a pending nearby window finish and checks farther ahead on the last recovery attempt. When recognition is slow, queued 24-second windows overlap by five seconds. The shared model and queue size are unchanged.
+
+### Live Dune checks
+
+On a Redmi Note 12S with Android 15, Standard timing and bundled Whisper tiny Q5_1 on CPU, the private Italian Dune EPUB and MP3 were linked at 1×. Transcription was active at 10–11%. Android reported thermal status 2. A double tap on a common word on page 141 played from 5,774.820 to 5,904.127 seconds through page 144. A distant tap on the same word on page 260 started with a provisional time of 10,627.659 seconds. It moved silently to 10,808.144 seconds after about 80 seconds and started playing after about 110 seconds including prefill. Playback reached 10,929.439 seconds on page 262. Both runs ended with a manual pause. These observations cover 129 and 121 seconds of playback, respectively.
+
+Repeating the second tap after matching produced an Android playing state within about 80 ms of issuing the second tap command. This measures the transport response. Short internal audio samples correlated with the source MP3 at 5,774.835 and 10,808.184 seconds. An independent Italian wav2vec2 int8 ONNX Runtime CPU pass on the Windows host estimated word onsets of 5,774.992 and 10,808.172 seconds. The near tap included the end of the preceding word. The distant replay began on the selected word.
+
+### Offline comparison
+
+The Windows host (Intel i7-9750H, WSL, whisper.cpp tiny Q5_1 CPU, two threads) decoded 19 overlapping 24-second samples from the same private MP3. Both matchers received identical windows and the full EPUB. A check every 50 ms over 209 seconds starting at 5,115 seconds found 9.3 seconds of unsupported playback in 0.6.16 and none in 0.6.17. Neither version had a gap over 114 seconds starting at 9,322 seconds. All 247 sampled frequent words that had reference times could seek directly in both builds after decoding. The sampled words occur at least 100 times in the text.
+
+Against the independent reference, absolute differences on the first excerpt (418 comparisons) changed from 152 to 148 ms at the median and from 598 to 625 ms at the 95th percentile. On the second excerpt (34 comparisons) both builds measured 142 ms and 652 ms respectively. The reference is itself an estimate. Improved coverage does not guarantee more accurate timings for every word.
+
+### Low-memory runs
+
+The separate Android 16 x86_64 probe used two virtual CPUs, about 2 GiB of RAM, Standard timing, bundled tiny Q5_1 Whisper on CPU and the full private Italian Dune EPUB and MP3. Every attempt used a fresh book ID with no existing transcript. Emulator audio output was disabled.
+
+Applying pressure before the first matching clip finished caused two timeouts. With a helper holding up to 768 MiB, almost all swap was in use. A second run capped at 352 MiB also reached the 145-second word-check timeout with zero returned clips. Android System UI became unresponsive during this stress test. The reader kept audio paused at the unverified position.
+
+In a third run the helper and a critical memory trim started only after playback began. Android acknowledged the tap on word 904 in 146 ms. The position changed from 332.110 to 338.430 seconds after about 85 seconds. Playback began after a further 47 seconds of prefill. The reader followed pages 19–22 for 62.881 seconds while matching ahead. It ran out of support and paused at 401.311 seconds. New matches arrived and the reader resumed automatically at that same timestamp about 62 seconds later. The probe stopped on page 23 at 414.569 seconds with 174 highlight frames and no page mismatches. Available RAM fell to 333 MiB and sampled peak PSS was 263 MiB. This checks page attachment and recovery. The decoder could not sustain uninterrupted real-time listening on this setup.
+
 ## Flutter 0.6.16 · Matching ahead during linked reading
 
 ### Standard timing

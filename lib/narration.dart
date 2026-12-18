@@ -518,9 +518,69 @@ class Narration {
       // Use surrounding words to reattach after omissions, prefaces and
       // recognition errors. Common words alone never relocate the cursor.
       int cursor = -1, lastTime = 0;
-      // Only carry six words into the next decoder segment. Keeping the
-      // complete token list duplicates a large audiobook in memory.
+      // The book transcript streams. A short probe can use both sides of
+      // a repeated line, including the following decoder segments.
       final tokens = <(int, int, int, int, String)>[];
+      final probe = priorityRun != null || acoustic;
+      int? passageOffset;
+      bool ambiguous = false;
+      void locateProbe() {
+        // Vote for book ordinal minus spoken ordinal. A recognition error
+        // can shift later groups by a couple of words. Each group votes
+        // only once per candidate, even inside a repeated refrain.
+        final votes = <int, Set<int>>{};
+        for (int j = 0; j + 2 < math.min(tokens.length, 96); j++) {
+          if (tokens[j + 2].$2 - tokens[j].$2 > 2800) continue;
+          int seed = j;
+          for (int k = j + 1; k <= j + 2; k++) {
+            if (tokens[k].$5.length > tokens[seed].$5.length) seed = k;
+          }
+          if (tokens[seed].$5.length < 4) continue;
+          final hits = <int>[];
+          int visits = 0;
+          for (int p = heads[tokens[seed].$1] ?? -1; p >= 0; p = previous[p]) {
+            if (++visits > 256 || hits.length > 12) break;
+            final start = p - seed + j;
+            if (start >= 0 &&
+                start + 2 < count &&
+                keys[start] == tokens[j].$1 &&
+                keys[start + 1] == tokens[j + 1].$1 &&
+                keys[start + 2] == tokens[j + 2].$1) {
+              hits.add(p - seed);
+            }
+          }
+          if (visits > 256 || hits.length > 12) continue;
+          for (final hit in hits) {
+            for (int d = hit - 2; d <= hit + 2; d++) {
+              (votes[d] ??= <int>{}).add(j);
+            }
+          }
+        }
+        int best = 0;
+        for (final entry in votes.entries) {
+          final v = entry.value;
+          if (v.length < 3 || v.last - v.first < 5 || v.length <= best)
+            continue;
+          best = v.length;
+          passageOffset = entry.key;
+        }
+        if (passageOffset == null) return;
+        // Prefer the centre of an equally supported cluster. A true tie
+        // elsewhere needs another recording, never a guess by page number.
+        final first = passageOffset!;
+        int last = first;
+        for (final entry in votes.entries) {
+          if (entry.value.length != best) continue;
+          if ((entry.key - first).abs() > 5) {
+            ambiguous = true;
+            return;
+          }
+          last = math.max(last, entry.key);
+          passageOffset = math.min(passageOffset!, entry.key);
+        }
+        passageOffset = (passageOffset! + last) ~/ 2;
+      }
+
       // Keep at most three unmatched tokens. Word boundaries can move
       // between the audio and the book even when the phrase is the same.
       final missed = <(String, int, int)>[];
@@ -627,6 +687,11 @@ class Narration {
             }
           }
         }
+        if (probe && token == 0) {
+          if (ri < rows.length && tokens.length < 96) continue;
+          locateProbe();
+          if (ambiguous) return;
+        }
         final ready = ri == rows.length
             ? tokens.length
             : math.max(0, tokens.length - 6);
@@ -677,18 +742,25 @@ class Narration {
           // clock, then follow its accepted words in reading order.
           final projected = duration > 0 ? t * count ~/ duration : t ~/ 370;
           final gap = math.max(0, t - lastTime);
+          final located = cursor < 0 && passageOffset != null;
           final target = cursor < 0
-              ? math.min(projected, t ~/ 130)
+              ? located
+                    ? passageOffset! + token - 1
+                    : math.min(projected, t ~/ 130)
               : math.min(count - 1, cursor + (gap > 6000 ? gap ~/ 400 : 0));
           final span = cursor < 0
               ? math.max(1200, target ~/ 6)
               : math.max(128, math.max(0, t - lastTime) ~/ 120 + 64);
-          final lo = cursor < 0 ? math.max(0, target - span) : cursor;
+          final lo = cursor < 0
+              ? math.max(0, target - (located ? 5 : span))
+              : cursor;
           final hi = math.min(
             count - 1,
             // The absolute cap limits guesses before a phrase has been
             // located. After a confirmed jump follow its local neighbourhood.
-            cursor < 0
+            located
+                ? target + 5
+                : cursor < 0
                 ? math.min(t ~/ 110 + 1400, target + span)
                 : target + span,
           );
@@ -765,7 +837,8 @@ class Narration {
           }
           // Recover after an unspoken chapter or a long jump where the
           // book-wide rate is wrong. A unique ordered phrase is required.
-          if ((best < 0 || (cursor < 0 && score < 10)) &&
+          if (!located &&
+              (best < 0 || (cursor < 0 && score < 10)) &&
               j + 4 < tokens.length &&
               tokens[j + 4].$2 - t <= 5500 &&
               (cursor < 0 || gap > 1200 || best < 0)) {

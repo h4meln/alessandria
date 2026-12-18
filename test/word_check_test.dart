@@ -493,6 +493,135 @@ void main() {
     },
   );
 
+  test('a repeated line is located by the next sentence across segments', () {
+    final line = 'la voce dice che la strada per la grande valle finisce qui'
+        .split(' ');
+    final next = 'poi riparte verso nord con tutti gli amici'.split(' ');
+    final book = [
+      ...line,
+      ...'dove comincia invece un altro lungo viaggio'.split(' '),
+      ...line,
+      ...next,
+    ];
+    Narration probe(List<String> tail) {
+      final words = [...line, ...tail];
+      final rows = [
+        for (int j = 0; j < words.length; j++)
+          {'text': words[j], 'start': 1 + j * .4, 'end': 1.35 + j * .4},
+      ];
+      return Narration.build(
+        [book.join(' ')],
+        20000,
+        [],
+        {},
+        [
+          {
+            'segments': [
+              {'words': rows.take(line.length).toList()},
+              {'words': rows.skip(line.length).toList()},
+            ],
+          },
+        ],
+      );
+    }
+
+    final hit = probe(['eh', ...next]);
+    final second = book.length - next.length - line.length;
+    expect(hit.rank[0], lessThan(3));
+    expect(hit.rank[second], 3);
+    expect(hit.times[second + 4], 2600);
+    expect(probe([]).evidence, isEmpty);
+  });
+
+  test(
+    'a completed probe can place a missed article between close phrases',
+    () {
+      final s = session(compact: false);
+      final t = s.timing = clock(594, 279000);
+      t.rank.fillRange(598, 603, 0);
+      final i = 598;
+      expect(s.repairs.needsCheck(t, i), isTrue);
+      s.seekWord(0, i * 9);
+      final q = s.repairs.active!;
+      s.audioInfo({'seeking': false});
+      s.repairs.reconcile(t, null);
+      expect(s.commands, hasLength(1));
+      q.waiting = true;
+      s.repairs.reconcile(t, q);
+      expect(s.commands.last['value'], t.times[i]);
+      expect(s.commands, hasLength(2));
+      expect(s.repairs.active, isNull);
+      expect(t.rank[i], 0);
+    },
+  );
+
+  Narration interrupted(int end) {
+    final t = clock(300, 120000);
+    t.rank.fillRange(end, end + 140, 4);
+    t.evidence = Int32List.fromList([
+      for (int i = 0; i < t.rank.length; i++)
+        if (t.rank[i] >= 3) i,
+    ]);
+    return t;
+  }
+
+  test('continuous reading crosses a missed sentence without seeking or promoting words', () {
+    final s = session(compact: false);
+    final t = s.timing = interrupted(341);
+    s.audioInfo({'paused': false});
+    s.doc!
+      ..measuring = true
+      ..pages = [const Leaf(0, 0, 3006), const Leaf(0, 3006, 10799)];
+    s.state = {'marks': <String, dynamic>{}};
+    expect(s.repairs.firstGap(t, 121000, 160000), isNotNull);
+    expect(s.repairs.firstGap(t, 121000, 160000, continuous: true), isNull);
+    for (int i = 310; i < 430; i++) {
+      s.sample = t.times[i];
+      s.syncTime();
+      expect(s.highlight.value, i);
+    }
+    expect(s.reader['page'], 1);
+    expect(s.commands, isEmpty);
+    expect(t.rank[328], 0);
+    expect(s.repairs.needsCheck(t, 328), isTrue);
+    s.timing = interrupted(380);
+    s.sample = 132000;
+    s.syncTime();
+    expect(s.commands.single['action'], 'pause');
+  });
+
+  test('a newly heard next sentence releases a hold on the same clock', () {
+    final s = session(compact: false);
+    s.sample = 130000;
+    s.timing = clock(300, 120000);
+    s.audioInfo({'paused': false});
+    s.syncTime();
+    expect(s.commands.single['action'], 'pause');
+    s.repairs.pausedClock();
+    s.timing = interrupted(341);
+    s.syncTime();
+    expect(s.commands.last['action'], 'play');
+    expect(s.sample, 130000);
+    expect(s.highlight.value, 325);
+  });
+
+  test('a queued clip earns only a bounded extension from measured speech', () {
+    final s = session(compact: false);
+    s.timing = clock(300, 120000);
+    s.audioInfo({'paused': false});
+    s.speech
+      ..clip = 'live'
+      ..priority = 132;
+    for (int i = 313; i < 335; i++) {
+      s.sample = s.timing!.times[i];
+      s.syncTime();
+      expect(s.commands, isEmpty);
+    }
+    s.sample = 135000;
+    s.syncTime();
+    expect(s.commands.single['action'], 'pause');
+  });
+
   test('a lone timestamp does not suppress automatic phrase recovery', () {
     final t = clock(594, 279000);
     expect(t.hasPhraseNear(280000), isTrue);
@@ -893,6 +1022,26 @@ void main() {
     expect(s.speech.priority, s.pinnedAt / 1000);
   });
 
+  test('a slow worker goes past an already bracketed gap and keeps the next sentence', () async {
+    final s = session(compact: false);
+    final t = s.timing = interrupted(341);
+    s.audioInfo({'paused': false});
+    s.sound!['time'] = 120.0;
+    s.speech.lead = 23;
+    await s.speech.refill(s.sound!, 0);
+    final next = s.commands.single.number('center');
+    expect(next, closeTo(t.times[481] / 1000 + 6, .001));
+    expect(s.appends.first['center'], closeTo(next + 19, .001));
+    final pending = s.speech.clip;
+    s.sample = ((next - 17) * 1000).round();
+    s.repairs.hold(rolling: true);
+    s.repairs.pausedClock();
+    await s.speech.refill(s.sound!, 0);
+    expect(s.speech.clip, pending);
+    expect(s.speech.priority, next);
+    expect(s.commands, hasLength(1));
+  });
+
   test('retiming for silence keeps the passage but lowers word confidence', () {
     final s = session(compact: false);
     final words = List.generate(20, (i) => 'unique${i}token');
@@ -1063,7 +1212,7 @@ void main() {
       expect(s.commands, isEmpty);
       s.repairs.pausedClock();
       s.result = '{}';
-      for (final center in [176.686, 168.686, 179.686]) {
+      for (final center in [176.686, 168.686, 186.686]) {
         await s.speech.refill(s.sound!, 0);
         expect(s.commands.last['center'], closeTo(center, .001));
         expect(s.commands.last['urgent'], isTrue);
