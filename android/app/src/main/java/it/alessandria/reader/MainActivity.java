@@ -24,6 +24,12 @@ public final class MainActivity extends FlutterActivity {
     volatile boolean autoInstall;
     volatile java.net.HttpURLConnection updateRequest;
     private volatile long yieldUntil;
+    // The opening silence scan and compact probes share a serial I/O
+    // worker. Release stale decode work on the next packet or CTC slice.
+    private volatile long openingRevision, probeRevision;
+    private void checkProbe(long revision) {
+        if (probeRevision != revision) throw new java.util.concurrent.CancellationException();
+    }
     // Touch feedback and the media service take priority over another
     // alignment slice. This hook runs only on the background worker.
     private void yieldToPlayback() {
@@ -153,7 +159,14 @@ public final class MainActivity extends FlutterActivity {
                 yieldUntil = android.os.SystemClock.elapsedRealtime()+350;
                 reply.success(null);return;
             case "media":
-                if ("word".equals(arg(call,"action")))
+                String control = arg(call, "action");
+                if ("word".equals(control) || "seek".equals(control)) {
+                    if (number(call, "value").longValue() >= 164000) openingRevision++;
+                    probeRevision++;
+                } else if ("stop".equals(control) || "back".equals(control) || "forward".equals(control)) {
+                    probeRevision++;
+                }
+                if ("word".equals(control))
                     yieldUntil = android.os.SystemClock.elapsedRealtime()+240;
                 session.command(arg(call,"action"),number(call,"value").longValue(),number(call,"serial").longValue());
                 reply.success(null);return;
@@ -175,6 +188,7 @@ public final class MainActivity extends FlutterActivity {
                 background(io,reply,()->AlignmentPack.remove(getFilesDir()));return;
             case "storage":background(io, reply, () -> LibraryStorage.measure(this));return;
             case "openingPauses":
+                long revision = openingRevision;
                 background(io, reply, () -> {
                     int start = number(call,"start").intValue();
                     if (start > 0) {
@@ -184,7 +198,11 @@ public final class MainActivity extends FlutterActivity {
                                 .getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE)
                             return null;
                     }
-                    return WhisperEngine.openingPauses(this,source(src),start);
+                    try {
+                        return WhisperEngine.openingPauses(this,source(src),start, ignored -> {
+                            if (revision != openingRevision) throw new java.util.concurrent.CancellationException();
+                        });
+                    } catch (java.util.concurrent.CancellationException cancelled) { return null; }
                 });return;
             case "notify":
                 if(android.os.Build.VERSION.SDK_INT>=33 && !getSystemService(android.app.NotificationManager.class).areNotificationsEnabled())
@@ -197,15 +215,16 @@ public final class MainActivity extends FlutterActivity {
                 }else{LibraryWorkService.active=false;LibraryWorkService.owner=null;LibraryWorkService.stopWhenIdle();}
                 reply.success(null);return;
             case "speech":
+                long probe = probeRevision;
                 background(switch (arg(call,"action")) {
                     case "ctc", "compact" -> io;
                     default -> recognition;
-                },reply,()->speech(call,id,src));return;
+                },reply,()->speech(call,id,src,probe));return;
             default:reply.notImplemented();
             }
         }catch(Exception error){if(picker==reply)picker=null;reply.error("reader",error.getMessage(),null);}
     }
-    private Object speech(MethodCall call,String id,String src)throws Exception{
+    private Object speech(MethodCall call,String id,String src,long revision)throws Exception{
         WhisperBridge w=WhisperBridge.instance(this);
         String clip=arg(call,"clip");
         switch(arg(call,"action")){
@@ -213,8 +232,8 @@ public final class MainActivity extends FlutterActivity {
                 return w.hasWork(id)||w.startDocument(id,source(src),arg(call,"language"),"cpu");
             case "paused":return w.batteryPaused();
             case "poll":return w.status(id,number(call,"cursor").intValue());
-            case "clip":return w.requestPriorityClip(id,clip,number(call,"center").doubleValue(),"");
-            case "retarget":return w.retarget(id,clip,number(call,"center").doubleValue());
+            case "clip":return w.requestPriorityClip(id,clip,number(call,"center").doubleValue(),"",Boolean.TRUE.equals(call.argument("checkWord")));
+            case "retarget":return w.retarget(id,clip,number(call,"center").doubleValue(),Boolean.TRUE.equals(call.argument("checkWord")));
             case "result":return w.priorityResult(id,clip);
             case "release":w.releasePriorityClip(id,clip);break;
             case "cancel":w.pauseAndDetach(id);break;
@@ -228,13 +247,24 @@ public final class MainActivity extends FlutterActivity {
                 if (w.batteryPaused() || info.lowMemory || info.availMem < info.threshold + (88L << 20) ||
                         getSystemService(android.os.PowerManager.class).getCurrentThermalStatus() >=
                         android.os.PowerManager.THERMAL_STATUS_MODERATE) return "";
-                yieldToPlayback();
-                var pcm = WhisperEngine.extractCtcClip(this, source(src), number(call,"center").doubleValue());
-                yieldToPlayback();
-                var align = Class.forName("it.alessandria.reader.CompactAlignment")
-                    .getMethod("align", File.class, byte[].class, double.class, String.class, boolean.class, Runnable.class);
-                return align.invoke(null, pack, pcm.pcm(), pcm.origin(), arg(call,"reference"),
-                    Boolean.TRUE.equals(call.argument("locate")), (Runnable)this::yieldToPlayback);
+                try {
+                    checkProbe(revision);
+                    yieldToPlayback();
+                    int seconds = Boolean.TRUE.equals(call.argument("shortProbe")) ? 14 : 24;
+                    var pcm = WhisperEngine.extractCtcClip(this, source(src), number(call,"center").doubleValue(),
+                        seconds, ignored -> checkProbe(revision));
+                    checkProbe(revision);
+                    var align = Class.forName("it.alessandria.reader.CompactAlignment")
+                        .getMethod("align", File.class, byte[].class, double.class, String.class, boolean.class, Runnable.class);
+                    Runnable nextSlice = () -> { checkProbe(revision); yieldToPlayback(); };
+                    return align.invoke(null, pack, pcm.pcm(), pcm.origin(), arg(call,"reference"),
+                        Boolean.TRUE.equals(call.argument("locate")), nextSlice);
+                } catch (java.util.concurrent.CancellationException cancelled) {
+                    return java.util.Collections.emptyList();
+                } catch (java.lang.reflect.InvocationTargetException err) {
+                    if (!(err.getCause() instanceof java.util.concurrent.CancellationException)) throw err;
+                    return java.util.Collections.emptyList();
+                }
             }
             case "ctc":
                 File model=new File(getFilesDir(),"italian-ctc-94009e74.onnx");

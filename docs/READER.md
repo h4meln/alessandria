@@ -20,6 +20,14 @@ In book details choose **Link an audiobook**, or choose **Link an ebook** from t
 
 With automatic transcription on, the reader requests short clips ahead of playback and adjusts the distance to the processing speed. If the optional Italian acoustic pack was installed earlier, the reader can also compare the printed phrase with independently heard words when there is enough free memory. This pack is separate from the APK. Playback does not wait for these checks.
 
+### What happens when you double-tap
+
+The reader seeks immediately to the available timestamp. An uncertain destination can start in the wrong passage. **Checking audio…** means the reader is trying to locate the selected word in the recording. Keep automatic transcription enabled. With forced alignment enabled, this check can also run after transcription finishes.
+
+A confirmed phrase can move playback back to the requested word once if the original estimate missed it by more than 900 ms. Selecting another word, pausing, moving the audio slider or manually changing pages cancels the previous check. If recognition cannot verify the passage in time, estimates retain the dotted underline. A file with skipped, repeated or differently worded passages may never provide an unambiguous match.
+
+During ordinary listening, the reader follows the playing audio. Recognition can change the page and highlight without rewinding playback. The compact model checks the passage again when nearby matches disappear and periodically as the recording progresses. The speed of a first check depends on the phone and recording.
+
 ### Optional forced alignment
 
 Open **Settings → Data and storage → Word synchronization → Download and enable** to try [CavaAlign v1](https://huggingface.co/cava-reader/cavaalign-v1). Alessandria downloads 16 MB of model weights from Hugging Face and checks their SHA-256 digest. The APK does not contain the weights. The model runs on your device. It receives short sections of the audio and text while automatic transcription is enabled, the reader is open, and playback is following the text. Books and recordings stay local.

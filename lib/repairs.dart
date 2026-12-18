@@ -2,6 +2,61 @@ part of 'main.dart';
 
 // Use the selected offline model on a bounded window, off the seek path.
 // The older Italian model remains available when compact mode is off.
+// The audio clock and the reader's destination are separate until a phrase
+// confirms them. A seek or a page turn invalidates the entire search.
+class WordCheck {
+  WordCheck(this.word, this.initial, this.serial) : center = initial;
+  final int word, initial, serial;
+  int center, attempts = 0;
+  bool fullWindow = false;
+  int? projection;
+
+  // Use the measured local reading rate to extrapolate over a short
+  // unmatched gap. This only chooses where to listen next. It never sets
+  // the playback clock or upgrades an estimated timestamp.
+  void predict(Narration old, List<Data> cues) {
+    final mid = cues[cues.length ~/ 2];
+    final i = floorIndex(
+      old.starts.length,
+      (i) => old.starts[i] <= mid.integer('offset'),
+    );
+    if (i < 0 || old.starts[i] != mid['offset']) return;
+    predictFrom(old, i, (mid.number('start') * 1000).round());
+  }
+
+  void predictFrom(Narration old, int i, int heard) {
+    if (i < 0 || i >= old.times.length || word >= old.times.length) return;
+    final expected = old.times[i], destination = old.times[word];
+    if (expected < 180000 || (destination - expected).abs() < 12000) return;
+    final pace = (heard / expected).clamp(.85, 1.20);
+    projection = heard + ((destination - expected) * pace).round();
+  }
+
+  bool waiting = false;
+  final clock = Stopwatch()..start();
+
+  // A new timeline incorporates the passage heard at the last probe.
+  // Aim the next clip at the *word* on that timeline, even if the player
+  // has already advanced or the target is several pages away.
+  bool advance(Narration track, int duration) {
+    waiting = false;
+    if (++attempts >= 5 || word >= track.times.length) return false;
+    final revised = projection ?? track.times[word];
+    projection = null;
+    fullWindow = (revised - center).abs() < 12000 || attempts >= 2;
+    if ((revised - center).abs() >= 4500) {
+      center = revised;
+    } else {
+      // Silence, a repeated line or a clipped end. Try overlapping audio
+      // on either side once, never a speculative seek to another chapter.
+      if (attempts >= 3 && !track.hasPhraseNear(center)) return false;
+      center = revised + (attempts.isOdd ? 8000 : -8000);
+    }
+    center = center.clamp(0, duration);
+    return true;
+  }
+}
+
 class LocalRepairs {
   LocalRepairs(this.s);
   final NativeSession s;
@@ -11,7 +66,113 @@ class LocalRepairs {
   bool get compact => s.prefs.flag('compactAlignment');
   DateTime? retry;
 
+  WordCheck? check;
+  bool get acousticCheck => compact && !unavailable;
+  bool get checking => check != null;
+
+  void beginCheck(Narration track, int i) {
+    cancelCheck();
+    final b = s.sound;
+    if (b == null ||
+        b.flag('transcriptionPaused') ||
+        s.prefs['autoSpeech'] == false ||
+        (!acousticCheck && s.speech.book != b) ||
+        track.timedWord(i, minimumRank: 5) ||
+        track.hasPhraseNear(track.times[i], radius: 3500))
+      return;
+    timer?.cancel();
+    check = WordCheck(i, track.times[i], s.serial);
+    s.audioInfo({'checkingWord': true});
+  }
+
+  void cancelCheck() {
+    if (check == null) return;
+    check = null;
+    if (!s.disposed) s.audioInfo({'checkingWord': false});
+  }
+
+  WordCheck? get active {
+    final q = check;
+    if (q == null) return null;
+    if (q.serial != s.serial ||
+        !s.linked ||
+        !s.following ||
+        !s.visible ||
+        s.sound!.flag('transcriptionPaused') ||
+        s.prefs['autoSpeech'] == false ||
+        s.audio.value.flag('paused') ||
+        q.clock.elapsed.inSeconds >= (acousticCheck ? 75 : 145)) {
+      cancelCheck();
+      s.pinned = -1;
+      return null;
+    }
+    return q;
+  }
+
+  // Called on the new clock before allowing an unrelated passage to
+  // take the highlight. Only move playback if the requested phrase was
+  // actually found. Never steal the next gesture, pause or manual seek.
+  void reconcile(Narration index, WordCheck? completed, {Narration? previous}) {
+    final q = active;
+    if (q == null || s.audio.value.flag('seeking')) return;
+    final target = index.times[q.word];
+    final minimum = acousticCheck ? 5 : 3;
+    if (index.timedWord(q.word, minimumRank: minimum) &&
+        index.hasPhraseNear(target, minimumRank: minimum)) {
+      cancelCheck();
+      if ((target - q.initial).abs() > 900) {
+        s.pinned = q.word;
+        s.pinnedAt = target;
+        s.showWord(index, q.word);
+        unawaited(s.media('word', target));
+        s.speech.prioritize(target / 1000);
+      } else {
+        s.pinned = -1;
+      }
+    } else if (q == completed && q.waiting) {
+      if (!acousticCheck &&
+          previous != null &&
+          index.hasPhraseNear(q.center, minimumRank: 3)) {
+        final heard = index.at(q.center);
+        if (heard >= 0) q.predictFrom(previous, heard, index.times[heard]);
+      }
+      advance(q, index);
+    }
+  }
+
+  void advance(WordCheck q, Narration index) {
+    if (q != active) return;
+    if (!q.advance(index, (s.sound!.number('duration') * 1000).round())) {
+      cancelCheck();
+      s.pinned = -1;
+    }
+  }
+
+  // Keep the passage that established the clock. A later narrow
+  // refinement of the same bucket must not delete its own reference.
+  static List keepWindows(List saved, Data next) {
+    final recent =
+        saved
+            .where(
+              (w) =>
+                  w['bookId'] == next['bookId'] &&
+                  (w['bucket'] != next['bucket'] ||
+                      (w['recovered'] == true) != next.flag('recovered')),
+            )
+            .toList()
+          ..add(next);
+    while (recent.length > 32) {
+      final n = recent.where((w) => w['recovered'] == true).length;
+      final victim = n > 8
+          ? 0
+          : recent.indexWhere((w) => w['recovered'] != true);
+      recent.removeAt(victim);
+    }
+    return recent;
+  }
+
   void reset() {
+    cancelCheck();
     timer?.cancel();
     tried.clear();
     unavailable = false;
@@ -81,7 +242,19 @@ class LocalRepairs {
             'it')
       return;
     final token = s.generation;
-    timer = Timer(const Duration(milliseconds: 500), () => _repair(token));
+    timer = Timer(
+      Duration(milliseconds: checking ? 130 : 500),
+      () => _repair(token),
+    );
+  }
+
+  // A 24-second recovery window needs to cover the playhead *after*
+  // processing, even at the trailing edge of a 16-second bucket. Keep
+  // at least two seconds behind the player and avoid the end of the file.
+  static int recoveryCenter(int middle, int position, double rate, int end) {
+    final lead = (10 * rate).round().clamp(0, 10);
+    final ahead = math.min(end - 12, position ~/ 1000 + lead);
+    return math.max(middle, ahead);
   }
 
   Future<void> _repair(int token) async {
@@ -100,8 +273,13 @@ class LocalRepairs {
         track.starts.isEmpty)
       return;
     final fast = compact;
-    if (fast && (s.readingOpening || s.audio.value.flag('paused'))) return;
+    if (fast &&
+        ((s.readingOpening && s.sample < 164000) ||
+            s.audio.value.flag('paused')))
+      return;
     if (d.pages.isEmpty) return;
+    final q = fast ? active : null;
+    if (q != null && q.waiting) return;
     final limit = math.min(d.pages.length - 1, s.reader.integer('page') + 3);
     if (limit < 0) return;
     final edge = d.pages[limit],
@@ -116,13 +294,13 @@ class LocalRepairs {
         )],
       ),
     );
-    int? bucket;
+    int? bucket = q == null ? null : q.center ~/ 16000;
     for (
       int i = math.max(
         fast ? math.max(0, track.openingWord) : 0,
         track.at(s.sample),
       );
-      i < track.times.length && track.times[i] <= last;
+      bucket == null && i < track.times.length && track.times[i] <= last;
       i++
     ) {
       final key = track.times[i] ~/ 16000;
@@ -132,14 +310,31 @@ class LocalRepairs {
       }
     }
     if (bucket == null) return;
-    final center = bucket * 16 + 8;
+    var center = q != null ? (q.center / 1000).round() : bucket * 16 + 8;
     // A cold seek far into a long recording may miss by thousands of
-    // words. Locate a unique passage only without a nearby anchor or pin.
-    final locate =
+    // words. Check a tap independently of its provisional playback pin.
+    final reacquire =
         fast &&
+        q == null &&
+        center >= 60 &&
+        !track.hasPhraseNear(center * 1000, radius: 18000);
+    if (reacquire) {
+      center = recoveryCenter(
+        center,
+        s.sample,
+        s.audio.value.number('rate', 1),
+        b.number('duration').floor(),
+      );
+    }
+    // Recheck long uninterrupted playback against the free acoustic
+    // decode periodically, even if a narrow match appears plausible.
+    final audit =
+        fast &&
+        q == null &&
         center >= 164 &&
-        s.pinned < 0 &&
-        !track.hasEvidenceNear(center * 1000, 36000);
+        bucket % 8 == 0 &&
+        !track.hasPhraseNear(center * 1000, radius: 5000, minimumRank: 5);
+    final locate = fast && (q != null || reacquire || audit);
     final requestSerial = s.serial;
     final projected = track.at(center * 1000);
     final start = locate
@@ -178,9 +373,11 @@ class LocalRepairs {
         'src': src,
         'reference': reference,
         if (locate) 'locate': true,
+        if (q != null && !q.fullWindow) 'shortProbe': true,
       });
       if (token != s.generation || s.sound != b || !s.linked || fast != compact)
         return;
+      if (fast && (s.serial != requestSerial || q != active)) return;
       if (raw == null) {
         unavailable = true;
         return;
@@ -189,7 +386,11 @@ class LocalRepairs {
         backOff(memory: fast);
         return;
       }
-      tried.add(bucket);
+      if (q != null && (raw is! List || raw.length < 12)) {
+        advance(q, s.timing ?? track);
+        return;
+      }
+      if (q == null) tried.add(bucket);
       if (tried.length > 40) tried.remove(tried.first);
       if (fast) {
         if (!compact ||
@@ -199,7 +400,7 @@ class LocalRepairs {
             s.prefs['autoSpeech'] == false ||
             raw is! List ||
             raw.length < 6 ||
-            (s.sample / 1000 - center).abs() > 105)
+            q == null && (s.sample / 1000 - center).abs() > 105)
           return;
         final cues = <Data>[];
         for (final item in raw) {
@@ -214,32 +415,32 @@ class LocalRepairs {
         if (locate) {
           if (cues.length < 12 ||
               s.serial != requestSerial ||
-              s.pinned >= 0 ||
-              live.hasEvidenceNear(center * 1000, 36000))
+              reacquire &&
+                  !audit &&
+                  live.hasPhraseNear(center * 1000, radius: 18000))
             return;
         } else if (!_apply(live, cues)) {
           return;
         }
         final saved = s.soundState.items('compactWindows');
-        final recent = saved.where((w) => w['bucket'] != bucket).toList();
-        s.soundState['compactWindows'] = [
-          ...recent.skip(math.max(0, recent.length - 31)),
-          {
-            'bookId': s.current!['id'],
-            'bucket': bucket,
-            'cues': cues,
-            if (locate) 'recovered': true,
-          },
-        ];
+        s.soundState['compactWindows'] = keepWindows(saved, {
+          'bookId': s.current!['id'],
+          'bucket': bucket,
+          'cues': cues,
+          if (locate) 'recovered': true,
+        });
         if (locate) {
+          if (q != null) {
+            q.predict(live, cues);
+            q.waiting = true;
+          }
           await s.align();
           if (token != s.generation || s.disposed || s.sound != b || !s.linked)
             return;
         } else if (!s.audio.value.flag('seeking')) {
           if (s.pinned >= 0 &&
               s.sample > s.pinnedAt + 350 &&
-              live.evidence.isNotEmpty &&
-              live.times[live.evidence.last] >= s.pinnedAt)
+              live.hasPhraseNear(s.sample))
             s.pinned = -1;
           s.syncTime();
         }
@@ -295,6 +496,8 @@ class LocalRepairs {
       if (token == s.generation) backOff();
     } finally {
       busy = false;
+      if (token == s.generation && active != null && s.highlight.value >= 0)
+        follow(s.highlight.value);
     }
   }
 }

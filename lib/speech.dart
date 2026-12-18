@@ -189,18 +189,30 @@ class Speech {
   }
 
   Future<void> refill(Data b, int token) async {
+    // A word check is fixed to a printed destination. Moving the clip
+    // ahead with the playhead makes it miss that destination forever.
+    final q = s.sound == b && !s.repairs.acousticCheck
+        ? s.repairs.active
+        : null;
+    final target = q == null || q.waiting ? null : q.center / 1000;
     if (clip != null) {
       final key = clip!;
       final time = b.number('time');
-      final wanted = requested;
+      final wanted = target ?? requested;
       final current =
           wanted ?? time + (s.audio.value.flag('paused') ? 6 : lead);
       if (priority != null &&
-          (wanted != null && (priority! - wanted).abs() > 10 ||
-              priority! < time - 6 ||
-              priority! > time + lead + 16) &&
-          b.number('time') > through + 8) {
-        if (await call('retarget', b, {'clip': key, 'center': current}) ==
+          (target != null
+              ? (priority! - target).abs() > 3
+              : (wanted != null && (priority! - wanted).abs() > 10 ||
+                        priority! < time - 6 ||
+                        priority! > time + lead + 16) &&
+                    b.number('time') > through + 8)) {
+        if (await call('retarget', b, {
+                  'clip': key,
+                  'center': current,
+                  if (target != null) 'checkWord': true,
+                }) ==
                 true &&
             token == epoch) {
           attempted.remove(priority! ~/ 16);
@@ -218,7 +230,14 @@ class Speech {
         final latency = (elapsed.elapsedMilliseconds - queuedAt!) / 1000;
         lead = (latency * s.audio.value.number('rate', 1) + 4).clamp(7.0, 56.0);
       }
+      final checked =
+          q != null &&
+          q == s.repairs.active &&
+          target != null &&
+          priority != null &&
+          (priority! - target).abs() <= 3;
       if (r.items('segments').isNotEmpty) {
+        if (checked) q.waiting = true;
         data['recognizedClips'] = [
           ...data.items('recognizedClips').reversed.take(47).toList().reversed,
           {
@@ -240,15 +259,27 @@ class Speech {
         if (token != epoch) return;
       }
       clip = null;
+      if (checked) {
+        if (r.items('segments').isEmpty && s.timing != null) {
+          s.repairs.advance(q, s.timing!);
+        }
+        return;
+      }
     }
-    if (s.sound == b && s.repairs.covers(s.sample)) return;
+    if (q != null && (q != s.repairs.active || q.waiting)) return;
+    if (target == null && s.sound == b && s.repairs.covers(s.sample)) return;
     buffer();
     while (queued.isNotEmpty && attempted.contains(queued.first ~/ 16)) {
       queued.removeAt(0);
     }
-    if (queued.isEmpty) return;
-    final center = queued.first, key = uniqueId();
-    if (await call('clip', b, {'clip': key, 'center': center}) == true &&
+    if (target == null && queued.isEmpty) return;
+    final center = target ?? queued.first, key = uniqueId();
+    if (await call('clip', b, {
+              'clip': key,
+              'center': center,
+              if (target != null) 'checkWord': true,
+            }) ==
+            true &&
         token == epoch) {
       attempted.add(center ~/ 16);
       if (attempted.length > 96) attempted.remove(attempted.first);

@@ -1,5 +1,60 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.9 karaoke checks
+
+### Why a far tap missed
+
+A tap supplied a provisional word and a time calculated from text length. The previous compact search refused to relocate the spoken passage while that word was pinned. The standard clip queue could move the requested clip to the current playhead before the recognizer started. An Android seek acknowledgement at the requested time and a visible highlight were both compatible with playing the wrong chapter.
+
+### What changed
+
+- Word checks keep the ordinal separate from the estimate. The player gets the first seek immediately. If the nearby evidence is insufficient, the reader requests audio at the destination, finds a passage, and refines the next search around the original word on the updated clock. Estimates alone cannot cause a second seek. A match needs six supported words nearby and either the selected word or a short gap bracketed by measured words. Estimates in a gap keep their dotted underline.
+- Only a correction over 900 ms restarts playback. The check stops after five attempts or a time limit of 75 seconds with compact alignment and 145 with the slower standard path. Manual navigation, a new tap, a pause and a document change invalidate the request. The opening scan and stale compact probes yield their worker after a distant jump.
+- The compact path first tries 14 seconds, then can widen to 24 seconds. Ordinary playback checks a rolling window, allows broad reacquisition without a strong phrase nearby, and periodically checks beyond the predicted page. It never uses an ordinary playback check to restart audio. Rolling updates keep the latest passage locations within the existing 32-window bound.
+- The default recognizer reuses one Whisper worker. It can check up to two extra 16-second word clips between normal priority windows. Recognition can lag well behind real time under pressure.
+- A sparse MP3 frame index stores one byte offset per 1,024 frames. File identity and exact packet prefixes are checked before using a range. Padding and changes in bitrate are counted frame by frame. A different sample clock, a broken stream or an unsupported provider falls back to the original packet walk. The sequential checkpoint decoder is unchanged.
+
+### Live tests with a fresh transcript
+
+An offline Android 16 x86_64 emulator had two cores and 1.93 GiB of RAM. A separate pressure helper held memory for up to 200 seconds and the reader received a critical memory trim. Each run opened a new library entry for the same private Italian Dune EPUB (201,665 words) and 20.5-hour MP3. MediaPlayer was playing and Whisper tiny Q5_1 was transcribing on one CPU thread. The optional compact tests also ran the 16 MB CavaAlign v1 int8 model with ONNX Runtime Android 1.32 on one CPU thread. The large Italian pack was absent. Tests ran in a separate release-mode probe that uses the app's reader and audio code. The emulator logged System UI timeouts at startup. Host load varied during builds.
+
+For comparison only, an independent Italian wav2vec2 int8 model on the Windows i7-9750H host used ONNX Runtime CPU 1.31.1 with two threads to estimate word onsets from decoded audio. The reader never received these times. Errors below compare seek commands with those estimates. A player callback reports the audio clock, not the sound at the speaker. Neither verifies every word in the book.
+
+The 0.6.8 compact run sent the one-hour and two-hour taps 386.318 and 646.822 seconds early. Neither was corrected. All 415 highlight changes appeared on the displayed page but zero had measured support. An on-page test alone would have missed the bug.
+
+A development run with the new MP3 index and compact checks, before final rolling-window changes, gave these results. Earlier matches change the next estimate, so the order matters.
+
+| Word ordinal | First error | Time until correction | Corrected error |
+| --- | ---: | ---: | ---: |
+| 14256 (reported passage) | −544.762 s | 42.257 s | −12 ms |
+| 8753 | −43.825 s | 13.422 s | −52 ms |
+| 18123 | −88.457 s | 27.488 s | −32 ms |
+
+The first seek dispatched within 1 ms after the double tap was recognized. Android acknowledged it in 32–103 ms. During 235 seconds, 494/494 highlight changes were on page and 339 had strong timing. Median absolute error on 42 supported changes with references was 32 ms (p95 52 ms). Including provisional positions, the median over 100 observations rose to 11.379 seconds. The longest gap between highlight changes was 20.175 seconds, including time held on a selected word. App PSS peaked at 313 MiB and available memory fell to 294 MiB.
+
+In the final standard-mode run the first tap on word 14256 dispatched in 1 ms and Android acknowledged it in 68 ms. Whisper found the earlier passage and queued a second clip near the requested location. It **did not verify the selected word before timeout**. Peak PSS was 227 MiB, minimum available memory 307 MiB. The sequential checkpoint reached just 12 seconds in 159 seconds of observation. This path can lag substantially on a slow device.
+
+### Following playback without a selected word
+
+In a separate low-memory run, both word corrections were confirmed on the next rendered frame following the Android seek acknowledgement. Word 14256 was 12 ms early after 49.807 seconds and word 8753 was 52 ms early after 21.568 seconds. A slider seek then moved audio to 7,180 seconds, with no tap on a word. The first page estimate was wrong. After 18.815 seconds a broad audio check moved the text from page 519 to 511 and playback continued through 515. A match for word 18123 was still estimated 1.069 seconds early as the player had already passed the end of the analyzed clip. Measured words returned after 36.820 seconds. Of 510 highlight changes across the run, all appeared on the expected page and 205 had strong timing. Available memory fell to 296 MiB and app PSS peaked at 308 MiB.
+
+For that case, the next version of the rolling check placed its 24-second recovery window up to ten seconds ahead of the player. This only changes how the app looks for the passage during ordinary playback. An explicit word check stays centered on the target word. The same host model separately decoded five overlapping 18-second clips across the minute following the slider seek. Scoring uses each common word once and includes provisional words. There is no score when the highlight is too far away to overlap those reference words, so time to recover is reported separately.
+
+| Metric after moving the slider | First rolling check | Forward window in 0.6.9 |
+| --- | ---: | ---: |
+| First word within two seconds of the reference passage | 18.815 s | 20.232 s |
+| First strongly timed word in the passage | 36.820 s | 20.232 s |
+| Common first visits within 100 ms of the reference | 42/111 | 81/111 |
+| Median absolute onset error | 1,108 ms | 32 ms |
+| 95th percentile | 1,972 ms | 872 ms |
+| Worst common word | 2,221 ms | 1,134 ms |
+
+The final run took slightly longer to get to the passage but arrived on a measured word. It followed pages 511 through 515 without seeking audio again. In the 65.7 seconds following the scrub, 120/187 observed changes had a reference. Among those, 88 had measured timing (median error 32 ms) and 32 remained estimates (median 677 ms). Early changes while still on the wrong page are absent from this paired timing score. The comparison covers one excerpt on one emulator.
+
+The same run started with double taps on 14256 and 8753. The provisional times were 544.762 and 40.535 seconds early. The commands dispatched within 1 ms after recognition of the double tap, and the player acknowledged them in 89 and 23 ms. The two corrected commands arrived 53.274 and 17.589 seconds after the first pointer down. Both were confirmed on the intended page and the player reported the requested times of 5,725.340 and 3,601.060 seconds, 12 and 52 ms early by the independent estimate. All 515 observed highlight changes were attached to the displayed page. Only 265 were strongly timed. Peak PSS was 300 MiB, minimum available memory 292 MiB, and the sequential checkpoint reached 12 seconds during the 225-second run.
+
+To reproduce the test with your own recording and onsets, follow the [live probe instructions](../tools/live_reader/README.md#tapping-a-word-in-an-unindexed-chapter). All 77 Flutter tests, Dart analysis, the synthetic Java MP3 index and CTC checks passed. Android accepted the signed 0.6.9 release APK over 0.6.8 on the same isolated emulator. The app opened in the foreground after dismissing the existing System UI timeout. The certificate is the same Android Debug certificate used by 0.6.8. The physical Xiaomi was unavailable.
+
 ## Flutter 0.6.8 alignment experiment
 
 The standard timing path stays selected on upgrade. The optional [compact model](READER.md#optional-forced-alignment) costs RAM while active. Turning it off ignores its timing windows and leaves the existing transcript, Italian acoustic pack, positions and manual corrections in place.

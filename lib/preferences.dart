@@ -77,6 +77,7 @@ const _translations = <String, String>{
   'Import formats': 'Formati di importazione',
   'Nested ZIP depth': 'Livelli ZIP annidati',
   'Automatic transcription': 'Trascrizione automatica',
+  'Checking audio…':'Verifica dell’audio…',
   'Word synchronization': 'Sincronizzazione delle parole',
   'Forced alignment': 'Allineamento forzato',
   'Standard timing': 'Sincronizzazione standard',

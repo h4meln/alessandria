@@ -19,6 +19,22 @@ To compare with separate audio measurements, run `node tools/live_reader/report.
 
 The report compares the assigned start of each observed word with the reference. Revisited words can appear more than once. The figures separate recognized or corrected words from estimates. A sparse model-generated reference is useful for detecting drift and cannot establish the exact time a listener hears a word.
 
+### Tapping a word in an unindexed chapter
+
+Create a private plain text file called `word-seeks` next to `probe.epub` and `probe.mp3` **after installing the probe**. Write one zero-based word ordinal per line. Supply only ordinals, never timestamps. The probe resolves the correct page and taps the word's painted bounds through Flutter. A single target allows 152 seconds after the tap for the slower standard path. With multiple targets the probe taps every 78 seconds and observes the last one for 72 seconds. Use separate fresh runs when testing a cold start. A preceding successful match changes the estimate for the next destination.
+
+With both `word-seeks` and `long-seeks` present, the probe follows the last tap with a scrub to 7,180 seconds after 74 seconds. It keeps listening without further gestures until 140 seconds after the last tap. Check the subsequent passage and page changes independently of the earlier word taps. With independent onsets covering that part of the recording, `scrubChecks` reports the first on-page highlight whose word starts within two seconds of the running player clock and the first such measured highlight. This loose tolerance is for finding the passage. Use the per-word timing errors to judge precision. Missing references can delay the first observed hit or leave it null.
+
+Check the bootstrap record for `targets` and `compact`. Include the optional model file only for a compact run. Keep both audio reference timestamps and runtime logs outside Git. Score the trace with `node tools/live_reader/report.mjs --onsets private.csv run`. The `wordChecks` output distinguishes the initial time, a subsequent correction to the same word, and whether the reader displayed a measured highlight on the expected page. The signed error is in milliseconds relative to the reference time. A negative value means playback started early. The correction delay includes time since the first pointer event. An accurate seek acknowledgement alone says nothing about whether the destination time was right.
+
+To verify the MP3 index separately, run the following from the project root.
+
+```powershell
+New-Item -ItemType Directory -Force .reader-npm-cache/live | Out-Null
+javac -encoding UTF-8 -d .reader-npm-cache/live android/app/src/main/java/it/alessandria/reader/Mp3FrameIndex.java tools/live_reader/Mp3FrameIndexTest.java
+java -cp .reader-npm-cache/live it.alessandria.reader.Mp3FrameIndexTest
+```
+
 ### Compact acoustic alignment
 
 For code-only tests from the project root, use a JDK 17 or newer. Create an ignored output directory first.

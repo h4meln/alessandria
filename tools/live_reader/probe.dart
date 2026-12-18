@@ -37,10 +37,12 @@ class LiveProbe extends NativeSession {
       target = -1;
   bool prepared = false, started = false, tapping = false, done = false;
   final List<int> attempts = [6500, 18000, 34000, 53000, 76000, 105000];
+  final wordTargets = <int>[];
   int firstMeasured = 0;
   Narration? lastTiming;
   bool verifiedTap = false;
-  bool longSeeks = false, secondSeek = false;
+  bool longSeeks = false, secondSeek = false, finishWithScrub = false;
+  int correctedSerial = 0, correctedWord = -1;
   int get now => watch.elapsedMilliseconds;
   void log(String kind, [Data more = const {}]) {
     print(
@@ -92,6 +94,19 @@ class LiveProbe extends NativeSession {
       final pack = File('$dir/cavaalign.onnx');
       final compact = await pack.exists();
       longSeeks = !synthetic && await File('$dir/long-seeks').exists();
+      final targets = File('$dir/word-seeks');
+      if (!synthetic && await targets.exists()) {
+        wordTargets.addAll(
+          (await targets.readAsLines())
+              .where((l) => l.trim().isNotEmpty)
+              .map(int.parse),
+        );
+        attempts
+          ..clear()
+          ..addAll(List.generate(wordTargets.length, (i) => 7000 + 78000 * i));
+        finishWithScrub = longSeeks;
+        longSeeks = false;
+      }
       if (longSeeks) {
         attempts
           ..clear()
@@ -132,10 +147,25 @@ class LiveProbe extends NativeSession {
           'ebookLink': {'bookId': textId},
         }),
       );
-      log('bootstrap', {'fixture': book, 'id': run});
+      log('bootstrap', {
+        'fixture': book,
+        'id': run,
+        'compact': compact,
+        'targets': wordTargets.length,
+      });
       return root;
     }
     if (op == 'media' && args['action'] == 'word') {
+      if (wordTargets.isNotEmpty && !tapping) {
+        correctedSerial = args['serial'];
+        correctedWord = expected;
+        log('correction', {
+          'wanted': expected,
+          'dest': args['value'],
+          'serial': args['serial'],
+        });
+        return super.platform(op, args);
+      }
       awaiting = args['serial'];
       target = args['value'];
       log('dispatch', {
@@ -162,7 +192,11 @@ class LiveProbe extends NativeSession {
     if (op == 'speech' && args['action'] == 'start')
       log('recognizer', {'ok': result});
     if (op == 'speech' && args['action'] == 'clip')
-      log('clip', {'accepted': result, 'center': args['center']});
+      log('clip', {
+        'accepted': result,
+        'center': args['center'],
+        'targeted': args['checkWord'] == true,
+      });
     return result;
   }
 
@@ -197,6 +231,29 @@ class LiveProbe extends NativeSession {
         'paused': m['paused'],
       });
       awaiting = 0;
+    }
+    if (correctedSerial != 0 &&
+        m['serial'] == correctedSerial &&
+        m['seeking'] == false) {
+      final index = correctedWord, track = timing!;
+      final section = track.section(index);
+      final offset = track.starts[index] - track.bases[section];
+      final acknowledged = sample;
+      correctedSerial = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (done || doc == null) return;
+        final page = doc!.pageAt(section, offset);
+        log('correctionAck', {
+          'wanted': index,
+          'received': acknowledged,
+          'verified': track.rank[index] >= 2,
+          'onPage':
+              reader.integer('page') == page &&
+              leaf()?.page == doc!.pages[page],
+          'paused': m['paused'],
+        });
+      });
+      WidgetsBinding.instance.scheduleFrame();
     }
     if (started && lastClock > 0 && now - lastClock > 650)
       log('clockGap', {
@@ -266,6 +323,11 @@ class LiveProbe extends NativeSession {
         return;
       }
       final age = now - playedAt;
+      if (finishWithScrub && !secondSeek && age >= attempts.last + 74000) {
+        secondSeek = true;
+        log('scrub');
+        await media('seek', 7180000);
+      }
       if (longSeeks && !secondSeek && age >= 68000) {
         secondSeek = true;
         await media('seek', 7180000);
@@ -286,6 +348,14 @@ class LiveProbe extends NativeSession {
           'label': audio.value['label'],
           'pages': doc!.pages.length,
           'clips': soundState.items('recognizedClips').length,
+          if (expected >= 0) 'targetTime': timing!.times[expected],
+          if (expected >= 0) 'targetRank': timing!.rank[expected],
+          'pin': pinned,
+          'checking': repairs.checking,
+          'checkCenter': repairs.check?.center,
+          'checkAttempt': repairs.check?.attempts,
+          'activeRepair': repairs.busy,
+          'deferred': repairs.retry?.isAfter(DateTime.now()) ?? false,
         });
       }
       if (!tapping &&
@@ -294,12 +364,22 @@ class LiveProbe extends NativeSession {
           awaiting == 0) {
         tapping = true;
         try {
-          if (await inject()) taps++;
+          final wanted = wordTargets.isEmpty ? null : wordTargets[taps];
+          if (wanted != null) {
+            final track = timing!;
+            final section = track.section(wanted),
+                offset = track.starts[wanted] - track.bases[section];
+            jump(doc!.pageAt(section, offset), position: offset);
+            await WidgetsBinding.instance.endOfFrame;
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+          }
+          if (await inject(wanted: wanted)) taps++;
         } finally {
           tapping = false;
         }
       }
-      if (!longSeeks &&
+      if (wordTargets.isEmpty &&
+          !longSeeks &&
           !verifiedTap &&
           timing!.evidence.length >= 5 &&
           speech.book != null &&
@@ -327,7 +407,15 @@ class LiveProbe extends NativeSession {
         if (await inject(first: truth.isNotEmpty)) taps++;
         tapping = false;
       }
-      if (longSeeks && age >= 140000 ||
+      if (wordTargets.isNotEmpty &&
+              age >=
+                  attempts.last +
+                      (finishWithScrub
+                          ? 140000
+                          : wordTargets.length == 1
+                          ? 152000
+                          : 72000) ||
+          longSeeks && age >= 140000 ||
           age >= 600000 ||
           age >= 130000 && firstMeasured > 0 && age - firstMeasured > 35000 ||
           age > 10000 && audio.value.flag('paused')) {
@@ -355,7 +443,7 @@ class LiveProbe extends NativeSession {
     return result;
   }
 
-  Future<bool> inject({bool first = false}) async {
+  Future<bool> inject({bool first = false, int? wanted}) async {
     StatefulElement? element;
     void walk(Element e) {
       if (e.widget is LeafView) {
@@ -383,9 +471,12 @@ class LiveProbe extends NativeSession {
     if (choices.isEmpty) return false;
     final measured = choices.where((i) => track.rank[i] >= 2).toList();
     final pool = measured.isEmpty ? choices : measured;
-    final i = first
-        ? pool.first
-        : pool[(pool.length * (taps.isEven ? .73 : .23)).floor()];
+    if (wanted != null && !choices.contains(wanted)) return false;
+    final i =
+        wanted ??
+        (first
+            ? pool.first
+            : pool[(pool.length * (taps.isEven ? .73 : .23)).floor()]);
     final boxes = painter.getBoxesForSelection(
       TextSelection(
         baseOffset: track.starts[i] - base,

@@ -150,6 +150,35 @@ class Narration {
     return prior >= 0 && times[evidence[prior]] >= center - radius;
   }
 
+  // A single weak clip token must never suppress recovery of an entire page.
+  bool hasPhraseNear(int ms, {int radius = 12000, int minimumRank = 2}) {
+    int count = 0;
+    for (
+      int k = floorIndex(
+        evidence.length,
+        (j) => times[evidence[j]] <= ms + radius,
+      );
+      k >= 0 && times[evidence[k]] >= ms - radius;
+      k--
+    ) {
+      if (rank[evidence[k]] >= minimumRank && ++count >= 6) return true;
+    }
+    return false;
+  }
+
+  // A tap on an already measured word or a tiny gap bracketed by the
+  // same phrase needs no extra round trip through the recognizer.
+  bool timedWord(int i, {int minimumRank = 2}) {
+    if (i < 0 || i >= times.length) return false;
+    bool measured(int j) =>
+        rank[j] >= minimumRank || _fixedOffsets.contains(starts[j]);
+    if (measured(i)) return true;
+    int a = i, b = i;
+    while (a > 0 && i - a < 3 && !measured(a)) a--;
+    while (b + 1 < times.length && b - i < 3 && !measured(b)) b++;
+    return measured(a) && measured(b) && times[b] - times[a] <= 1800;
+  }
+
   final _fixedOffsets = <int>{};
 
   // Apply just the matched interval. A late acoustic result must not

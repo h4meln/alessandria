@@ -370,6 +370,16 @@ class NativeSession extends Session with WidgetsBindingObserver {
         pinned < 0 &&
         track.evidence.isEmpty)
       return;
+    // A provisional tap must not switch to the wrong chapter while a
+    // fresh probe is narrowing down the requested word.
+    final q = repairs.active;
+    if (q != null &&
+        (track.times[q.word] - q.initial).abs() > 900 &&
+        (q.attempts > 0 || track.hasPhraseNear(q.initial))) {
+      if (highlight.value != q.word) showWord(track, q.word);
+      repairs.follow(q.word);
+      return;
+    }
     final extra = audio.value.flag('paused')
         ? 0
         : (elapsed.elapsedMilliseconds.clamp(0, 320) *
@@ -380,22 +390,9 @@ class NativeSession extends Session with WidgetsBindingObserver {
       selected: pinned,
       selectedAt: pinnedAt,
     );
-    if (highlight.value == i) return;
-    if (i >= 0 && doc!.pages.isNotEmpty) {
-      final section = track.section(i),
-          offset = track.starts[i] - track.bases[section];
-      final page = doc!.pageAt(section, offset);
-      if (page != reader['page'] &&
-          !(reader['layout'] == 'spread' &&
-              reader.integer('page') + 1 == page)) {
-        if (_pointerWindow.isRunning &&
-            _pointerWindow.elapsed < kDoubleTapTimeout)
-          return;
-        jump(page, position: offset, automatic: true);
-      }
-    }
-    highlight.value = i;
     if (i >= 0) repairs.follow(i);
+    if (highlight.value == i) return;
+    showWord(track, i);
     if (!extendedOpening &&
         openingPauses != null &&
         sample >= 36000 &&
@@ -412,9 +409,37 @@ class NativeSession extends Session with WidgetsBindingObserver {
     }
   }
 
+  void showWord(Narration track, int i) {
+    if (i >= 0 && doc!.pages.isNotEmpty) {
+      final section = track.section(i),
+          offset = track.starts[i] - track.bases[section];
+      final page = doc!.pageAt(section, offset);
+      if (page != reader['page'] &&
+          !(reader['layout'] == 'spread' &&
+              reader.integer('page') + 1 == page)) {
+        if (_pointerWindow.isRunning &&
+            _pointerWindow.elapsed < kDoubleTapTimeout)
+          return;
+        jump(page, position: offset, automatic: true);
+      }
+    }
+    highlight.value = i;
+  }
+
   Future<void> media(String action, [num value = 0]) async {
     if (sound == null) return;
-    if (['seek', 'back', 'forward', 'stop'].contains(action)) pinned = -1;
+    if ([
+      'seek',
+      'back',
+      'forward',
+      'stop',
+      'word',
+      'pause',
+      'toggle',
+    ].contains(action)) {
+      repairs.cancelCheck();
+      if (action != 'word') pinned = -1;
+    }
     if (['word', 'seek', 'back', 'forward', 'play'].contains(action) ||
         action == 'toggle' && audio.value.flag('paused')) {
       if (!following && action != 'word') highlight.value = -1;
@@ -454,6 +479,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     pinnedAt = track.times[i];
     highlight.value = i;
     media('word', track.times[i]);
+    repairs.beginCheck(track, i);
     if (reader.flag('chrome')) {
       reader['chrome'] = false;
       announce();
@@ -533,6 +559,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     final token = generation;
     try {
       final opening = openingPauses;
+      final completed = repairs.check?.waiting == true ? repairs.check : null;
       final index = await buildNarration(
         doc!.sections.map((s) => s.text).toList(),
         (sound!.number('duration') * 1000).round(),
@@ -551,15 +578,17 @@ class NativeSession extends Session with WidgetsBindingObserver {
       );
       if (token != generation || !linked) return;
       repairs.restore(index);
+      final previous = timing;
       timing = index;
+      repairs.reconcile(index, completed, previous: previous);
       if (opening != null) readingOpening = false;
       if (!audio.value.flag('seeking')) {
         // A newly measured phrase takes over from an old estimated seek.
         // Keep the touched word through the seek acknowledgement.
-        if (pinned >= 0 &&
+        if (!repairs.checking &&
+            pinned >= 0 &&
             sample > pinnedAt + 350 &&
-            index.evidence.isNotEmpty &&
-            index.times[index.evidence.last] >= pinnedAt)
+            index.hasPhraseNear(sample))
           pinned = -1;
         syncTime();
         if (highlight.value >= 0) {
@@ -782,6 +811,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
       d.resolve(i + 1, null);
     }
     if (!automatic) {
+      repairs.cancelCheck();
+      pinned = -1;
       following = false;
       highlight.value = -1;
       selection = null;

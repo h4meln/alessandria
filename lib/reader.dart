@@ -16,6 +16,41 @@ class ReaderOverlay extends StatelessWidget {
     final height = MediaQuery.sizeOf(context).height;
     return Stack(
       children: [
+        if (linked && !showing)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              child: SafeArea(
+                top: false,
+                child: ValueListenableBuilder(
+                  valueListenable: s.audio,
+                  builder: (context, a, _) => a.flag('checkingWord')
+                      ? Center(
+                          child: Material(
+                            color: colors(context).inverseSurface,
+                            shape: const StadiumBorder(),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 7,
+                              ),
+                              child: Text(
+                                tr(context, 'Checking audio…'),
+                                style: Theme.of(context).textTheme.labelMedium
+                                    ?.copyWith(
+                                      color: colors(context).onInverseSurface,
+                                    ),
+                              ),
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
         if (!showing && count > 1)
           Positioned(
             left: 0,

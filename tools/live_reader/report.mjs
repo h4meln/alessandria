@@ -70,7 +70,43 @@ for (const name of all) {
   });
   const latency=type=>stats(select(type).filter(e=>e.busy).map(e=>e.delay));
   const firstWord=frames.find(e=>e.verified);
+  // A correct Android seek callback proves the requested time was reached.
+  // Compare that time to independent speech onsets as a separate check.
+  const wordChecks = taps.map((tap,i)=>{
+    const stop = taps[i+1]?.wall ?? Infinity;
+    const steps = events.filter(e=>e.wall >= tap.wall && e.wall < stop);
+    const correction = steps.find(e=>e.event==='correction' && e.wanted===tap.wanted);
+    const onset = reference.get(tap.wanted);
+    const arrival = steps.find(e=>e.event==='word' && e.word===tap.wanted &&
+      e.wall >= (correction ?? tap).wall && e.verified && e.onPage && e.page===e.expectedPage);
+    return {ordinal:tap.wanted, initiallyMeasured:tap.verified,
+      firstErrorMs:onset==null?null:tap.dest-onset,
+      correctedAfterMs:correction?correction.wall-tap.wall:null,
+      finalErrorMs:onset==null?null:(correction??tap).dest-onset,
+      measuredOnPage:!!arrival || steps.some(e=>e.event==='correctionAck' && e.wanted===tap.wanted &&
+        !e.paused && e.word===tap.wanted && e.verified && e.onPage),
+      correctedPlayerMs:steps.find(e=>e.event==='correctionAck' && e.wanted===tap.wanted)?.received};
+  });
+  // A page can follow the wrong chapter perfectly. Report the wait for
+  // a reference in the playing passage, including a failed recovery.
+  const scrubChecks = select('scrub').map(scrub => {
+    const next = events.find(e => e.wall > scrub.wall &&
+      ['tap', 'scrub', 'correction', 'end'].includes(e.event));
+    const steps = frames.filter(e => e.wall > scrub.wall && e.wall < (next?.wall ?? Infinity));
+    const hits = steps.filter(e => e.reference != null && e.onPage &&
+      e.page === e.expectedPage && Math.abs(e.ms - e.reference) <= 2000);
+    const delay = e => e ? e.wall - scrub.wall : null;
+    return {
+      observedMs: (next ?? events.at(-1)).wall - scrub.wall,
+      highlights: steps.length, nearbyReferences: hits.length,
+      firstNearbyMs: delay(hits[0]),
+      firstMeasuredNearbyMs: delay(hits.find(e => e.verified)),
+      firstMeasuredMs: delay(steps.find(e => e.verified)),
+      pages: steps.filter((e,i) => !i || e.page !== steps[i-1].page).map(e => e.page),
+    };
+  });
   console.log(JSON.stringify({name,finished:!!end,words:start?.words,
+    ...(scrubChecks.length ? {scrubChecks} : {}),
     observedMillis:(end??events.at(-1))?.wall-start?.wall,
     recognizedSeconds:Math.max(...events.map(e=>e.through)),segments:Math.max(...events.map(e=>e.segments)),
     firstRecognizedAtMs:events.find(e=>e.segments>0)?.wall,firstVerifiedAtMs:firstWord?.wall,
@@ -82,6 +118,7 @@ for (const name of all) {
     attempts:taps.length,dispatchMs:latency('dispatch'),postFrameMs:latency('paint'),ackMs:latency('ack'),
     badAck:acks.filter(e=>e.paused||Math.abs(e.dest-e.ms)>100||e.word!==e.wanted).length,
     verifiedTaps:taps.filter(e=>e.verified).length,
+    ...(events.some(e=>e.event==='bootstrap'&&e.targets>0)||select('correction').length?{wordChecks}:{}),
     referenceErrorMs:stats(frames.filter(e=>e.reference!=null).map(e=>Math.abs(e.time-e.reference))),
     verifiedErrorMs:stats(frames.filter(e=>e.reference!=null&&e.verified).map(e=>Math.abs(e.time-e.reference))),
     estimatedErrorMs:stats(frames.filter(e=>e.reference!=null&&!e.verified).map(e=>Math.abs(e.time-e.reference))),

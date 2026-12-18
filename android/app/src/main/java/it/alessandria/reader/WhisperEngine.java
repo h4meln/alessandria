@@ -32,7 +32,7 @@ final class WhisperEngine {
         default void decoded(long samples) {}
     }
     interface PriorityWork {
-        boolean run(long handle);
+        boolean run(long handle, boolean checksOnly);
     }
 
     private static final class Native {
@@ -132,8 +132,8 @@ final class WhisperEngine {
 
     // Reuse a single buffer for three opening windows. The zero handle
     // collects only the amplitude envelope. No inference or PCM export.
-    static String openingPauses(Context context, android.net.Uri document, int startSeconds) throws Exception {
-        SegmentWindow window = new SegmentWindow(0, "", 1, ignored -> {}, ignored -> {}, null);
+    static String openingPauses(Context context, android.net.Uri document, int startSeconds, Progress progress) throws Exception {
+        SegmentWindow window = new SegmentWindow(0, "", 1, progress, ignored -> {}, null);
         window.firstChunkSize = WINDOW_SAMPLES;
         decode(null, context, document, window, Double.NaN, startSeconds + 42, 84);
         window.flush();
@@ -141,11 +141,11 @@ final class WhisperEngine {
     }
 
     static JSONObject priorityClip(long handle, Context context, File audio, android.net.Uri document,
-            String language, int threads, Progress progress, double center, byte[] pcm) throws Exception {
+            String language, int threads, Progress progress, double center, byte[] pcm, int seconds) throws Exception {
         SegmentWindow window = new SegmentWindow(handle, language, threads, progress, ignored -> {}, null);
         window.firstChunkSize = WINDOW_SAMPLES;
         if (pcm == null) {
-            decode(audio, context, document, window, Double.NaN, center, 24);
+            decode(audio, context, document, window, Double.NaN, center, seconds);
         } else {
             java.nio.ShortBuffer samples = java.nio.ByteBuffer.wrap(pcm).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer();
             while (samples.hasRemaining()) window.sample(samples.get() / 32768f, SAMPLE_RATE);
@@ -155,9 +155,13 @@ final class WhisperEngine {
     }
 
     static CtcClip extractCtcClip(Context context, android.net.Uri document, double center) throws Exception {
-        SegmentWindow window = new SegmentWindow(0, "", 1, ignored -> {}, ignored -> {}, null);
+        return extractCtcClip(context, document, center, 24, ignored -> {});
+    }
+
+    static CtcClip extractCtcClip(Context context, android.net.Uri document, double center, int seconds, Progress progress) throws Exception {
+        SegmentWindow window = new SegmentWindow(0, "", 1, progress, ignored -> {}, null);
         window.clipPcm = new java.io.ByteArrayOutputStream();
-        decode(null, context, document, window, Double.NaN, center, 24);
+        decode(null, context, document, window, Double.NaN, center, seconds);
         window.flush();
         return new CtcClip(window.clipPcm.toByteArray(), window.origin + window.clipSkip / (double) SAMPLE_RATE);
     }
@@ -189,6 +193,7 @@ final class WhisperEngine {
             }
             long sampleEnd = Long.MAX_VALUE;
             boolean frameClock = false;
+            boolean ranged = false;
             if (Double.isFinite(sampleAtFraction) || Double.isFinite(center)) {
                 boolean targeted = Double.isFinite(center);
                 long length = targeted ? seconds * 1_000_000L : durationUs <= SHORT_AUDIO_US ? SHORT_AUDIO_US
@@ -203,7 +208,17 @@ final class WhisperEngine {
                     extractor.getSampleTime() == 0 && source.containsKey(MediaFormat.KEY_SAMPLE_RATE);
                 if (frameClock) {
                     window.replay = Math.round(start * (SAMPLE_RATE / 1_000_000.0));
-                    if (window.replay > 8L * SAMPLE_RATE) skipCheckpointPackets(extractor, source, window);
+                    MediaExtractor range = targeted ? indexedClip(context, document, audio, extractor,
+                            source.getInteger(MediaFormat.KEY_SAMPLE_RATE), window) : null;
+                    if (range != null) {
+                        extractor.release();
+                        extractor = range;
+                        ranged = true;
+                        if (android.util.Log.isLoggable("ReaderSeek",android.util.Log.DEBUG))
+                            android.util.Log.d("ReaderSeek","Verified frame index");
+                    } else if (window.replay > 8L * SAMPLE_RATE) {
+                        skipCheckpointPackets(extractor, source, window);
+                    }
                 } else if (start > 0 && !fromStart) {
                     extractor.seekTo(start, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
                 } else if (fromStart) {
@@ -212,7 +227,8 @@ final class WhisperEngine {
                 long actual = frameClock ? start : Math.max(0, extractor.getSampleTime());
                 window.origin = actual / 1_000_000.0;
                 window.duration = length / 1_000_000.0;
-                sampleEnd = (fromStart ? start : actual) + length;
+                sampleEnd = (ranged ? window.replay * 1000000L / SAMPLE_RATE :
+                        fromStart ? start : actual) + length;
             }
             decoder = MediaCodec.createDecoderByType(source.getString(MediaFormat.KEY_MIME));
             decoder.configure(source, null, null, 0);
@@ -226,11 +242,22 @@ final class WhisperEngine {
             long lastOutput = SystemClock.elapsedRealtime();
             while (!outputEnded) {
                 window.checkProgress();
-                // Run at most one nearby repair per sequential chunk, using the
-                // same loaded model. The main decoder retains its exact position.
+                // Reserve up to two short word checks between normal priority
+                // windows. Share one model without starving sequential work.
                 long consumed = window.processed - window.replay;
-                if (window.priority != null && consumed >= window.nextPriority && window.priority.run(window.handle))
-                    window.nextPriority = consumed + WINDOW_SAMPLES;
+                if (window.priority != null) {
+                    boolean checksOnly = consumed < window.nextPriority;
+                    if ((!checksOnly || window.extraChecks < 2) &&
+                            window.priority.run(window.handle, checksOnly)) {
+                        if (checksOnly) window.extraChecks++;
+                        else {
+                            window.nextPriority = consumed + WINDOW_SAMPLES;
+                            window.extraChecks = 0;
+                        }
+                        // Time spent on inference is not a decoder output stall.
+                        lastOutput = SystemClock.elapsedRealtime();
+                    }
+                }
                 if (!inputEnded) {
                     int index = decoder.dequeueInputBuffer(10000);
                     if (index >= 0) {
@@ -311,6 +338,55 @@ final class WhisperEngine {
         }
     }
 
+    // For targeted MP3 windows only, open a verified byte range on the
+    // same local file. Non-seekable or unusual sources use the original walk.
+    private static MediaExtractor indexedClip(Context context, android.net.Uri uri, File audio,
+            MediaExtractor original, int rate, SegmentWindow window) {
+        if (rate <= 0 || window.replay < 60L * SAMPLE_RATE) return null;
+        int samples = rate >= 32000 ? 1152 : 576;
+        long frame = (window.replay - 2L * SAMPLE_RATE) * rate / SAMPLE_RATE / samples;
+        if (frame < 1 || frame > Integer.MAX_VALUE) return null;
+        MediaExtractor range = null;
+        try (var descriptor = uri == null
+                ? android.os.ParcelFileDescriptor.open(audio, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                : context.getContentResolver().openFileDescriptor(uri, "r")) {
+            if (descriptor == null) return null;
+            var stat = android.system.Os.fstat(descriptor.getFileDescriptor());
+            if (!android.system.OsConstants.S_ISREG(stat.st_mode) || stat.st_size <= 4096) return null;
+            String key = stat.st_dev + "/" + stat.st_ino + "/" + stat.st_size + "/" + stat.st_mtime;
+            var packet = ByteBuffer.allocate(4096);
+            if (original.getSampleSize() > packet.capacity() || original.readSampleData(packet,0) < 24) return null;
+            Mp3FrameIndex.Position pos;
+            try (var stream = new android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor.dup())) {
+                pos = Mp3FrameIndex.find(stream.getChannel(),key,rate,(int)frame,
+                        java.util.Arrays.copyOf(packet.array(),24),window::checkProgress);
+            }
+            if (pos == null) return null;
+            range = new MediaExtractor();
+            range.setDataSource(descriptor.getFileDescriptor(),pos.offset(),stat.st_size-pos.offset());
+            if (range.getTrackCount() != 1) return null;
+            var format = range.getTrackFormat(0);
+            if (!"audio/mpeg".equals(format.getString(MediaFormat.KEY_MIME)) ||
+                    format.getInteger(MediaFormat.KEY_SAMPLE_RATE) != rate) return null;
+            range.selectTrack(0);
+            packet.clear();
+            if (range.getSampleTime()!=0 || range.getSampleSize()>packet.capacity() ||
+                    range.readSampleData(packet,0)<24 ||
+                    !java.util.Arrays.equals(pos.prefix(), java.util.Arrays.copyOf(packet.array(),24))) return null;
+            window.replay -= pos.samples()*SAMPLE_RATE/rate;
+            window.phase = (int)(pos.samples()*SAMPLE_RATE%rate);
+            MediaExtractor verified = range;
+            range = null;
+            return verified;
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            throw cancelled;
+        } catch (Exception unsupported) {
+            return null;
+        } finally {
+            if (range != null) range.release();
+        }
+    }
+
     // MP3 VBR seek tables can land on a different word. Walk frame headers in
     // source order and skip decoding already checkpointed PCM. Retain eight
     // seconds for decoder warm-up. Other formats use the original PCM replay.
@@ -345,6 +421,7 @@ final class WhisperEngine {
         PriorityWork priority;
         android.os.PowerManager power;
         long nextPriority;
+        int extraChecks;
         long replay;
         final float[] samples = new float[WINDOW_SAMPLES];
         final int threads;
