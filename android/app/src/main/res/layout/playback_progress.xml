@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <com.google.android.material.progressindicator.LinearProgressIndicator
     xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     style="@style/Widget.Material3Expressive.LinearProgressIndicator.Wavy"
+    app:trackThickness="8dp"
+    app:trackCornerRadius="4dp"
+    app:waveAmplitude="3dp"
+    app:wavelength="32dp"
+    app:waveAmplitudeRampProgressMin="0"
+    app:waveAmplitudeRampProgressMax="0.03"
+    app:indicatorTrackGapSize="6dp"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:importantForAccessibility="no"

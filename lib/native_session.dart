@@ -219,7 +219,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
+    // Android briefly reports inactive while a system overlay is visible.
+    // Keep an in-flight check alive until the reader actually leaves view.
+    if (lifecycle == AppLifecycleState.inactive) return;
     visible = lifecycle == AppLifecycleState.resumed;
+    if (!visible && repairs.checking) {
+      repairs.cancelCheck();
+      pinned = -1;
+    }
     if (visible && ready) {
       unawaited(refreshPalette());
       final retry = requestedPermission;
@@ -374,8 +381,9 @@ class NativeSession extends Session with WidgetsBindingObserver {
     // fresh probe is narrowing down the requested word.
     final q = repairs.active;
     if (q != null &&
-        (track.times[q.word] - q.initial).abs() > 900 &&
-        (q.attempts > 0 || track.hasPhraseNear(q.initial))) {
+        (q.buffered ||
+            (track.times[q.word] - q.initial).abs() > 900 &&
+                (q.attempts > 0 || track.hasPhraseNear(q.initial)))) {
       if (highlight.value != q.word) showWord(track, q.word);
       repairs.follow(q.word);
       return;
@@ -426,7 +434,11 @@ class NativeSession extends Session with WidgetsBindingObserver {
     highlight.value = i;
   }
 
-  Future<void> media(String action, [num value = 0]) async {
+  Future<void> media(
+    String action, [
+    num value = 0,
+    bool bufferWord = false,
+  ]) async {
     if (sound == null) return;
     if ([
       'seek',
@@ -435,6 +447,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       'stop',
       'word',
       'pause',
+      'play',
       'toggle',
     ].contains(action)) {
       repairs.cancelCheck();
@@ -450,13 +463,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
       sample = value.round();
       elapsed.reset();
       sound!['time'] = sample / 1000;
-      audioInfo({'seeking': true, if (action == 'word') 'paused': false});
+      audioInfo({'seeking': true, if (action == 'word') 'paused': bufferWord});
       animate();
     }
     final activeSound = sound;
     await platform('media', {
       'action': action,
       'value': value.round(),
+      if (bufferWord) 'bufferWord': true,
       'serial': serial,
     });
     if (action == 'stop' && activeSound == sound) {
@@ -478,8 +492,9 @@ class NativeSession extends Session with WidgetsBindingObserver {
     pinned = i;
     pinnedAt = track.times[i];
     highlight.value = i;
-    media('word', track.times[i]);
-    repairs.beginCheck(track, i);
+    final wait = repairs.acousticCheck && repairs.needsCheck(track, i);
+    media('word', track.times[i], wait);
+    repairs.beginCheck(track, i, buffered: wait);
     if (reader.flag('chrome')) {
       reader['chrome'] = false;
       announce();

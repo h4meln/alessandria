@@ -101,7 +101,7 @@ class _AppState extends State<Alessandria> {
         if (text.isNotEmpty)
           messenger?.showSnackBar(
             SnackBar(
-              content: Text(text),
+              content: Text(tr(ctx, text)),
               duration: Duration(
                 milliseconds: data.integer('duration', 4500).clamp(1500, 12000),
               ),

@@ -1,5 +1,76 @@
 part of 'main.dart';
 
+class _CheckingAudio extends StatelessWidget {
+  const _CheckingAudio(this.session, this.audio);
+  final NativeSession session;
+  final Data audio;
+  @override
+  Widget build(BuildContext context) {
+    final attempt = audio.integer('checkAttempt');
+    final waiting = audio.flag('waitingForWord');
+    final label = attempt == 0
+        ? 'Waiting for device resources'
+        : attempt == 1
+        ? 'Checking audio…'
+        : 'Finding the selected word…';
+    return Material(
+      color: colors(context).surfaceContainerHigh,
+      elevation: 3,
+      borderRadius: BorderRadius.circular(24),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.only(
+          start: 14,
+          end: 4,
+          top: 4,
+          bottom: 4,
+        ),
+        child: Row(
+          children: [
+            if (MediaQuery.sizeOf(context).width > 340)
+              // Don't run a continuous animation while the player is paused
+              // for a CPU-bound search. Show the real probe count instead.
+              SizedBox.square(
+                dimension: 32,
+                child: Center(
+                  child: attempt == 0
+                      ? const Icon(Icons.hourglass_empty)
+                      : Text(
+                          '$attempt/5',
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(color: colors(context).primary),
+                        ),
+                ),
+              ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  tr(context, label),
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ),
+            ),
+            if (waiting)
+              TextButton(
+                onPressed: session.repairs.playEstimate,
+                child: Text(tr(context, 'Play now')),
+              ),
+            IconButton(
+              tooltip: tr(context, 'Cancel'),
+              icon: const Icon(Icons.close),
+              onPressed: () {
+                session.repairs.cancelCheck();
+                session.pinned = -1;
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class ReaderOverlay extends StatelessWidget {
   const ReaderOverlay(this.s, {super.key});
   final Session s;
@@ -16,38 +87,18 @@ class ReaderOverlay extends StatelessWidget {
     final height = MediaQuery.sizeOf(context).height;
     return Stack(
       children: [
-        if (linked && !showing)
+        if (linked && !showing && s is NativeSession)
           Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: IgnorePointer(
-              child: SafeArea(
-                top: false,
-                child: ValueListenableBuilder(
-                  valueListenable: s.audio,
-                  builder: (context, a, _) => a.flag('checkingWord')
-                      ? Center(
-                          child: Material(
-                            color: colors(context).inverseSurface,
-                            shape: const StadiumBorder(),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 7,
-                              ),
-                              child: Text(
-                                tr(context, 'Checking audio…'),
-                                style: Theme.of(context).textTheme.labelMedium
-                                    ?.copyWith(
-                                      color: colors(context).onInverseSurface,
-                                    ),
-                              ),
-                            ),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: SafeArea(
+              top: false,
+              child: ValueListenableBuilder(
+                valueListenable: s.audio,
+                builder: (context, a, _) => a.flag('checkingWord')
+                    ? _CheckingAudio(s as NativeSession, a)
+                    : const SizedBox.shrink(),
               ),
             ),
           ),
@@ -159,9 +210,8 @@ class ReaderOverlay extends StatelessWidget {
                                                           .doc
                                                           ?.measuring ==
                                                       true
-                                              ? 'Measuring…'
-                                              : (page + 1).toString() +
-                                                    ' / $count',
+                                              ? '${((s as NativeSession).doc!.progress * 100).floor()}%'
+                                              : '${page + 1} / $count',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                         ),
@@ -479,6 +529,7 @@ Widget inkControls(BuildContext c, Session s) {
           ),
         ],
       ),
+      const SizedBox(height: 16),
       Row(
         children: [
           action(
@@ -562,50 +613,63 @@ Future<void> pages(BuildContext c, Session s) async {
   final marks = await s.list('marks');
   if (!c.mounted) return;
   final audio = s.reader['kind'] == 'audio';
-  final page = s.reader.integer('page'), count = s.reader.integer('count');
-  sheet(c, audio ? 'Audio bookmarks' : 'Go to page', (ctx) {
-    void jump(int p) {
-      if (audio) {
-        s.send('seek', value: p);
-      } else {
-        s.send('page', value: p);
+  final native = s is NativeSession ? s : null;
+  final doc = native?.doc;
+  if (doc != null && doc.measuring) doc.prioritizeCount = true;
+  try {
+    await sheet(c, audio ? 'Audio bookmarks' : 'Go to page', (ctx) {
+      final page = s.reader.integer('page'), count = s.reader.integer('count');
+      void jump(int p) {
+        if (audio) {
+          s.send('seek', value: p);
+        } else {
+          s.send('page', value: p);
+        }
+        Navigator.popUntil(ctx, (route) => route.isFirst);
       }
-      Navigator.popUntil(ctx, (route) => route.isFirst);
-    }
 
-    return [
-      if (!audio) ...[
-        TextFormField(
-          initialValue: (page + 1).toString(),
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            labelText: 'Page',
-            suffixText: 'of $count',
+      if (!audio && doc != null && doc.measuring) {
+        return [
+          LinearProgressIndicator(value: doc.progress),
+          const SizedBox(height: 12),
+          Text(
+            '${doc.measuredSections} / ${doc.sections.length} · ${(doc.progress * 100).floor()}%',
           ),
-          onFieldSubmitted: (v) {
-            final p = int.tryParse(v);
-            if (p != null && p > 0 && p <= count) jump(p - 1);
-          },
-        ),
-        if (count > 1)
-          Scrub(
-            page + 1,
-            1,
-            count.toDouble(),
-            count - 1,
-            (v) => jump(v.round() - 1),
+        ];
+      }
+      final currentMarks = native != null && !audio
+          ? ((native.state['marks'] as Data).keys.map(native.markPage).toList()
+              ..sort())
+          : marks;
+      return [
+        if (!audio) ...[
+          TextFormField(
+            initialValue: (page + 1).toString(),
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.go,
+            decoration: InputDecoration(
+              labelText: tr(ctx, 'Page'),
+              suffixText: '/ $count',
+            ),
+            onFieldSubmitted: (v) {
+              final p = int.tryParse(v);
+              if (p != null && p > 0 && p <= count) jump(p - 1);
+            },
           ),
-        eyebrow('Bookmarks'),
-      ],
-      if (marks.isEmpty) const Text('No bookmarks yet.'),
-      for (final m in marks)
-        tile(
-          Icons.bookmark_border,
-          audio ? clock(m) : 'Page ' + (m + 1).toString(),
-          () => jump(m),
-        ),
-    ];
-  });
+          eyebrow('Bookmarks'),
+        ],
+        if (currentMarks.isEmpty) const Text('No bookmarks yet.'),
+        for (final m in currentMarks)
+          tile(
+            Icons.bookmark_border,
+            audio ? clock(m) : 'Page ' + (m + 1).toString(),
+            () => jump(m),
+          ),
+      ];
+    }, listen: s);
+  } finally {
+    doc?.prioritizeCount = false;
+  }
 }
 
 void findInBook(BuildContext c, Session s, {bool highlights = false}) {

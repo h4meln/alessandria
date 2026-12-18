@@ -1,5 +1,38 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.10 · Word checks with a saved transcript
+
+### Cause and fix
+
+The reader in [0.4.153](https://github.com/h4meln/alessandria/tree/d35c54a) held uncertain requests while it located a phrase. It ranked manual corrections first, then located speech, then saved transcription. Version 0.6.9 could accept an old timestamp before checking the recording. Even when the audio search succeeded, a group of nearby transcript times could veto its result.
+
+The new compact path prepares an uncertain seek silently and keeps the selected word visible. A new search keeps the nearest heard words on both sides of the target across attempts. It uses up to five clips and waits up to 75 seconds, with a final ten seconds for a pending merge. A manual correction or a word already confirmed in a located phrase can play immediately. Play now overrides a pending check. Cancellation or a failed check leaves the player paused.
+
+A located clip needs at least twelve corroborated cues. Playback requires the requested word or a narrow gap bracketed by measurements and six nearby supported words. A short gap still has an estimated time. When six or more overlapping measurements establish a clock conflict, the reader excludes nearby weak timestamps from the working timeline and estimates the gaps until rolling matches arrive. This leaves the saved transcript and manual edits intact. Without this step a development build started correctly but then skipped 151 words in both test passages.
+
+### Live validation
+
+A separate release-mode probe used the app's Android MediaPlayer, reader and recognition code. The private fixture was the Italian Dune EPUB with 201,665 words and the 20.5-hour MP3. The Android 16 x86_64 emulator had two cores and 1.93 GiB RAM. It received a critical memory trim while a separate process held memory for up to 200 seconds. Whisper tiny Q5_1 ran on one CPU thread during playback. CavaAlign v1 int8 used ONNX Runtime Android 1.32 with a single CPU thread. The optional large Italian pack was absent.
+
+The [probe instructions](../tools/live_reader/README.md) describe the deliberately misdated transcript. The reference came from separate offline Italian wav2vec2 int8 inference on a Windows i7-9750H with ONNX Runtime CPU 1.31.1 and two threads. The emulator had no access to the reference. The figures compare the Android player clock with model-estimated speech onsets. They exclude speaker latency and have no human timing labels.
+
+| Double tap by word ordinal | Initial clock error | Time to confirmed playback | Corrected error | Pages followed |
+| --- | ---: | ---: | ---: | --- |
+| 14256, reported passage | −60.352 s | 25.425 s | −32 ms | 351–355 |
+| 8753 | −61.112 s | 8.769 s | −52 ms | 220–224 |
+
+The reader dispatched both taps within the first millisecond after gesture recognition. Android acknowledged silent preparation in 51 and 42 ms. The times in the table end at the first rendered frame after the corrected playback acknowledgment. A first check can be slow, especially during layout and transcription. These waits describe deliberately incorrect saved positions on this emulator.
+
+In the first 52 seconds after the first jump, the reader logged 144 highlight changes. The largest step between consecutive logged words was two. During the 65 seconds after the second jump, all 167 highlights advanced in single-word steps. Of these two sequences, 131 and 158 observations had independent references. Median absolute differences between the reference and the player clock at the highlight change were 89 and 80 ms. The 95th percentiles were 191 and 184 ms. Outliers reached 807 and 993 ms.
+
+For a separate hands-off check, the probe moved the player to 7,180 seconds without selecting a word. The old clock initially showed pages 447 and 448. The first request deferred under memory pressure. The first measured highlight within two seconds of the reference arrived 16.885 seconds after the seek. Playback continued and the highlight moved back to page 444. It then followed pages 444 through 447 in order. From that measured recovery onward, the median absolute difference at highlight change was 77 ms across 121 observations with independent references.
+
+The probe ran for 225 seconds from first play, with 496 highlight changes and zero off-page samples. That last count only measures whether a highlighted word was visible. The player can still be in the wrong passage before a correction. The app peaked at 314 MiB proportional set size and available memory fell to 295 MiB. The transcription checkpoint reached 40 seconds. This test exercises an active transcription worker with simulated stale data, and does not establish real-time transcription speed or accuracy across the whole book. The physical Xiaomi was unavailable.
+
+### Reading layout
+
+The reported Halleck sentence ended at the boundary of an internal section. Pagination now moves complete lines to a very short final page where possible. A local check of the private EPUB across 36 combinations of width, height and type size preserved the text in order and left at least ten words on the page containing the target. Go to page prioritizes the count and displays progress until the layout completes. The audio control combines Flutter's Material slider handle with the Google Material 3 Expressive wavy progress indicator on Android.
+
 ## Flutter 0.6.9 karaoke checks
 
 ### Why a far tap missed

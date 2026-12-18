@@ -163,6 +163,14 @@ final class ReaderSession {
                         if(ready){player.pause();if(!seeking)playbackPosition=player.getCurrentPosition();}
                         running=false;save();break;
                     case "seek":seek(value);break;
+                    case "cue":
+                        // Seek immediately, but never start reading an unrelated
+                        // passage while the requested word is being located.
+                        wantPlay=false;
+                        if(ready && running)player.pause();
+                        running=false;
+                        seek(value);
+                        break;
                     case "word":
                         seek(value);
                         if(!running)play();

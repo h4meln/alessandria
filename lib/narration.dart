@@ -170,14 +170,20 @@ class Narration {
   // same phrase needs no extra round trip through the recognizer.
   bool timedWord(int i, {int minimumRank = 2}) {
     if (i < 0 || i >= times.length) return false;
+    // Older imports carry machine-generated passage anchors. Keep those
+    // stable during local refinements, but require a real located phrase
+    // when the caller asks for acoustic confirmation.
     bool measured(int j) =>
-        rank[j] >= minimumRank || _fixedOffsets.contains(starts[j]);
+        rank[j] >= minimumRank ||
+        (minimumRank < 9 && _fixedOffsets.contains(starts[j]));
     if (measured(i)) return true;
     int a = i, b = i;
     while (a > 0 && i - a < 3 && !measured(a)) a--;
     while (b + 1 < times.length && b - i < 3 && !measured(b)) b++;
     return measured(a) && measured(b) && times[b] - times[a] <= 1800;
   }
+
+  bool protectedWord(int i) => rank[i] == 10;
 
   final _fixedOffsets = <int>{};
 
@@ -397,12 +403,14 @@ class Narration {
       return shift;
     }
 
-    void cue(Map c, int priority, [int shift = 0]) {
+    void cue(Map c, int priority, [int shift = 0, bool located = false]) {
       if (c['offset'] is! num || c['start'] is! num) return;
       int off = (c['offset'] as num).toInt() + shift;
       final i = floorIndex(count, (j) => starts[j] <= off);
       if (i < 0 || ends[i] <= off || (shift != 0 && starts[i] != off)) return;
-      if (priority != 10 && sequential.length >= 3) {
+      // A fresh, independently located passage can disprove the saved
+      // transcript. Ordinary repairs must still pass the neighbourhood test.
+      if (!located && priority != 10 && sequential.length >= 3) {
         final at = floorIndex(sequential.length, (j) => sequential[j] < i) + 1;
         final start = _ms(c['start']);
         final end = math.max(start, _ms(c['end']));
@@ -700,6 +708,7 @@ class Narration {
     // Keep playback-clock, acoustic and manual corrections ahead of file
     // extraction and give a fresh correction priority within its class.
 
+    final conflicts = <(int, int)>[];
     for (int w = windows.length - 1; w >= 0; w--) {
       final window = windows[w];
       final heard = window['decodedWords'];
@@ -715,12 +724,18 @@ class Narration {
           acoustic: true,
         );
       }
+      final located =
+          window['audioLocated'] == true &&
+          window['recovered'] == true &&
+          (window['cues'] as List).length >= 12;
+      final shiftsMs = <int>[];
+      int firstHit = count, lastHit = -1;
       for (final c in window['cues'] ?? []) {
         cue(
           c,
           window['fillOnly'] == true
               ? 2
-              : window['located'] == true
+              : located || window['located'] == true
               ? 9
               : window['ctc'] == true
               ? (c['acousticRefined'] == true ? 8 : 7)
@@ -728,7 +743,36 @@ class Narration {
               ? 6
               : 5,
           shifts[w],
+          located,
         );
+        if (!located || c['offset'] is! int || c['start'] is! num) continue;
+        final off = (c['offset'] as int) + shifts[w];
+        final i = floorIndex(count, (j) => starts[j] <= off);
+        final old = original[i];
+        if (old == null ||
+            starts[i] != off ||
+            rank[i] != 9 ||
+            times[i] != _ms(c['start']))
+          continue;
+        firstHit = math.min(firstHit, i);
+        lastHit = math.max(lastHit, i);
+        shiftsMs.add(times[i] - old.$1);
+      }
+      // A stale transcript resumes as soon as its timestamps overtake
+      // the new clock. Sorting alone can squeeze a page into a fraction
+      // of a second. Only mask a local stretch if multiple independent
+      // words contradict that clock in the same direction.
+      if (shiftsMs.length >= 6) {
+        shiftsMs.sort();
+        final delta = shiftsMs[shiftsMs.length ~/ 2];
+        if (delta.abs() > 4000 &&
+            shiftsMs.where((v) => v * delta.sign > 3000).length >= 6) {
+          final margin = (delta.abs() ~/ 120).clamp(128, 1024);
+          conflicts.add((
+            math.max(0, firstHit - margin),
+            math.min(count - 1, lastHit + margin),
+          ));
+        }
       }
     }
     for (final p in link['passages'] ?? []) {
@@ -801,6 +845,13 @@ class Narration {
           }
           if (end - start >= 450) breaks++;
         }
+      }
+    }
+    // Keep source data intact. Rebuild the uncertain stretch as estimates
+    // until rolling speech checks supply a better clock.
+    for (final (first, last) in conflicts) {
+      for (int i = first; i <= last; i++) {
+        if (rank[i] < 9) rank[i] = 0;
       }
     }
     // Enforce chronological order, dropping weaker outliers first. Fill

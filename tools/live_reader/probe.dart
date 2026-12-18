@@ -115,6 +115,12 @@ class LiveProbe extends NativeSession {
       if (compact) {
         await pack.copy('${Directory(root).parent.path}/cavaalign-v1.onnx');
       }
+      // Optional synthetic saved ASR with deliberately inaccurate times.
+      // Keep the independent reference entirely outside the test device.
+      final saved = File('$dir/shifted-transcript.json');
+      final oldRows = !synthetic && await saved.exists()
+          ? jsonDecode(await saved.readAsString()) as List
+          : const [];
       final textId = uniqueId();
       final state = {
         'last': textId,
@@ -145,6 +151,7 @@ class LiveProbe extends NativeSession {
       await File('$root/$run.record').writeAsString(
         jsonEncode({
           'ebookLink': {'bookId': textId},
+          if (oldRows.isNotEmpty) 'continuousTranscript': oldRows,
         }),
       );
       log('bootstrap', {
@@ -152,6 +159,7 @@ class LiveProbe extends NativeSession {
         'id': run,
         'compact': compact,
         'targets': wordTargets.length,
+        'seedRows': oldRows.length,
       });
       return root;
     }
@@ -170,6 +178,7 @@ class LiveProbe extends NativeSession {
       target = args['value'];
       log('dispatch', {
         'delay': now - secondUp,
+        'buffered': args['bufferWord'] == true,
         'dest': target,
         'wanted': expected,
         'serial': awaiting,
@@ -418,7 +427,7 @@ class LiveProbe extends NativeSession {
           longSeeks && age >= 140000 ||
           age >= 600000 ||
           age >= 130000 && firstMeasured > 0 && age - firstMeasured > 35000 ||
-          age > 10000 && audio.value.flag('paused')) {
+          age > 10000 && audio.value.flag('paused') && !repairs.checking) {
         done = true;
         timer.cancel();
         log('end', {'frames': frames, 'misses': misses, 'taps': taps});

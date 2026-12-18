@@ -168,7 +168,8 @@ public final class MainActivity extends FlutterActivity {
                 }
                 if ("word".equals(control))
                     yieldUntil = android.os.SystemClock.elapsedRealtime()+240;
-                session.command(arg(call,"action"),number(call,"value").longValue(),number(call,"serial").longValue());
+                session.command("word".equals(control) && Boolean.TRUE.equals(call.argument("bufferWord")) ? "cue" : control,
+                    number(call,"value").longValue(),number(call,"serial").longValue());
                 reply.success(null);return;
             case "resetTime":getSharedPreferences("audio",0).edit().remove(id).apply();reply.success(null);return;
             case "version":reply.success(BuildConfig.VERSION_NAME);return;
@@ -247,8 +248,12 @@ public final class MainActivity extends FlutterActivity {
                 if (w.batteryPaused() || info.lowMemory || info.availMem < info.threshold + (88L << 20) ||
                         getSystemService(android.os.PowerManager.class).getCurrentThermalStatus() >=
                         android.os.PowerManager.THERMAL_STATUS_MODERATE) return "";
+                boolean interactive = Boolean.TRUE.equals(call.argument("interactive"));
                 try {
                     checkProbe(revision);
+                    // Word checks unblock a user gesture. Keep this single
+                    // worker below the playback thread and restore it after.
+                    if (interactive) android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
                     yieldToPlayback();
                     int seconds = Boolean.TRUE.equals(call.argument("shortProbe")) ? 14 : 24;
                     var pcm = WhisperEngine.extractCtcClip(this, source(src), number(call,"center").doubleValue(),
@@ -264,6 +269,8 @@ public final class MainActivity extends FlutterActivity {
                 } catch (java.lang.reflect.InvocationTargetException err) {
                     if (!(err.getCause() instanceof java.util.concurrent.CancellationException)) throw err;
                     return java.util.Collections.emptyList();
+                } finally {
+                    if (interactive) android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
                 }
             }
             case "ctc":

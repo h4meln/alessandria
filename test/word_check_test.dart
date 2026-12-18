@@ -1,4 +1,6 @@
-import 'package:alessandria/documents.dart' show Section;
+import 'package:alessandria/documents.dart'
+    show Section, BookParagraph, ParagraphFormat;
+import 'package:flutter/widgets.dart' show TextStyle, Size;
 import 'package:alessandria/main.dart';
 import 'package:alessandria/narration.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +33,7 @@ void main() {
       'repairWindows': [
         if (first != null)
           {
+            'located': true,
             'cues': [
               for (int i = first; i < first + 16; i++)
                 {
@@ -111,6 +114,8 @@ void main() {
       s.audioInfo({'seeking': false});
       s.timing = clock(594, 279000);
       s.highlight.value = -1;
+      check.center = 280000;
+      check.waiting = true;
       s.repairs.reconcile(s.timing!, check);
       expect(s.reader['page'], 1);
       expect(s.highlight.value, 600);
@@ -143,6 +148,131 @@ void main() {
     expect(s.repairs.checking, isFalse);
     s.repairs.reconcile(confirmed, check);
     expect(s.commands, hasLength(2));
+  });
+
+  test(
+    'a located phrase outranks stale ASR while manual corrections stay fixed',
+    () {
+      final old = [
+        {
+          'words': [
+            for (int i = 380; i < 820; i++)
+              {
+                'text': text.substring(i * 9, i * 9 + 8),
+                'start': i * .4,
+                'end': i * .4 + .35,
+              },
+          ],
+        },
+      ];
+      Narration withConfirmation(bool confirmed) => Narration.build(
+        [text],
+        480000,
+        old,
+        {
+          // The legacy importer also stored automatic matches as passages.
+          'passages': [
+            {
+              'offset': 599 * 9,
+              'text': text.substring(599 * 9, 603 * 9),
+              'start': 239.6,
+              'anchors': [
+                [9, 240.0, 240.35],
+              ],
+            },
+          ],
+          'spokenWordCorrections': [
+            {'offset': 603 * 9, 'start': 301.23},
+          ],
+          if (confirmed)
+            'repairWindows': [
+              {
+                'recovered': true,
+                'audioLocated': true,
+                'cues': [
+                  for (int i = 591; i <= 612; i++)
+                    {
+                      'word': text.substring(i * 9, i * 9 + 8),
+                      'offset': i * 9,
+                      'start': i * .4 + 60,
+                    },
+                ],
+              },
+            ],
+        },
+        [],
+      );
+      final initial = withConfirmation(false);
+      expect(initial.rank[600], 4);
+      expect(initial.times[600], 240000);
+      final s = session()..timing = initial;
+      s.seekWord(0, 600 * 9);
+      final pending = s.repairs.active!;
+      expect(s.commands.single['bufferWord'], true);
+      s.audioInfo({'seeking': false});
+      s.repairs.reconcile(initial, null);
+      expect(s.repairs.checking, isTrue);
+      final located = withConfirmation(true);
+      expect(located.rank[600], 9);
+      expect(located.times[600], 300000);
+      expect(located.times[603], 301230);
+      expect(located.rank[603], 10);
+      // The old clock catches up 150 words later. Never race through
+      // those words on leaving the last matched syllable.
+      expect(located.rank[765], 0);
+      expect(located.at(located.times[612] + 3000), inInclusiveRange(613, 632));
+      pending.center = 300000;
+      pending.waiting = true;
+      s.timing = located;
+      s.repairs.reconcile(located, pending);
+      expect(s.commands.last['value'], 300000);
+      expect(s.commands.last.containsKey('bufferWord'), isFalse);
+      expect(s.repairs.checking, isFalse);
+    },
+  );
+
+  test('a missed window continues past the last heard passage', () {
+    final index = clock();
+    final pending = WordCheck(600, 180000, 1, buffered: true)
+      ..lower = (480, 184000)
+      ..projection = 225000;
+    expect(pending.advance(index, 480000), isTrue);
+    expect(pending.fullWindow, isTrue);
+    expect(pending.advance(index, 480000), isTrue);
+    expect(pending.center, 235000);
+  });
+
+  test('playing the estimate cancels buffering and unblocks playback', () {
+    final s = session();
+    s.seekWord(0, 600 * 9);
+    expect(s.audio.value.flag('waitingForWord'), isTrue);
+    s.repairs.playEstimate();
+    expect(s.commands.length, 2);
+    expect(s.commands.last.containsKey('bufferWord'), isFalse);
+    expect(s.audio.value.flag('waitingForWord'), isFalse);
+  });
+
+  testWidgets('a section ending in a single word keeps neighbouring lines', (
+    t,
+  ) async {
+    final sample = List.generate(11, (i) => 'line$i').join('\n');
+    final section = Section(
+      sample,
+      paragraphs: [BookParagraph(0, sample.length, const ParagraphFormat())],
+    );
+    final p = paginate(
+      section,
+      0,
+      const Size(240, 202),
+      const TextStyle(fontSize: 20, height: 1),
+    );
+    expect(p.length, 2);
+    expect(p.first.end, p.last.start);
+    expect(p.last.end, sample.length);
+    expect(
+      sample.substring(p.last.start).split('\n').length,
+      greaterThanOrEqualTo(3),
+    );
   });
 
   test('a measured word needs just the original seek', () {

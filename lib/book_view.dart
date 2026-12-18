@@ -35,6 +35,9 @@ class ReaderDocument {
     }),
   );
   bool measuring = false;
+  int measuredSections = 0;
+  bool prioritizeCount = false;
+  double get progress => measuredSections / math.max(1, sections.length);
   List<Leaf> Function(int)? measure;
   // A provisional leaf represents a whole section. If playback arrives
   // before the background layout pass, resolve the exact fragment now.
@@ -705,6 +708,48 @@ List<Leaf> paginate(Section section, int number, Size size, TextStyle style) {
         }
       }
     }
+    // Long EPUB chapters are split into storage sections. Do not leave a
+    // single trailing word on an otherwise empty leaf at a section boundary.
+    // Reuse measured line edges so annotation and narration offsets stay put.
+    if (result.isNotEmpty && section.paragraphs.isNotEmpty) {
+      final last = painter._runs.last;
+      final bottom = last.origin.dy + last.painter.height;
+      final prior = result.last;
+      if (bottom - top < size.height * .22 &&
+          top - prior.top > size.height * .65 &&
+          !section.paragraphs.last.format.verse &&
+          section.paragraphs.last.format.align != 'right') {
+        int split = start;
+        double edge = top;
+        for (int j = painter._runs.length - 1; j >= 0; j--) {
+          final run = painter._runs[j];
+          if (run.origin.dy + run.painter.height < top - size.height * .45 ||
+              section.paragraphs[j].format.verse)
+            break;
+          for (final line in run.painter.computeLineMetrics().reversed) {
+            final y = run.origin.dy + line.baseline - line.ascent;
+            if (y >= edge ||
+                bottom - y > size.height ||
+                y - prior.top < size.height * .45)
+              continue;
+            final p = line.lineNumber == 0
+                ? run.start
+                : run.position(Offset(run.origin.dx, y + line.ascent / 2));
+            if (p > prior.start && p < split) {
+              edge = y;
+              split = p;
+            }
+            if (bottom - edge >= size.height * .32) break;
+          }
+          if (bottom - edge >= size.height * .32) break;
+        }
+        if (split < start) {
+          result.last = Leaf(number, prior.start, split, prior.top, edge);
+          start = split;
+          top = edge;
+        }
+      }
+    }
     result.add(Leaf(number, start, section.text.length, top));
     return result;
   } finally {
@@ -763,6 +808,7 @@ class _BookViewState extends State<BookView> {
       ) {
         layout(j);
       }
+      doc.measuredSections = 0;
       doc.measuring = true;
       doc.measure = layout;
       doc.pages = [
@@ -781,15 +827,23 @@ class _BookViewState extends State<BookView> {
       } else {
         pages.add(Leaf(i));
       }
-      if (budget.elapsedMilliseconds >= 6) {
-        if (s.speech.book != null && s.linked)
-          await Future<void>.delayed(const Duration(milliseconds: 40));
+      if (doc.measuring) {
+        final before = (doc.progress * 20).floor();
+        doc.measuredSections = i + 1;
+        if ((doc.progress * 20).floor() != before && s.reader.flag('chrome')) {
+          s.announce();
+        }
+      }
+      if (budget.elapsedMilliseconds >= (doc.prioritizeCount ? 10 : 6)) {
+        if (s.speech.book != null && s.linked && !doc.prioritizeCount)
+          await Future<void>.delayed(const Duration(milliseconds: 12));
         await WidgetsBinding.instance.endOfFrame;
         budget.reset();
       }
     }
     if (!mounted || doc.closed || serial != id) return;
     doc.measuring = false;
+    doc.prioritizeCount = false;
     doc.measure = null;
     doc.pages = pages;
     final offset = s.current!.integer('pageOffset');

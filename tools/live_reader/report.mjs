@@ -61,6 +61,8 @@ for (const name of all) {
   }
   const taps=select('tap').filter(e=>e.busy);
   const acks=select('ack').filter(e=>e.busy);
+  const dispatched=select('dispatch').filter(e=>e.busy);
+  const seeded=select('bootstrap')[0]?.seedRows ?? 0;
   const transitions=frames.filter((e,i)=>i===0||frames[i-1].page!==e.page);
   const markers=select('dispatch').concat(select('review')).map(clock);
   const gaps=frames.flatMap((e,i)=>{
@@ -77,9 +79,22 @@ for (const name of all) {
     const steps = events.filter(e=>e.wall >= tap.wall && e.wall < stop);
     const correction = steps.find(e=>e.event==='correction' && e.wanted===tap.wanted);
     const onset = reference.get(tap.wanted);
+    const buffered = steps.some(e=>e.event==='dispatch' && e.buffered);
+    const resumed = steps.find(e=>e.event==='correctionAck' && e.wanted===tap.wanted && !e.paused);
+    const safelyStarted = !!(correction && resumed && resumed.verified && resumed.onPage &&
+      resumed.word === tap.wanted && Math.abs(resumed.received - correction.dest) <= 100);
+    // A correct seek can still jump back to an old clock at the end of
+    // the matched clip. Stop scoring at the next deliberate navigation.
+    const until = steps.find(e=>e.event==='scrub' || e.event==='review')?.wall ?? stop;
+    const rolling = resumed ? frames.filter(e=>e.wall >= resumed.wall && e.wall < until) : [];
+    const moves = rolling.slice(1).map((e,j)=>Math.abs(e.word-rolling[j].word));
     const arrival = steps.find(e=>e.event==='word' && e.word===tap.wanted &&
       e.wall >= (correction ?? tap).wall && e.verified && e.onPage && e.page===e.expectedPage);
     return {ordinal:tap.wanted, initiallyMeasured:tap.verified,
+      ...(buffered ? {buffered:true, verifiedPlayback:safelyStarted,
+        timeToPlaybackMs:resumed ? resumed.wall-tap.wall : null,
+        followingHighlights:rolling.length, largestWordStep:stats(moves)?.max ?? null,
+        followingPages:rolling.filter((e,j)=>!j || e.page!==rolling[j-1].page).map(e=>e.page)} : {}),
       firstErrorMs:onset==null?null:tap.dest-onset,
       correctedAfterMs:correction?correction.wall-tap.wall:null,
       finalErrorMs:onset==null?null:(correction??tap).dest-onset,
@@ -109,14 +124,16 @@ for (const name of all) {
     ...(scrubChecks.length ? {scrubChecks} : {}),
     observedMillis:(end??events.at(-1))?.wall-start?.wall,
     recognizedSeconds:Math.max(...events.map(e=>e.through)),segments:Math.max(...events.map(e=>e.segments)),
-    firstRecognizedAtMs:events.find(e=>e.segments>0)?.wall,firstVerifiedAtMs:firstWord?.wall,
+    ...(seeded ? {seededRows:seeded} : {}),
+    firstRecognizedAtMs:events.find(e=>seeded ? e.through > 0 : e.segments>0)?.wall,firstVerifiedAtMs:firstWord?.wall,
     memoryMiB:{available:stats(samples.map(e=>e.available),1024),pss:stats(samples.map(e=>e.pss),1024),swap:stats(samples.map(e=>e.swap),1024)},
     acousticWindows:select('acoustic').filter(e=>e.cues>0).length,
     acousticLatencyMs:stats(select('acoustic').filter(e=>e.cues>0).map(e=>e.elapsed)),
     frames:frames.length,verified:frames.filter(e=>e.verified).length,offPage:frames.filter(e=>!e.onPage||e.page!==e.expectedPage).length,
     pages:transitions.map(e=>e.page),frameGapMs:stats(gaps),
     attempts:taps.length,dispatchMs:latency('dispatch'),postFrameMs:latency('paint'),ackMs:latency('ack'),
-    badAck:acks.filter(e=>e.paused||Math.abs(e.dest-e.ms)>100||e.word!==e.wanted).length,
+    badAck:acks.filter((e,i)=>e.paused!==!!dispatched[i]?.buffered ||
+      Math.abs(e.dest-e.ms)>100||e.word!==e.wanted).length,
     verifiedTaps:taps.filter(e=>e.verified).length,
     ...(events.some(e=>e.event==='bootstrap'&&e.targets>0)||select('correction').length?{wordChecks}:{}),
     referenceErrorMs:stats(frames.filter(e=>e.reference!=null).map(e=>Math.abs(e.time-e.reference))),

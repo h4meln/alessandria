@@ -203,9 +203,14 @@ class _TransportState extends State<Transport> {
             SliderTheme(
               data: _hasWave(s)
                   ? SliderTheme.of(c).copyWith(
-                      trackHeight: 0,
+                      // Keep the Material 3 handle, semantics and tap target.
+                      // The Google wavy progress indicator supplies the track.
+                      trackHeight: 8,
+                      thumbShape: const HandleThumbShape(),
+                      thumbSize: const WidgetStatePropertyAll(Size(4, 44)),
                       activeTrackColor: Colors.transparent,
                       inactiveTrackColor: Colors.transparent,
+                      secondaryActiveTrackColor: Colors.transparent,
                       thumbColor: colors(c).primary,
                       padding: const EdgeInsets.symmetric(horizontal: 20),
                     )
@@ -668,7 +673,7 @@ class _PlaybackWaveState extends State<_PlaybackWave> {
     refresh();
     return ExcludeSemantics(
       child: SizedBox(
-        height: 16,
+        height: 20,
         width: double.infinity,
         child: AndroidView(
           viewType: 'alessandria/wave',

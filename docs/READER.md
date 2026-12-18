@@ -22,11 +22,13 @@ With automatic transcription on, the reader requests short clips ahead of playba
 
 ### What happens when you double-tap
 
-The reader seeks immediately to the available timestamp. An uncertain destination can start in the wrong passage. **Checking audio…** means the reader is trying to locate the selected word in the recording. Keep automatic transcription enabled. With forced alignment enabled, this check can also run after transcription finishes.
+The selected word lights up immediately. Keep automatic transcription enabled for audio checks. With **Forced alignment** enabled, a manual correction or a word already confirmed in a located passage plays directly. For an uncertain word, the player prepares the estimated position and waits there silently. A stored transcript can be wrong even when it contains the exact words.
 
-A confirmed phrase can move playback back to the requested word once if the original estimate missed it by more than 900 ms. Selecting another word, pausing, moving the audio slider or manually changing pages cancels the previous check. If recognition cannot verify the passage in time, estimates retain the dotted underline. A file with skipped, repeated or differently worded passages may never provide an unambiguous match.
+The reader checks up to five short clips. The counter shows the current attempt. It can move forward or backward through the recording to find your phrase. When the evidence matches, playback starts at the corrected word. A short gap between measured words can still have an estimated time, shown with a dotted underline. **Play now** skips the wait and plays the current estimate. **Cancel** ends the check. A new tap or manual navigation also cancels it.
 
-During ordinary listening, the reader follows the playing audio. Recognition can change the page and highlight without rewinding playback. The compact model checks the passage again when nearby matches disappear and periodically as the recording progresses. The speed of a first check depends on the phone and recording.
+If the check fails, playback stays paused and a message explains what happened. Repeated or omitted passages can prevent a match. When the device is short of memory, the reader can wait for resources and retry. A new search can take several seconds or longer.
+
+With forced alignment off, playback starts at the available timestamp. During transcription, a verified phrase can correct a missed estimate by more than 900 ms. During ordinary listening the reader can move the page and highlight to the recognized passage without rewinding the recording. The compact model checks again as the recording progresses, even after transcription finishes.
 
 ### Optional forced alignment
 
