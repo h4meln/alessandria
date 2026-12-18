@@ -96,6 +96,40 @@ final class ReaderSession {
         release();signal();
         main.post(()->{if(owner!=null)owner.emit("error",message);});
     }
+    private void setPlaybackSource(MediaPlayer mp, Uri uri) throws java.io.IOException {
+        // Probe the same descriptor the player will use. Positional reads
+        // leave its cursor untouched, including for slices from a provider.
+        if ("file".equals(uri.getScheme()) || "content".equals(uri.getScheme())) {
+            try (var asset = app.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                if (asset != null) {
+                    var fd = asset.getFileDescriptor();
+                    long start = asset.getStartOffset();
+                    long size = asset.getLength();
+                    Mp3FrameIndex.AudioRange range = null;
+                    try {
+                        range = Mp3FrameIndex.linearAudio(size, (dst, offset) -> {
+                            try {
+                                return android.system.Os.pread(fd, dst, 0, dst.length, start + offset);
+                            } catch (android.system.ErrnoException e) {
+                                throw new java.io.IOException(e);
+                            }
+                        });
+                    } catch (java.io.IOException ignored) {
+                        // Pipes and some document providers lack random access.
+                    }
+                    if (range != null) {
+                        mp.setDataSource(fd, start + range.offset(), range.length());
+                    } else if (asset.getDeclaredLength() < 0) {
+                        mp.setDataSource(fd);
+                    } else {
+                        mp.setDataSource(fd, start, size);
+                    }
+                    return;
+                }
+            }
+        }
+        mp.setDataSource(app, uri);
+    }
     void prepare(String key, String title, Uri uri,long initial,double rate){
         worker.post(()->{
             if(key.equals(id)&&player!=null){serial=0;signal();return;}
@@ -128,7 +162,7 @@ final class ReaderSession {
                     if(mp!=player || seeking)return;
                     running=wantPlay=false;playbackPosition=playbackDuration;save();notifyPlayer();
                 });
-                p.setDataSource(app,uri);
+                setPlaybackSource(p, uri);
                 p.prepareAsync();
                 signal();
             }catch(Exception e){failure("Could not open audiobook. Check file access.");}

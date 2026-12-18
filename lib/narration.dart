@@ -488,6 +488,36 @@ class Narration {
           String printed = '';
           for (int i = next - 1; i >= math.max(cursor, next - 3); i--) {
             printed = _key(text.substring(starts[i], ends[i])) + printed;
+            // In Italian speech an elided article and a verb can be
+            // decoded as two words with the article's vowel restored.
+            // Accept only an explicit apostrophe in the print edition,
+            // a matching stem, and the complete following word. The
+            // caller also checks two exact neighbours after the gap.
+            if (i == next - 1 && j == missed.length - 2) {
+              final written = text.substring(starts[i], ends[i]);
+              final mark = written.indexOf(RegExp("['’]"));
+              if (mark > 0) {
+                final stem = _key(written.substring(0, mark));
+                final tail = _key(written.substring(mark + 1));
+                if (const {
+                      'l',
+                      'dell',
+                      'all',
+                      'nell',
+                      'dall',
+                      'sull',
+                    }.contains(stem) &&
+                    tail.length >= 4 &&
+                    'aeiou'.contains(tail[0]) &&
+                    (part.$1 == '${stem}a' || part.$1 == '${stem}o') &&
+                    missed.last.$1 == tail &&
+                    missed.last.$2 > part.$2 &&
+                    missed.last.$2 - part.$3 <= 180) {
+                  record(i, part.$2, 3, missed.last.$3);
+                  return;
+                }
+              }
+            }
             if (printed.length > spoken.length) break;
             if (printed.length != spoken.length) continue;
             // Accept a single internal spelling difference only in a
@@ -547,6 +577,45 @@ class Narration {
             : math.max(0, tokens.length - 6);
         for (int j = 0; j < ready; j++) {
           final (key, t, priority, end, spelling) = tokens[j];
+          // A split in a long word can lose a doubled consonant. Match
+          // only inside the current phrase and require both full pieces.
+          // Keep the observed onset of the first token, never the second.
+          if (missed.isNotEmpty &&
+              priority >= 3 &&
+              spelling.length >= 4 &&
+              end > t &&
+              cursor >= 0 &&
+              t - lastTime < 2200) {
+            final piece = missed.last;
+            if (piece.$1.length >= 4 &&
+                piece.$2 > lastTime &&
+                t >= piece.$2 &&
+                (t - piece.$3).abs() <= 180) {
+              final joined = piece.$1 + spelling;
+              if (joined.length >= 11 && joined.length <= 40) {
+                for (int p = cursor; p < math.min(count, cursor + 3); p++) {
+                  final printed = _key(text.substring(starts[p], ends[p]));
+                  if (printed.length != joined.length + 1) continue;
+                  int at = 0;
+                  while (at < joined.length && joined[at] == printed[at]) {
+                    at++;
+                  }
+                  if (at < 2 ||
+                      at >= joined.length ||
+                      printed[at] != printed[at - 1] ||
+                      !'bcdfghjklmnpqrstvwxyz'.contains(printed[at]) ||
+                      printed.substring(at + 1) != joined.substring(at))
+                    continue;
+                  record(p, piece.$2, 3, end);
+                  missed.clear();
+                  cursor = p + 1;
+                  lastTime = t;
+                  break;
+                }
+                if (missed.isEmpty) continue;
+              }
+            }
+          }
           // A title, publisher credit or recognition error is not evidence
           // for a jump across chapters. Anchor each clip near the audio
           // clock, then follow its accepted words in reading order.

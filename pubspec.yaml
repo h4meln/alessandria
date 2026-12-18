@@ -1,7 +1,7 @@
 name: alessandria
 description: Local books, comics and narrated reading for Android.
 publish_to: none
-version: 0.6.13+201
+version: 0.6.14+202
 environment:
   sdk: ^3.14.0
 dependencies:

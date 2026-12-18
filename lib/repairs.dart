@@ -44,13 +44,17 @@ class WordCheck {
   // An interpolated word at the exact centre can be in a different sentence.
   void heardPhrase(Narration old, Narration now) {
     final points = now.evidence;
+    final radius = fullWindow ? 12000 : 8000;
     var k =
-        floorIndex(points.length, (j) => now.times[points[j]] < center - 8000) +
+        floorIndex(
+          points.length,
+          (j) => now.times[points[j]] < center - radius,
+        ) +
         1;
     int nearest = -1;
     for (; k < points.length; k++) {
       final i = points[k], time = now.times[i];
-      if (time > center + 8000) break;
+      if (time > center + radius) break;
       if (now.rank[i] < 3) continue;
       if (i < word && (lower == null || i > lower!.$1)) lower = (i, time);
       if (i > word && (upper == null || i < upper!.$1)) upper = (i, time);
@@ -112,6 +116,22 @@ class WordCheck {
         (revised - center).abs() < 12000 ||
         attempts >= 2 ||
         (buffered && heard != null && (word - heard.$1).abs() < 250);
+    // A cold 16-second sample can contain only credits, abbreviations or
+    // music. Search the adjacent 24-second windows in both directions
+    // before repeating it. A probe never changes the playback position.
+    if (buffered &&
+        heard == null &&
+        (revised - initial).abs() < 4500 &&
+        !track.hasPhraseNear(center, minimumRank: 3)) {
+      fullWindow = true;
+      for (final step in [20000, -20000, 40000, -40000]) {
+        final next = (initial + step).clamp(0, duration);
+        if (!visited.contains(next ~/ 4000)) {
+          center = next;
+          return true;
+        }
+      }
+    }
     if ((revised - center).abs() >= 4500) {
       center = revised;
     } else {
@@ -177,15 +197,35 @@ class LocalRepairs {
     // A phrase can contain a few poorly pronounced or hyphenated words.
     // Bridge only an interior gap in measured speech. This never changes
     // the confidence of the words, or the stricter check for a direct tap.
+    // For fast narration, an eight-word name or dialogue exchange can
+    // be shorter than a six-word phrase. Require short consecutive runs
+    // on BOTH sides before following through this larger word count.
+    // These words remain estimates and never qualify for instant seeks.
+    final limit = compact ? 7 : 9;
     int a = i, b = i;
-    while (a > 0 && i - a < 7 && t.rank[a] < rank) a--;
-    while (b + 1 < t.times.length && b - a <= 7 && t.rank[b] < rank) b++;
-    return b - a <= 7 &&
-        t.rank[a] >= rank &&
-        t.rank[b] >= rank &&
-        t.times[b] - t.times[a] <= 3200 &&
-        t.times[a] <= ms &&
-        ms < t.times[b];
+    while (a > 0 && i - a < limit && t.rank[a] < rank) a--;
+    while (b + 1 < t.times.length && b - a <= limit && t.rank[b] < rank) b++;
+    if (b - a > limit ||
+        t.rank[a] < rank ||
+        t.rank[b] < rank ||
+        ms < t.times[a] ||
+        ms >= t.times[b])
+      return false;
+    final span = t.times[b] - t.times[a];
+    if (b - a <= 7 && span <= 3200) return true;
+    if (compact ||
+        b - a < 7 ||
+        span > 3600 ||
+        span < (b - a) * 105 ||
+        a < 2 ||
+        b + 2 >= t.times.length)
+      return false;
+    return t.rank[a - 1] >= rank &&
+        t.rank[a - 2] >= rank &&
+        t.rank[b + 1] >= rank &&
+        t.rank[b + 2] >= rank &&
+        t.times[a] - t.times[a - 2] <= 1800 &&
+        t.times[b + 2] - t.times[b] <= 1800;
   }
 
   bool coversPosition(Narration t, int ms) => supports(t, t.at(ms), ms);
@@ -335,7 +375,10 @@ class LocalRepairs {
       return;
     }
     final i = t.at(s.sample);
-    if (!supports(t, i, s.sample)) {
+    // A shifted word boundary alone can make the stopped timestamp look
+    // valid for one tick. Avoid a burst of sound followed by another hold.
+    if (!supports(t, i, s.sample) ||
+        !compact && firstGap(t, s.sample, s.sample + 550) != null) {
       final first = _verifiedOpening(t);
       if (first >= 0) {
         cancelCheck();

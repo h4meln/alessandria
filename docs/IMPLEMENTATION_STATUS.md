@@ -1,5 +1,36 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.14 · Audio after double taps
+
+### What the player clock missed
+
+The Redmi Note 12S (Android 15) reported the requested position even when it decoded a different passage. The tables for 0.6.12 and 0.6.13 below measured the player clock. Those measurements alone cannot establish what a listener heard.
+
+The fixture was the same private Italian Dune EPUB and 20 h 31 min MPEG-2 Layer III recording. The 128 kbit/s constant-rate MP3 has an Info frame with a 100-entry byte seek table. Each unit of its 8-bit scale represents about 289 seconds. The phone's first seek landed at almost exactly 200/256 of the requested position, consistent with an interpolated table whose first entries are 0 and 2. Playback now uses a descriptor range after that metadata frame when the MPEG headers, sample rate, frame count and audio byte count agree. This needs at most 4,106 bytes of positional reads per open. The original source, its permissions, and the transcription clock are unchanged. Xing/VBR and unrecognized sources retain normal playback.
+
+### Listening comparison
+
+Short internal playback samples were taken with Dune in front and the microphone off. We listened and correlated multiple windows with an independent FFmpeg decode of the original recording on the Windows host. The last column is a separate estimate of the printed word onset from Italian wav2vec2 int8 with ONNX Runtime CPU on an Intel i7-9750H. All values are seconds.
+
+| Tap | 0.6.13 clock | 0.6.13 sound | 0.6.14 clock | 0.6.14 sound | Word estimate |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Nearby | 338.047 | 264.153 | 338.052 | 338.049 | 338.492 |
+| Distant, first occurrence | 6912.058 | 6843.385 | 6912.058 | 6912.068 | 6912.432 |
+
+The before samples used a paused transcription. The first 0.6.14 build used Standard timing with Whisper tiny Q5_1 CPU transcribing during playback. These were previously checked words. Correlation exceeded 0.99 in the first two windows of each comparison. The clock discrepancy fell from 73.894 and 68.673 seconds to about 3 and 10 ms. This measures decoder seeking. The selected words still had roughly 0.44 and 0.36 s of preceding speech. A further double tap **during** playback returned to the selected word at 6958.765 s (reference 6958.812 s). The highlight followed the passage across two page changes, including the previous hold point at 6953 s. Samples of the foreground process reached 358707 KiB PSS in the first distant run. The user's phone had about 3.5 GiB available. No artificial memory load was applied to the phone.
+
+### First visit to an unverified passage
+
+An additional backward jump was initially estimated at 5690.006 s, around 35 seconds early. The first build kept the player paused but exhausted the checks. Local whisper.cpp 1.8.3 tiny Q5_1 CPU replays using the Android token grouping on the Windows host under WSL showed two successive split words. The revised matcher recognizes a dropped doubled consonant in a long split word and an elided article with a restored vowel followed by corroborating words. Unmeasured times retain their estimated status. If no phrase has been heard, searches explore adjacent windows in both directions. The original playback position stays paused until the phrase check succeeds.
+
+The next 0.6.14 test build reused the recorded checkpoint. The tap started playing after about 24 s at 5725.251 s against a reference of 5725.352 s. A short internal sample and the screen confirmed that the spoken and highlighted sentence matched. At 5730.436 s both stopped. The pause was acknowledged again at 5730.549 s. The passage did not recover. Replaying the same area locally showed eight missed words including proper names between runs of measured words, taking about three seconds. Standard timing now permits following up to eight estimated words over at most 3.6 s when three consecutive measured words are present on each side. The extra allowance does not apply to a direct word seek. A paused passage also needs at least 550 ms of support ahead before automatic resumption to prevent a one-tick restart.
+
+### Final phone retest
+
+The final APK used the same saved checkpoint. A repeat jump started at 5725.251 s and the recording matched 5725.247 s. On reaching the gap, the player paused at 5730.209 s, resumed automatically at 5730.250 s after about 25.6 s, and followed onto the next page. On another double tap the player was already playing on the first observation. Its clock showed 5725.269 s, the recorded sound matched 5725.274 s, and the independent word estimate was 5725.352 s. The moving highlight reached the name and followed onto the next page. Playback continued through the previous hold for the full 18.8 s test. The internal sample included the name and the next line. PSS sampled during the repeated jump reached 345924 KiB. No new isolated low-memory phone run or fresh transcription reset was performed.
+
+The Java frame index and header tests passed with a 16 MiB heap on the host. A separate header check on the full recording selected the 1182365988-byte audio range at byte 28478 under the same limit. This heap limit applies only to the Java file checks. Static analysis and 106 Flutter tests passed. The phone was returned to the original page and 325797 ms with playback and transcription paused. The transcription checkpoint advanced during testing. The private test recordings and screen captures were removed.
+
 ## Flutter 0.6.13 · Standard timing during transcription
 
 ### Redmi Note 12S, Android 15

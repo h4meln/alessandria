@@ -39,21 +39,68 @@ final class Mp3FrameIndex {
         return bytes + ((h >>> 9) & 1);
     }
 
+    // On long CBR files Android can seek through the Info frame's 8-bit
+    // table, then report the requested time even when it decoded minutes
+    // away. Only present a raw frame range if the Info counts, frame headers
+    // and constant rate agree. Leave Xing/VBR and uncertain inputs alone.
+    record AudioRange(long offset, long length) {}
+    interface ReadAt { int read(byte[] dst, long offset) throws IOException; }
+
+    private static long firstFrame(ByteBuffer header) {
+        if ((header.getInt(0) >>> 8) != 0x494433) return 0;
+        int length = 0;
+        for (int j = 6; j < 10; j++) {
+            if (header.get(j) < 0) return -1;
+            length = length * 128 + header.get(j);
+        }
+        return length + 10L;
+    }
+
+    static AudioRange linearAudio(long size, ReadAt input) throws IOException {
+        if (size < 4096) return null;
+        byte[] header = new byte[10];
+        if (input.read(header, 0) != header.length) return null;
+        long first = firstFrame(ByteBuffer.wrap(header));
+        if (first < 0 || first > size - 4096) return null;
+        byte[] window = new byte[4096];
+        if (input.read(window, first) != window.length) return null;
+        ByteBuffer b = ByteBuffer.wrap(window);
+        int h = b.getInt(0);
+        int version = (h >>> 19) & 3, ri = (h >>> 10) & 3, bi = (h >>> 12) & 15;
+        if (ri == 3) return null;
+        int rate = RATES[ri] >> (version == 3 ? 0 : version == 2 ? 1 : 2);
+        int skip = frameBytes(h, rate);
+        boolean mono = ((h >>> 6) & 3) == 3;
+        int info = 4 + (version == 3 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+        if (skip < info + 116 || b.getInt(info) != 0x496e666f ||
+                (b.getInt(info + 4) & 7) != 7) return null;
+        long frames = Integer.toUnsignedLong(b.getInt(info + 8));
+        long bytes = Integer.toUnsignedLong(b.getInt(info + 12));
+        long audio = bytes - skip;
+        if (frames < 3 || audio <= 0 || bytes > size - first) return null;
+        long numerator = version == 3 ? 144000L * MPEG1[bi] : 72000L * MPEG2[bi];
+        if (Math.abs(audio * rate - frames * numerator) > 2L * rate) return null;
+        int at = skip;
+        for (int j = 0; j < 3; j++) {
+            if (at + 4 > window.length) return null;
+            int next = b.getInt(at);
+            // Same MPEG version, layer, bitrate and frequency. Padding varies.
+            if (((next ^ h) & 0xfffefc00) != 0) return null;
+            int length = frameBytes(next, rate);
+            if (length <= 0) return null;
+            at += length;
+        }
+        return new AudioRange(first + skip, audio);
+    }
+
     static Position find(FileChannel input, String key, int rate, int wanted,
                          byte[] firstPacket, Check check) throws IOException {
         if (wanted < 1 || wanted > STEP * 32768 || firstPacket.length < 24) return null;
         final long size = input.size();
         var buf = ByteBuffer.allocate(96 * 1024);
         if (input.read(buf, 0) < 10) return null;
-        long first = 0;
-        if ((buf.getInt(0) >>> 8) == 0x494433) {
-            int length = 0;
-            for (int j = 6; j < 10; j++) {
-                if (buf.get(j) < 0) return null;
-                length = length * 128 + buf.get(j);
-            }
-            first = length + 10L;
-        }
+        long first = firstFrame(buf);
+        if (first < 0) return null;
         // Verify the exact same start frame as MediaExtractor. Some files
         // have a metadata frame which Android omits from the sample clock.
         buf.clear();

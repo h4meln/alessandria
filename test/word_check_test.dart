@@ -469,6 +469,23 @@ void main() {
     expect(s.repairs.supports(index, 600, 281400), isFalse);
   });
 
+  test(
+    'short rapid speech needs two surrounding runs to follow across a name',
+    () {
+      final s = session(compact: false);
+      final t = clock(594, 279000);
+      t.rank.fillRange(597, 605, 0);
+      expect(s.repairs.firstGap(t, 279800, 283400), isNull);
+      expect(s.repairs.needsCheck(t, 600), isTrue);
+      expect(t.rank[600], 0);
+      t.rank[606] = 0;
+      expect(s.repairs.supports(t, 600, 281400), isFalse);
+      t.rank[606] = 9;
+      t.times[605]++;
+      expect(s.repairs.supports(t, 600, 281400), isFalse);
+    },
+  );
+
   test('a lone timestamp does not suppress automatic phrase recovery', () {
     final t = clock(594, 279000);
     expect(t.hasPhraseNear(280000), isTrue);
@@ -678,6 +695,57 @@ void main() {
       expect(result.rank[11], lessThan(2));
     }
     expect(transcript('transazione postale').rank[4], lessThan(2));
+  });
+
+  test('a distant tap samples adjacent audio when the first clip is empty', () {
+    final t = clock();
+    final pending = WordCheck(600, t.times[600], 1, buffered: true);
+    for (final delta in [20000, -20000, 40000, -40000]) {
+      expect(pending.advance(t, 480000), isTrue);
+      expect(pending.center, pending.initial + delta);
+      expect(pending.fullWindow, isTrue);
+    }
+    expect(pending.advance(t, 480000), isFalse);
+    expect(t.rank[600], 0);
+  });
+
+  test('a split long word before an elision retains both spoken onsets', () {
+    Narration heard(String split, String tail) => Narration.build(
+      [
+        "lungo la strada una carrozzellina l'aveva portata fino alla porta della casa",
+      ],
+      11000,
+      [],
+      {},
+      [
+        {
+          'segments': [
+            {
+              'words': [
+                for (final e
+                    in 'lungo la strada una $split la $tail portata fino alla porta della casa'
+                        .split(' ')
+                        .asMap()
+                        .entries)
+                  {
+                    'text': e.value,
+                    'start': 1 + e.key * .4,
+                    'end': 1.35 + e.key * .4,
+                  },
+              ],
+            },
+          ],
+        },
+      ],
+    );
+    final t = heard('carro zellina', 'aveva');
+    expect(t.rank[4], 3);
+    expect(t.times[4], 2600);
+    expect(t.rank[5], 3);
+    expect(t.times[5], 3400);
+    final mismatch = heard('carro verde', 'altra');
+    expect(mismatch.rank[4], lessThan(2));
+    expect(mismatch.rank[5], lessThan(2));
   });
 
   test('a missed window continues past the last heard passage', () {
