@@ -1010,6 +1010,24 @@ class Narration {
         end = math.max(end, pauses[++p].$2);
       }
       final i = floorIndex(count, (i) => times[i] <= start);
+      // A single missing word after a sentence break can be interpolated
+      // before the silence even starts. Align that estimate with the
+      // return of speech between two acoustic cues. Never promote its rank.
+      if (i > 0 &&
+          i + 1 < count &&
+          rank[i] < 2 &&
+          !locked(i) &&
+          rank[i - 1] >= 5 &&
+          rank[i + 1] >= 5 &&
+          end - start >= 400 &&
+          start - times[i] <= 450 &&
+          times[i + 1] - end >= 100 &&
+          times[i + 1] - end <= 800 &&
+          stop.hasMatch(text.substring(ends[i - 1], starts[i])) &&
+          !stop.hasMatch(text.substring(ends[i], starts[i + 1]))) {
+        times[i] = end;
+        continue;
+      }
       if (i < 0 || i + 1 >= count || times[i + 1] >= end) continue;
       int next = floorIndex(count, (j) => times[j] < end) + 1;
       if (next >= count || next - i > 24) continue;

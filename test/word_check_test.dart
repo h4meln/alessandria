@@ -1,6 +1,6 @@
 import 'package:alessandria/documents.dart'
     show Section, BookParagraph, ParagraphFormat;
-import 'package:flutter/widgets.dart' show TextStyle, Size;
+import 'package:material_ui/material_ui.dart';
 import 'package:alessandria/main.dart';
 import 'package:alessandria/narration.dart';
 import 'package:flutter/services.dart' show MethodCall;
@@ -51,7 +51,7 @@ void main() {
   _SeekSession session({bool compact = true}) {
     final s = _SeekSession();
     s.prefs = {'compactAlignment': compact};
-    s.reader = {'linked': 'sound', 'chrome': false, 'page': 0};
+    s.reader = {'linked': 'sound', 'chrome': false, 'page': 0, 'tool': 'read'};
     s.sound = {'id': 'sound', 'duration': 480};
     s.current = {'id': 'text'};
     s.doc = ReaderDocument('', [Section(text)], true)..pages = [const Leaf(0)];
@@ -146,6 +146,270 @@ void main() {
       expect(s.highlight.value, -1);
     },
   );
+
+  test(
+    'a completed or paused transcript never silently falls back to audio only',
+    () async {
+      for (final compact in [false, true]) {
+        final s = session(compact: compact);
+        s.speech.book = null;
+        s.sound!['transcriptionPaused'] = true;
+        s.prefs['autoSpeech'] = false;
+        s.audioInfo({'paused': false});
+        s.sample = 149854;
+        s.syncTime();
+        expect(s.commands.single['action'], 'pause');
+        await clockEvent(s, s.serial, 149854);
+        expect(s.repairs.holding, isTrue);
+        expect(s.audio.value.flag('matchUnavailable'), !compact);
+        expect(s.speech.book, isNull);
+        expect(s.highlight.value, -1);
+        expect(s.commands, hasLength(1));
+        if (compact) {
+          s.timing = clock(430, 147454);
+          s.syncTime();
+          expect(s.highlight.value, 436);
+          expect(s.speech.book, isNull);
+          expect(s.commands.last['action'], 'play');
+        } else {
+          s.repairs.listenOnly();
+          expect(s.following, isFalse);
+          expect(s.commands.last['action'], 'play');
+        }
+      }
+    },
+  );
+
+  test(
+    'page browsing pauses the decoder, a new tap supersedes that pause',
+    () async {
+      final s = session();
+      s.state = {'marks': <String, dynamic>{}};
+      s.doc!
+        ..measuring = true
+        ..pages = [const Leaf(0, 0, 4500), const Leaf(0, 4500, 10799)];
+      s.audioInfo({'paused': false});
+      s.highlight.value = 126;
+      s.timing = clock(594, 279000);
+      s.turnPage(true);
+      final oldSerial = s.serial;
+      expect(s.following, isFalse);
+      expect(s.highlight.value, -1);
+      expect(s.reader['page'], 1);
+      expect(s.audio.value.flag('paused'), isTrue);
+      expect(s.commands.single['action'], 'pause');
+      s.seekWord(0, 600 * 9);
+      expect(s.commands.last['action'], 'word');
+      expect(s.commands.last['bufferWord'], isNull);
+      await clockEvent(s, oldSerial, 29000);
+      expect(s.highlight.value, 600);
+      expect(s.sample, 281400);
+      await clockEvent(s, s.serial, 281800, paused: false);
+      expect(s.highlight.value, 601);
+      expect(s.following, isTrue);
+    },
+  );
+
+  test(
+    'automatic page turns keep a verified passage playing across leaves',
+    () {
+      final s = session();
+      s.state = {'marks': <String, dynamic>{}};
+      s.doc!
+        ..measuring = true
+        ..pages = [const Leaf(0, 0, 5400), const Leaf(0, 5400, 10799)];
+      s.audioInfo({'paused': false});
+      s.timing = clock(594, 279000);
+      for (final i in [598, 599, 600, 601, 602]) {
+        s.sample = s.timing!.times[i];
+        s.syncTime();
+        expect(s.reader['page'], i < 600 ? 0 : 1);
+        expect(s.highlight.value, i);
+      }
+      expect(s.commands, isEmpty);
+    },
+  );
+
+  test(
+    'a completed audio check survives a delayed Android seek acknowledgement',
+    () async {
+      final s = session();
+      s.seekWord(0, 600 * 9);
+      final q = s.repairs.active!;
+      q.center = 280000;
+      q.waiting = true;
+      s.timing = clock(594, 279000);
+      s.repairs.reconcile(s.timing!, q);
+      expect(s.commands, hasLength(1));
+      await clockEvent(s, s.serial, q.initial);
+      expect(s.commands, hasLength(2));
+      expect(s.commands.last['value'], 281400);
+      expect(s.repairs.checking, isFalse);
+      expect(s.highlight.value, 600);
+    },
+  );
+
+  test('no worker and no verified word prepare a silent seek with an explicit choice', () async {
+    final s = session(compact: false);
+    s.speech.book = null;
+    s.seekWord(0, 600 * 9);
+    expect(s.commands.single['bufferWord'], isTrue);
+    expect(s.audio.value.flag('matchUnavailable'), isTrue);
+    await clockEvent(s, s.serial, s.pinnedAt);
+    expect(s.commands, hasLength(1));
+    expect(s.highlight.value, 600);
+    s.repairs.cancelWaiting();
+    expect(s.audio.value.flag('matchUnavailable'), isFalse);
+    expect(s.highlight.value, -1);
+  });
+
+  test('narrow refinements seek instantly only inside a located phrase', () {
+    final s = session();
+    final index = s.timing = clock(594, 279000);
+    index.rank.fillRange(598, 603, 5);
+    expect(s.repairs.needsCheck(index, 600), isFalse);
+    index.rank.fillRange(594, 610, 5);
+    expect(s.repairs.needsCheck(index, 600), isTrue);
+  });
+
+  test('the current page is exact once earlier sections are measured', () {
+    final d = ReaderDocument('', [Section(text), Section(text)], true)
+      ..measuring = true
+      ..pages = [const Leaf(0), const Leaf(1, 0, 50), const Leaf(1, 50, 100)];
+    expect(d.pageNumber(2), isNull);
+    d.measuredStarts.addAll([0, 8]);
+    expect(d.pageNumber(2), 10);
+    expect(d.pageNumber(0), 1);
+  });
+
+  testWidgets(
+    'a narrow reader always shows a number, including during reflow',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 680);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = session();
+      s.reader = {
+        'ready': true,
+        'chrome': true,
+        'text': true,
+        'tool': 'read',
+        'page': 4,
+        'count': 363,
+      };
+      final doc = s.doc!..measuring = true;
+      doc.pages = [for (int i = 0; i < 5; i++) Leaf(0, i * 40, i * 40 + 40)];
+      Future<void> draw() => tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: ReaderOverlay(s))),
+      );
+      await draw();
+      expect(find.text('≈5'), findsOneWidget);
+      expect(find.text('Page'), findsNothing);
+      doc.measuredStarts.add(0);
+      await draw();
+      expect(find.text('5'), findsOneWidget);
+      doc.measuring = false;
+      s.reader['count'] = 1388;
+      await draw();
+      expect(find.text('5 / 1388'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'only explicit play from zero can join a verified printed opening',
+    () async {
+      for (final cold in [true, false]) {
+        final s = session();
+        s.audioInfo({'paused': cold});
+        if (cold) {
+          await s.media('play');
+        } else {
+          await s.media('seek', 0);
+        }
+        final serial = s.serial;
+        s.timing = clock(110, 20460)..openingWord = 108;
+        await clockEvent(s, serial, 0);
+        if (cold) {
+          expect(s.commands.last['action'], 'word');
+          expect(s.commands.last['value'], 20460);
+          expect(s.highlight.value, 110);
+          expect(s.repairs.holding, isFalse);
+        } else {
+          expect(s.commands, hasLength(1));
+          expect(s.highlight.value, -1);
+          expect(s.repairs.holding, isTrue);
+        }
+      }
+    },
+  );
+
+  test(
+    'a distant chapter or an unverified opening cannot skip credits',
+    () async {
+      for (final first in [110, 600]) {
+        final s = session();
+        s.audioInfo({'paused': true});
+        await s.media('play');
+        s.timing = clock(first, 20460)..openingWord = 108;
+        if (first == 110) s.timing!.rank.fillRange(110, 126, 4);
+        await clockEvent(s, s.serial, 0);
+        expect(s.commands, hasLength(1));
+        expect(s.repairs.holding, isTrue);
+      }
+    },
+  );
+
+  test('a short missing word starts after the measured sentence pause', () {
+    const sample =
+        'alpha bravo charlie delta echo gesserit. Così, proseguiamo la storia qui';
+    final words = wordExpression.allMatches(sample).toList();
+    Narration narration({bool observed = false}) => Narration.build(
+      [sample],
+      50000,
+      [],
+      {
+        'repairWindows': [
+          {
+            'located': true,
+            'pauses': [
+              [32.8, 33.62],
+            ],
+            'cues': [
+              for (final e in [
+                29.0,
+                29.9,
+                30.5,
+                31.0,
+                31.6,
+                32.14,
+                33.57,
+                33.90,
+                34.4,
+                34.6,
+                35.0,
+              ].indexed)
+                if (observed || e.$1 != 6)
+                  {
+                    'word': words[e.$1].group(0),
+                    'offset': words[e.$1].start,
+                    'start': e.$2,
+                  },
+            ],
+          },
+        ],
+      },
+      [],
+    );
+    final t = narration();
+    expect(t.times[6], 33620);
+    expect(t.rank[6], lessThan(2));
+    expect(t.times[5], 32140);
+    expect(t.times[7], 33900);
+    final verified = narration(observed: true);
+    expect(verified.times[6], 33570);
+    expect(verified.rank[6], 9);
+  });
 
   test('a slider jump prepares a paused destination and never follows a stale clock', () async {
     final s = session();

@@ -35,6 +35,22 @@ class ReaderDocument {
     }),
   );
   bool measuring = false;
+  // Until all sections have been laid out, a leaf index may include
+  // single-page placeholders. Count only the measured prefix as exact.
+  final measuredStarts = <int>[];
+  int? pageNumber(int i) {
+    if (!measuring) return i + 1;
+    if (i < 0 || i >= pages.length) return null;
+    final section = pages[i].section;
+    if (section >= measuredStarts.length) return null;
+    final first =
+        floorIndex(pages.length, (j) => pages[j].section < section) + 1;
+    return measuredStarts[section] + (i - first) + 1;
+  }
+
+  // The Android system bars can change the viewport on every single tap.
+  // Cache only two bounded lists of leaf boundaries, never text painters.
+  final layouts = <Object, List<Leaf>>{};
   int? requestedPage;
   bool prioritizeCount = false;
   List<Leaf> Function(int)? measure;
@@ -787,14 +803,24 @@ class _BookViewState extends State<BookView> {
         'pageOffset': track.starts[word] - track.bases[section],
       });
     }
-    final pages = <Leaf>[];
+    final layoutKey = (
+      doc.revision,
+      size,
+      style.fontFamily,
+      style.fontSize,
+      style.height,
+    );
+    final cached = doc.layouts.remove(layoutKey);
+    final pages = cached ?? <Leaf>[];
+    doc.measuredStarts.clear();
     // Measure the resume section first. Only lightweight line boundaries
     // survive once a section has been measured.
     final visible = <int, List<Leaf>>{};
     List<Leaf> layout(int j) =>
         visible.putIfAbsent(j, () => paginate(doc.sections[j], j, size, style));
     if (doc.measuring) doc.measure = layout;
-    if (doc.flow &&
+    if (cached == null &&
+        doc.flow &&
         doc.sections.length > 8 &&
         mounted &&
         !doc.closed &&
@@ -818,8 +844,14 @@ class _BookViewState extends State<BookView> {
       await WidgetsBinding.instance.endOfFrame;
     }
     final budget = Stopwatch()..start();
-    for (int i = 0; i < doc.sections.length; i++) {
+    for (int i = 0; cached == null && i < doc.sections.length; i++) {
       if (!mounted || doc.closed || serial != id) return;
+      doc.measuredStarts.add(pages.length);
+      if (doc.measuring &&
+          s.current!.integer('page') == i &&
+          s.reader.flag('chrome')) {
+        s.announce();
+      }
       if (doc.flow) {
         pages.addAll(layout(i));
       } else {
@@ -833,6 +865,11 @@ class _BookViewState extends State<BookView> {
       }
     }
     if (!mounted || doc.closed || serial != id) return;
+    if (doc.flow && pages.length <= 8000) {
+      if (doc.layouts.length >= 2) doc.layouts.remove(doc.layouts.keys.first);
+      doc.layouts[layoutKey] = pages;
+    }
+    doc.measuredStarts.clear();
     doc.measuring = false;
     doc.prioritizeCount = false;
     doc.measure = null;

@@ -161,7 +161,10 @@ public final class MainActivity extends FlutterActivity {
             case "media":
                 String control = arg(call, "action");
                 if ("word".equals(control) || "seek".equals(control)) {
-                    if (number(call, "value").longValue() >= 164000) openingRevision++;
+                    // An interactive word check shares the scan's single worker.
+                    // Give it the next decode packet, even on the first pages.
+                    if (number(call, "value").longValue() >= 164000 ||
+                            Boolean.TRUE.equals(call.argument("bufferWord"))) openingRevision++;
                     probeRevision++;
                 } else if ("stop".equals(control) || "back".equals(control) || "forward".equals(control)) {
                     probeRevision++;

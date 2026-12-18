@@ -135,8 +135,15 @@ final class WhisperEngine {
     static String openingPauses(Context context, android.net.Uri document, int startSeconds, Progress progress) throws Exception {
         SegmentWindow window = new SegmentWindow(0, "", 1, progress, ignored -> {}, null);
         window.firstChunkSize = WINDOW_SAMPLES;
-        decode(null, context, document, window, Double.NaN, startSeconds + 42, 84);
-        window.flush();
+        try {
+            decode(null, context, document, window, Double.NaN, startSeconds + 42, 84);
+            window.flush();
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            // Retain already completed windows for this opening. Do not mark
+            // an interrupted scan as a complete pause map on disk.
+            if (startSeconds != 0 || window.pauses.length() == 0) throw cancelled;
+            return new JSONObject().put("partial", window.pauses).toString();
+        }
         return window.pauses.toString();
     }
 

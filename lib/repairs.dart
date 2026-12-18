@@ -49,6 +49,7 @@ class WordCheck {
   }
 
   bool waiting = false;
+  bool mergedDuringSeek = false;
   // The deadline is scheduled independently of playback ticks.
 
   // A new timeline incorporates the passage heard at the last probe.
@@ -131,15 +132,20 @@ class LocalRepairs {
   // A passage hold owns one Android command serial. A paused callback
   // acknowledges the exact media position before any search can resume it.
   int? _heldSerial, _rollingSerial;
-  bool _acknowledged = false;
+  bool _acknowledged = false, _coldPlay = false;
   int _passes = 0;
   bool get holding => _heldSerial != null;
+  // A user-enabled local word aligner works on a bounded audio clip.
+  // Never start or resume full-book transcription to check a word.
   bool get canSearch =>
       s.linked &&
       s.visible &&
-      s.prefs['autoSpeech'] != false &&
-      s.sound?['transcriptionPaused'] != true &&
-      (acousticCheck || s.speech.book != null && s.speech.book == s.sound);
+      (compact
+          ? acousticCheck
+          : s.prefs['autoSpeech'] != false &&
+                s.sound?['transcriptionPaused'] != true &&
+                s.speech.book != null &&
+                s.speech.book == s.sound);
 
   bool supports(Narration t, int i, int ms) {
     if (i < 0 || i >= t.times.length || (ms - t.times[i]).abs() > 1800) {
@@ -165,8 +171,9 @@ class LocalRepairs {
 
   bool coversPosition(Narration t, int ms) => supports(t, t.at(ms), ms);
 
-  void hold({bool rolling = false}) {
+  void hold({bool rolling = false, bool coldPlay = false}) {
     cancelCheck();
+    _coldPlay = coldPlay;
     _rollingSerial = rolling ? s.serial - 1 : null;
     timer?.cancel();
     retry = null;
@@ -179,15 +186,24 @@ class LocalRepairs {
       'paused': true,
       'checkingWord': true,
       'waitingForPassage': true,
+      'matchUnavailable': !canSearch,
       'checkAttempt': 1,
     });
     s.animate();
+    if (!canSearch) return;
     deadline = Timer(Duration(seconds: compact ? 75 : 145), () {
       if (_heldSerial == request) fail('Could not match this passage.');
     });
   }
 
   void pausedClock() {
+    final q = check;
+    final track = s.timing;
+    if (q != null && q.mergedDuringSeek && track != null) {
+      reconcile(track, q);
+      if (active == q) follow(q.word);
+      return;
+    }
     if (!holding || _heldSerial != s.serial) return;
     if (!s.audio.value.flag('paused')) {
       // A transport command from the system superseded the pause.
@@ -196,7 +212,7 @@ class LocalRepairs {
     }
     if (_acknowledged) return;
     _acknowledged = true;
-    if (!compact) s.speech.prioritize(s.sample / 1000);
+    if (!compact && canSearch) s.speech.prioritize(s.sample / 1000);
   }
 
   void retryHeld() {
@@ -218,8 +234,28 @@ class LocalRepairs {
     follow(math.max(0, t.at(s.sample)));
   }
 
+  // A printed opening after unspoken front matter may have no cue at
+  // zero. Only allow the first located phrase after an explicit cold play.
+  int _verifiedOpening(Narration t) {
+    final first = t.openingWord;
+    if (!compact ||
+        !_coldPlay ||
+        s.sample != 0 ||
+        first < 0 ||
+        t.evidence.isEmpty ||
+        t.evidence.first < first)
+      return -1;
+    final i = t.evidence.first;
+    if (i - first > 8 ||
+        t.times[i] > 30000 ||
+        t.rank[i] < 9 ||
+        !t.hasPhraseNear(t.times[i], radius: 6000, minimumRank: 9))
+      return -1;
+    return i;
+  }
+
   // Never move the page to a prediction while the recording is stopped.
-  // Resume only from the actual paused position, without another seek.
+  // Mid-book playback always resumes at the actual paused position.
   void reconcileHeld(Narration t) {
     if (!_acknowledged ||
         _heldSerial != s.serial ||
@@ -231,6 +267,13 @@ class LocalRepairs {
     }
     final i = t.at(s.sample);
     if (!supports(t, i, s.sample)) {
+      final first = _verifiedOpening(t);
+      if (first >= 0) {
+        cancelCheck();
+        s.showWord(t, first);
+        unawaited(s.media('word', t.times[first]));
+        return;
+      }
       retryHeld();
       return;
     }
@@ -252,16 +295,20 @@ class LocalRepairs {
   }
 
   bool needsCheck(Narration track, int i) {
-    final b = s.sound;
-    if (b == null ||
-        b.flag('transcriptionPaused') ||
-        s.prefs['autoSpeech'] == false ||
-        (!acousticCheck && s.speech.book != b) ||
-        track.protectedWord(i))
-      return false;
-    if (acousticCheck) return !track.timedWord(i, minimumRank: 9);
-    return !track.timedWord(i, minimumRank: 3) ||
-        !supports(track, i, track.times[i]);
+    if (s.sound == null || track.protectedWord(i)) return false;
+    if (!supports(track, i, track.times[i])) return true;
+    if (compact) {
+      // Narrow acoustic refinements inside an independently located
+      // passage can seek directly. An isolated cached cue cannot.
+      return !track.timedWord(i, minimumRank: 9) &&
+          !(track.rank[i] >= 5 &&
+              track.hasPhraseNear(
+                track.times[i],
+                radius: 6000,
+                minimumRank: 9,
+              ));
+    }
+    return !track.timedWord(i, minimumRank: 3);
   }
 
   Timer? deadline;
@@ -276,6 +323,14 @@ class LocalRepairs {
       s.serial,
       buffered: buffered,
     );
+    if (!canSearch) {
+      s.audioInfo({
+        'checkingWord': true,
+        'waitingForWord': buffered,
+        'matchUnavailable': true,
+      });
+      return;
+    }
     deadline = Timer(
       Duration(seconds: buffered && acousticCheck ? 75 : 145),
       () {
@@ -310,6 +365,7 @@ class LocalRepairs {
         'checkingWord': false,
         'waitingForWord': false,
         'waitingForPassage': false,
+        'matchUnavailable': false,
       });
     }
   }
@@ -346,9 +402,7 @@ class LocalRepairs {
         !s.linked ||
         !s.following ||
         !s.visible ||
-        s.sound!.flag('transcriptionPaused') ||
-        s.prefs['autoSpeech'] == false ||
-        !q.buffered && s.audio.value.flag('paused')) {
+        !q.buffered && (!canSearch || s.audio.value.flag('paused'))) {
       cancelCheck();
       s.pinned = -1;
       return null;
@@ -361,7 +415,14 @@ class LocalRepairs {
   // actually found. Never steal the next gesture, pause or manual seek.
   void reconcile(Narration index, WordCheck? completed, {Narration? previous}) {
     final q = active;
-    if (q == null || s.audio.value.flag('seeking')) return;
+    if (q == null) return;
+    if (s.audio.value.flag('seeking')) {
+      // The audio locator and Android's decoder finish independently.
+      // Remember only a completed merge for this exact tap.
+      if (q == completed && q.waiting) q.mergedDuringSeek = true;
+      return;
+    }
+    q.mergedDuringSeek = false;
     final target = index.times[q.word];
     final minimum = q.buffered && acousticCheck ? 9 : 3;
     if ((!q.buffered ||
@@ -369,7 +430,8 @@ class LocalRepairs {
                 q.waiting &&
                 (target - q.center).abs() <= 15000) &&
         index.timedWord(q.word, minimumRank: minimum) &&
-        index.hasPhraseNear(target, minimumRank: minimum)) {
+        index.hasPhraseNear(target, minimumRank: minimum) &&
+        supports(index, q.word, target)) {
       cancelCheck();
       if (q.buffered || (target - q.initial).abs() > 900) {
         s.pinned = q.word;
@@ -500,8 +562,7 @@ class LocalRepairs {
         !s.linked ||
         track == null ||
         b == null ||
-        b.flag('transcriptionPaused') ||
-        s.prefs['autoSpeech'] == false ||
+        !canSearch ||
         !s.following ||
         word < 0 ||
         word >= track.times.length ||
@@ -530,7 +591,7 @@ class LocalRepairs {
   Future<void> _repair(int token) async {
     final track = s.timing, b = s.sound, d = s.doc;
     if (token != s.generation ||
-        s.prefs['autoSpeech'] == false ||
+        !canSearch ||
         busy ||
         s.disposed ||
         !s.linked ||
@@ -538,20 +599,25 @@ class LocalRepairs {
         !s.visible ||
         b == null ||
         d == null ||
-        b.flag('transcriptionPaused') ||
         track == null ||
         track.starts.isEmpty)
       return;
     final fast = compact;
     if (fast &&
         !checking &&
-        ((s.readingOpening && s.sample < 164000) ||
+        ((s.readingOpening && s.sample < 164000 && track.evidence.isEmpty) ||
             s.audio.value.flag('paused')))
       return;
     if (d.pages.isEmpty) return;
     final q = fast ? active : null;
     final held = fast && holding && _acknowledged;
     if (holding && !held || q != null && q.waiting) return;
+    // The opening map can arrive while a tap waits behind another clip.
+    // Aim the first probe at the latest estimate, without changing audio
+    // or discarding a bound established by an earlier acoustic pass.
+    if (q != null && q.attempts == 0 && q.center == q.initial) {
+      q.center = track.times[q.word];
+    }
     final limit = math.min(d.pages.length - 1, s.reader.integer('page') + 3);
     if (limit < 0) return;
     final edge = d.pages[limit],
@@ -580,8 +646,13 @@ class LocalRepairs {
       i++
     ) {
       final key = track.times[i] ~/ 16000;
-      if ((track.rank[i] < 5 || fast && track.rank[i] < 9 && key % 8 == 0) &&
-          !tried.contains(key)) {
+      if (tried.contains(key)) continue;
+      // A tiny hole inside a located phrase can wait. Decode the next
+      // unsupported audio before spending the buffer on an old bucket.
+      final missing =
+          track.rank[i] < 5 && (!fast || !supports(track, i, track.times[i]));
+      final auditDue = fast && track.rank[i] < 9 && key % 8 == 0 && key >= 10;
+      if (missing || auditDue) {
         bucket = key;
         break;
       }
@@ -620,7 +691,21 @@ class LocalRepairs {
       // Listen around the stopped clock. Rolling look-ahead would search
       // the next sentence and leave the actual gap unresolved.
       center = math.max(0, s.sample ~/ 1000 + const [2, -4, 7][_passes]);
-      center = math.min(center, b.number('duration').floor());
+      // Near file boundaries the decoder clamps a 24 s clip to the
+      // same range. Search a different overlapping window on each retry.
+      final duration = b.number('duration').floor();
+      if (duration > 24) {
+        if (s.sample < 10000) {
+          center = s.sample == 0 && track.openingWord >= 0
+              ? (track.times[track.openingWord] ~/ 1000 +
+                        const [6, 0, 10][_passes])
+                    .clamp(12, 32)
+              : 12 + _passes * 6;
+        } else if (s.sample > (duration - 8) * 1000) {
+          center = duration - 12 - _passes * 6;
+        }
+      }
+      center = center.clamp(0, duration);
     }
     final locate = fast && (held || q != null || reacquire || audit);
     if (q != null) s.audioInfo({'checkAttempt': q.attempts + 1});
@@ -703,8 +788,7 @@ class LocalRepairs {
         if (!compact ||
             !s.following ||
             !s.visible ||
-            b.flag('transcriptionPaused') ||
-            s.prefs['autoSpeech'] == false ||
+            !canSearch ||
             raw is! List ||
             raw.length < 6 ||
             q == null && (s.sample / 1000 - center).abs() > 105)
@@ -717,6 +801,7 @@ class LocalRepairs {
             return;
           cues.add({...c, 'offset': offset + base});
         }
+        final pauses = cues.first.remove('pauses');
         final live = s.timing;
         if (live == null) return;
         if (locate) {
@@ -738,6 +823,7 @@ class LocalRepairs {
           'bookId': s.current!['id'],
           'bucket': bucket,
           'cues': cues,
+          if (locate && pauses is List) 'pauses': pauses,
           if (locate) ...{'recovered': true, 'audioLocated': true},
         });
         if (locate) {

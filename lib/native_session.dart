@@ -242,6 +242,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
 
   @override
   void didHaveMemoryPressure() {
+    doc?.layouts.clear();
     repairs.backOff(memory: true);
     PaintingBinding.instance.imageCache.clear();
   }
@@ -410,7 +411,9 @@ class NativeSession extends Session with WidgetsBindingObserver {
     if (audio.value.flag('seeking')) return;
     if ((!audio.value.flag('paused') || repairs.canSearch) &&
         !repairs.supports(track, i, sample + extra)) {
-      if (!audio.value.flag('paused') && repairs.canSearch) {
+      // Losing the worker (completed or paused transcript, unavailable
+      // model) must never turn linked reading into audio-only playback.
+      if (!audio.value.flag('paused') && visible) {
         serial++;
         repairs.hold(rolling: true);
         unawaited(platform('media', {'action': 'pause', 'serial': serial}));
@@ -485,7 +488,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
     final scrub = action == 'seek' && wasPlaying;
     final waitForPassage =
         (start || scrub) &&
-        repairs.canSearch &&
+        linked &&
+        visible &&
         index != null &&
         !repairs.coversPosition(index, scrub ? value.round() : sample);
     if (['word', 'seek'].contains(action)) {
@@ -498,7 +502,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     }
     if (waitForPassage) {
       if (start) serial++;
-      repairs.hold();
+      repairs.hold(coldPlay: start && sample == 0);
     }
     final activeSound = sound;
     await platform('media', {
@@ -584,11 +588,13 @@ class NativeSession extends Session with WidgetsBindingObserver {
       if (token != generation) return;
       final raw = await platform('openingPauses', {'src': src});
       if (token != generation || !linked || raw is! String) return;
-      final list = jsonDecode(raw) as List;
+      final result = jsonDecode(raw);
+      final list = result is List ? result : result['partial'] as List;
       if (list.isEmpty) return;
       openingPauses = list;
-      soundState['openingPauses'] = list;
       align();
+      if (result is! List) return;
+      soundState['openingPauses'] = list;
       await store.record(audioBook, soundState);
     } catch (_) {
       // Some providers do not allow an independent extractor. Playback
@@ -860,6 +866,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
       d.resolve(i + 1, null);
     }
     if (!automatic) {
+      // Browsing another page removes the playing word from view. Stop
+      // its clock too. A subsequent double tap owns a newer command serial.
+      if (linked && following && !audio.value.flag('paused')) {
+        serial++;
+        audioInfo({'paused': true, 'starting': false});
+        animate();
+        unawaited(platform('media', {'action': 'pause', 'serial': serial}));
+      }
       d.requestedPage = null;
       repairs.cancelCheck();
       pinned = -1;
@@ -868,10 +882,16 @@ class NativeSession extends Session with WidgetsBindingObserver {
       selection = null;
     }
     final p = d.pages[i];
+    if (d.measuring &&
+        (current!['page'] != p.section ||
+            current!['pageOffset'] != (position ?? p.start))) {
+      current!.remove('displayPosition');
+    }
     current!.addAll({
       'page': p.section,
       'pageOffset': position ?? p.start,
-      'displayPosition': {'count': d.pages.length, 'index': i},
+      if (!d.measuring)
+        'displayPosition': {'count': d.pages.length, 'index': i},
     });
     reader = {
       ...reader,

@@ -82,6 +82,8 @@ const _translations = <String, String>{
   'Waiting for device resources': 'In attesa di risorse disponibili',
   'Play now': 'Riproduci ora',
   'Listen only': 'Solo audio',
+  'Paused · No verified timing': 'In pausa · Sincronizzazione non verificata',
+  'Check short clips during linked reading, even when transcription is paused.': 'Verifica brevi brani durante la lettura anche se la trascrizione è in pausa.',
   'Paused · Matching audio…': 'In pausa · Sincronizzazione…',
   'Could not match this passage.': 'Non ho trovato questo brano. Audio in pausa.',
   'Could not verify this word.': 'Non ho trovato la parola nella registrazione.',

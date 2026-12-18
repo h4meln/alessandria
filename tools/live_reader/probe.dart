@@ -104,6 +104,15 @@ class LiveProbe extends NativeSession {
         attempts
           ..clear()
           ..addAll(List.generate(wordTargets.length, (i) => 7000 + 78000 * i));
+        final schedule = File('$dir/tap-times');
+        if (await schedule.exists()) {
+          final times = (await schedule.readAsLines()).map(int.parse).toList();
+          if (times.length != attempts.length)
+            throw FormatException('Tap count');
+          attempts
+            ..clear()
+            ..addAll(times);
+        }
         finishWithScrub = longSeeks;
         longSeeks = false;
       }

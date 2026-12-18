@@ -1,5 +1,40 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.12 · Keeping the player with the reader
+
+On a Redmi Note 12S (Android 15) running 0.6.11, the user demonstrated linked reading with their Italian Dune audiobook. We sampled the app window and Android MediaSession during the demonstration. Highlighting disappeared repeatedly in the same part of the opening. The final frames showed no highlight while the media session reported playback after seeks to 118.781, 149.854 and 162.877 seconds. The listener confirmed audio kept playing. These are reported player positions. The capture did not record the speaker output, settings or exact finger coordinates.
+
+A local cross-check used the matching MP3 and EPUB with Italian wav2vec2 int8 on ONNX Runtime CPU (Windows, Intel i7-9750H). The audio around 149.85 s and 162.88 s corresponds to the visible passage. Correcting a global offset would not fix a missing highlight.
+
+### What changed
+
+- Word checks use the explicitly enabled on-device aligner even while full-book transcription is idle. No background transcription job is started by a word check. Without an available checker or sufficient timing evidence, the foreground reader pauses and offers an explicit audio-only choice.
+- Browsing to another page pauses linked playback. A narrator-driven page turn continues playing. Command serials prevent a late pause response from taking ownership of a newer tap. A completed match that arrives before Android acknowledges a seek waits for that acknowledgement.
+- Measured words within a located phrase can seek immediately. Unverified destinations stay silent during verification. The existing distinction between confirmed words and dotted estimates remains.
+- The page button gives a provisional number with ≈ until earlier sections have been measured. It then displays the exact number and adds the total at completion. The session can reuse two bounded lists of page boundaries when Android hides or shows the system bars. Memory pressure releases the layout cache. Placeholder page counts are excluded from the saved position.
+
+- A buffered gesture can interrupt the 84-second opening scan. Complete chunks of the interrupted scan can guide the next probe during this session. They do not replace the saved map. Play at zero can join a verified opening phrase within the first 30 seconds if the book has unprinted introductory audio. This rule never moves a paused mid-book clock or an explicit scrub.
+- Short decoded clips carry only the edges of sustained quiet back to the reader along with their word cues. For an estimated sentence opener between acoustic cues, the end of the silence can be a better estimate than stretching the word across that silence. No recognized or manual timing is displaced. The next unsupported interval takes priority over a small, already bracketed gap.
+
+### Verification
+
+97 Flutter tests passed. Dart analysis reported no issues. A Windows Flutter layout test covered all 358 sections of the private Dune EPUB with no dropped text across the page boundaries. The test style and viewport produced 1,388 pages. Counts vary with typography and screen size.
+
+Android runs used a disposable Android 16 x86_64 emulator with two virtual CPUs, 1.93 GiB RAM, Android MediaPlayer, single-thread Whisper tiny Q5_1 and CavaAlign v1 int8 on single-thread ONNX Runtime Android 1.32. The fixture was the 201,665-word Italian Dune EPUB linked to the full 20.5-hour MP3. The test began with zero saved transcript rows and included a separate memory-pressure process and RUNNING_CRITICAL trim. Tap latency measures the time from the second pointer up to dispatch or the Android clock acknowledgement. The reference is independent speech recognition, with no measurement of physical speaker latency.
+
+An early run with heavy emulator boot activity took 63.55 s to recover a far tap. Three other taps were superseded while awaiting verification. A later run after changing the opening scan followed all 368 sampled word positions on the visible page, including pages 351–355, but estimated a short sentence opener at 32.616 s. The independent model placed it at 33.612 s. A standalone check of the final Java silence detector found speech returning at 33.620 s in the corresponding recording. The runs have different system loads and gesture schedules, so their times cannot isolate the effect of the opening-scan change.
+
+The final build was tested with taps on ordinals 126, 136, 436 and 14256, at 9.5, 55, 78 and 145 seconds after the initial Play request. These are elapsed test times. No reference timestamps were supplied to the reader.
+
+- The first word was requested at a provisional 53.979 s. The player stayed paused until confirmation at 29.140 s, 52 ms before the independent reference, with a wait of about 22 seconds.
+- The sentence opener first displayed a dotted estimate at 33.622 s. The next verification located it at 33.580 s, 32 ms before the independent reference. The nearby tap painted in 10 ms and Android acknowledged playback in 59 ms. The reader passed the previous dropout at 40.7 s.
+- A jump to word 436 corrected 146.190 s to 149.840 s in 8.5 seconds, 12 ms before the reference. When coverage ran out later, the player stopped at 153.152 s and 165.138 s and resumed from those exact positions. The holds took about 6.1 s and 4.8 s respectively.
+- The far word painted in 7 ms. The device deferred the first two checks for resources. Playback started 29.22 seconds after the tap, corrected from 5,168.191 s to 5,725.340 s. The independent model placed the word at 5,725.352 s. This cold jump still has a substantial wait.
+
+All 348 sampled word changes were on the displayed page. The final run followed pages 7–8, 14–17 and 351–354. For the 254 verified word observations also covered by the independent reference, absolute onset differences had a median of 32 ms, 90th percentile of 52 ms and maximum of 72 ms. This comparison excludes unsupported words and estimates. The lowest observed MemAvailable was 301,960 KiB and the peak sampled probe PSS was 322,925 KiB. Whisper had processed 40 seconds by the end, so the sequential job alone was behind real time. Local checks supplied coverage for distant passages.
+
+The release APK passed signing and content checks, upgraded 0.6.11 in place on the isolated emulator and launched. The Xiaomi demonstration covered 0.6.11 only. The new build was not installed on the user's phone.
+
 ## Flutter 0.6.11 · Pausing both audio and highlighting
 
 ### Why karaoke could run ahead

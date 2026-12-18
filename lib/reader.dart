@@ -9,7 +9,10 @@ class _CheckingAudio extends StatelessWidget {
     final attempt = audio.integer('checkAttempt');
     final waiting = audio.flag('waitingForWord');
     final passage = audio.flag('waitingForPassage');
-    final label = attempt == 0
+    final unavailable = audio.flag('matchUnavailable');
+    final label = unavailable
+        ? 'Paused · No verified timing'
+        : attempt == 0
         ? 'Waiting for device resources'
         : passage
         ? 'Paused · Matching audio…'
@@ -29,7 +32,7 @@ class _CheckingAudio extends StatelessWidget {
         ),
         child: Row(
           children: [
-            if (MediaQuery.sizeOf(context).width > 340)
+            if (!unavailable && MediaQuery.sizeOf(context).width > 340)
               // Don't run a continuous animation while the player is paused
               // for a CPU-bound search. Show the real probe count instead.
               SizedBox.square(
@@ -85,6 +88,11 @@ class ReaderOverlay extends StatelessWidget {
     final ready = r.flag('ready');
     final count = r.integer('count');
     final page = r.integer('page');
+    final doc = s is NativeSession ? (s as NativeSession).doc : null;
+    final number = doc?.pageNumber(page);
+    final pageLabel = doc?.measuring == true
+        ? (number == null ? '≈${page + 1}' : '$number')
+        : '${page + 1} / $count';
     final showing = r.flag('chrome');
     final drawing = r.str('tool', 'read') != 'read';
     final linked = r['linked'] != null;
@@ -207,16 +215,14 @@ class ReaderOverlay extends StatelessWidget {
                                     Flexible(
                                       child: TextButton(
                                         onPressed: () => pages(context, s),
-                                        child: Text(
-                                          s is NativeSession &&
-                                                  (s as NativeSession)
-                                                          .doc
-                                                          ?.measuring ==
-                                                      true
-                                              ? tr(context, 'Page')
-                                              : '${page + 1} / $count',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                          ),
+                                        ),
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(pageLabel, maxLines: 1),
                                         ),
                                       ),
                                     ),
@@ -693,13 +699,16 @@ Future<void> pages(BuildContext c, Session s) async {
       return [
         if (!audio) ...[
           TextFormField(
-            initialValue: pending ? '' : (page + 1).toString(),
+            initialValue: pending ? null : (page + 1).toString(),
             keyboardType: TextInputType.number,
             textInputAction: TextInputAction.go,
             decoration: InputDecoration(
               labelText: tr(ctx, 'Page'),
               suffixText: pending ? null : '/ $count',
-              hintText: pending ? null : (page + 1).toString(),
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+              hintText: pending
+                  ? doc?.pageNumber(page)?.toString() ?? '≈${page + 1}'
+                  : (page + 1).toString(),
             ),
             onFieldSubmitted: (v) {
               final p = int.tryParse(v);

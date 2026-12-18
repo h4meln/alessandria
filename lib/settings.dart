@@ -375,7 +375,7 @@ Future<void> _alignmentOptions(BuildContext context, NativeSession s) async {
             'compactAlignment',
             'Forced alignment',
             selected: active,
-            info: 'Use the audio to time the printed words.',
+            info: 'Check short clips during linked reading, even when transcription is paused.',
           ),
           _row(
             c,
@@ -387,17 +387,6 @@ Future<void> _alignmentOptions(BuildContext context, NativeSession s) async {
           ),
         ],
       ]),
-      if (active && s.prefs['autoSpeech'] == false)
-        _cluster(s, [
-          _switch(
-            c,
-            s,
-            Icons.transcribe,
-            'autoSpeech',
-            'Automatic transcription',
-            info: 'Enable transcription for new alignment work.',
-          ),
-        ]),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Text(
