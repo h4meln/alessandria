@@ -174,6 +174,83 @@ class LocalRepairs {
   bool _acknowledged = false, _coldPlay = false;
   int _passes = 0;
   bool get holding => _heldSerial != null;
+  // Wait once after locating a new destination or recovering lost speech.
+  // A verified double tap never takes this path. Only continuous support
+  // from the paused clock counts, not a few words on a later page.
+  bool buffering = false;
+  Timer? _bufferDeadline;
+  bool _waitedForBuffer = false, _startedBufferWait = false;
+  int _bufferPasses = 0;
+  bool _startWhenReady(Narration t) {
+    if (compact || !canSearch) return true;
+    final target = (38000 * s.audio.value.number('rate', 1)).round().clamp(
+      32000,
+      64000,
+    );
+    final end = math.min(
+      s.sample + target,
+      (s.sound!.number('duration') * 1000).round(),
+    );
+    final gap = firstGap(t, s.sample, end);
+    if (gap == null) return true;
+    final ahead = math.max(0, gap - s.sample);
+    // A slow decoder can still be on its first clip after a minute.
+    // Time alone cannot justify restarting on the last word of a phrase.
+    final minimum = (target * .6).round();
+    if ((_waitedForBuffer || _bufferPasses >= 3) && ahead >= minimum) {
+      return true;
+    }
+    if (!buffering) {
+      buffering = true;
+      _waitedForBuffer = false;
+      final owner = _heldSerial;
+      // Finding the passage may consume almost the whole search budget.
+      // Give prefill its own bounded wait, only once per pause.
+      if (!_startedBufferWait) {
+        _startedBufferWait = true;
+        deadline?.cancel();
+        deadline = Timer(const Duration(seconds: 145), () {
+          if (_heldSerial == owner && !s.disposed) {
+            fail('Could not match this passage.');
+          }
+        });
+      }
+      _bufferDeadline = Timer(const Duration(seconds: 55), () {
+        if (owner != _heldSerial || !buffering || s.disposed) return;
+        _waitedForBuffer = true;
+        final track = s.timing;
+        if (track != null) reconcileHeld(track);
+      });
+    }
+    s.audioInfo({'bufferingSpeech': true, 'bufferSeconds': ahead ~/ 1000});
+    return false;
+  }
+
+  void playBuffered() {
+    final t = s.timing;
+    if (!buffering ||
+        _heldSerial != s.serial ||
+        !s.following ||
+        !s.visible ||
+        !s.audio.value.flag('paused') ||
+        t == null ||
+        s.audio.value.flag('seeking'))
+      return;
+    if (!coversPosition(t, s.sample)) {
+      buffering = false;
+      s.audioInfo({'bufferingSpeech': false});
+      return;
+    }
+    final i = t.at(s.sample);
+    cancelCheck();
+    s.showWord(t, i);
+    unawaited(s.media('play'));
+  }
+
+  void bufferedClip() {
+    if (buffering) _bufferPasses++;
+  }
+
   // A user-enabled local word aligner works on a bounded audio clip.
   // Never start or resume full-book transcription to check a word.
   bool get canSearch =>
@@ -187,6 +264,12 @@ class LocalRepairs {
                 s.speech.book == s.sound);
 
   bool supports(Narration t, int i, int ms) {
+    if (!compact &&
+        t.inPassage(i) &&
+        i + 1 < t.times.length &&
+        ms >= t.times[i] &&
+        ms < t.times[i + 1])
+      return true;
     if (i < 0 || i >= t.times.length || (ms - t.times[i]).abs() > 1800) {
       return false;
     }
@@ -279,6 +362,7 @@ class LocalRepairs {
   // has already visited this part of the recording.
   (int, double)? get heldClip {
     if (compact ||
+        buffering ||
         !_acknowledged ||
         _heldSerial != s.serial ||
         !canSearch ||
@@ -313,7 +397,8 @@ class LocalRepairs {
       final edge = t.times[i] + 1801;
       if (edge > from &&
           edge <= until &&
-          (i + 1 == t.times.length || t.times[i + 1] > edge))
+          (i + 1 == t.times.length || t.times[i + 1] > edge) &&
+          !supports(t, i, edge))
         return edge;
       if (i + 1 == t.times.length || t.times[i + 1] > until) break;
       if (!supports(t, i + 1, t.times[i + 1])) return t.times[i + 1];
@@ -379,6 +464,11 @@ class LocalRepairs {
     // valid for one tick. Avoid a burst of sound followed by another hold.
     if (!supports(t, i, s.sample) ||
         !compact && firstGap(t, s.sample, s.sample + 550) != null) {
+      if (buffering) {
+        buffering = false;
+        _bufferDeadline?.cancel();
+        s.audioInfo({'bufferingSpeech': false});
+      }
       final first = _verifiedOpening(t);
       if (first >= 0) {
         cancelCheck();
@@ -389,6 +479,7 @@ class LocalRepairs {
       retryHeld();
       return;
     }
+    if (!_startWhenReady(t)) return;
     cancelCheck();
     s.showWord(t, i);
     unawaited(s.media('play'));
@@ -468,6 +559,11 @@ class LocalRepairs {
   void cancelCheck() {
     if (!checking) return;
     deadline?.cancel();
+    _bufferDeadline?.cancel();
+    _bufferPasses = 0;
+    _waitedForBuffer = false;
+    _startedBufferWait = false;
+    buffering = false;
     if (holding) timer?.cancel();
     _heldSerial = _rollingSerial = null;
     _acknowledged = false;
@@ -477,6 +573,7 @@ class LocalRepairs {
         'checkingWord': false,
         'waitingForWord': false,
         'waitingForPassage': false,
+        'bufferingSpeech': false,
         'matchUnavailable': false,
       });
     }
@@ -549,7 +646,18 @@ class LocalRepairs {
         s.pinned = q.word;
         s.pinnedAt = target;
         s.showWord(index, q.word);
-        unawaited(s.media('word', target));
+        final prepare =
+            q.buffered &&
+            !compact &&
+            canSearch &&
+            firstGap(index, target, target + 38000) != null;
+        unawaited(s.media('word', target, prepare));
+        if (prepare) {
+          hold();
+          s.pinned = q.word;
+          s.pinnedAt = target;
+          s.showWord(index, q.word);
+        }
         s.speech.prioritize(target / 1000);
       } else {
         s.pinned = -1;

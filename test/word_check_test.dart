@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:alessandria/documents.dart'
     show Section, BookParagraph, ParagraphFormat;
 import 'package:material_ui/material_ui.dart';
@@ -8,10 +10,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _SeekSession extends NativeSession {
   final commands = <Data>[];
+  final appends = <Data>[];
   String result = '';
   @override
   Future<dynamic> platform(String op, [Data args = const {}]) async {
     if (op == 'media') commands.add(args);
+    if (op == 'speech' && args['action'] == 'append') {
+      appends.add(args);
+      return true;
+    }
     if (op == 'speech' && args['action'] == 'clip') {
       commands.add(args);
       return true;
@@ -863,6 +870,186 @@ void main() {
     },
   );
 
+  test('read-ahead queues two more clips before the first merge', () async {
+    final s = session(compact: false);
+    s.timing = clock(300, 120000);
+    s.audioInfo({'paused': false});
+    s.sound!['time'] = 120.0;
+    await s.speech.refill(s.sound!, 0);
+    expect(s.appends, hasLength(2));
+    expect(s.appends.first['after'], s.commands.single['clip']);
+    expect(s.appends.last['after'], s.appends.first['clip']);
+    expect(
+      s.appends.first['center'],
+      closeTo(s.commands.single.number('center') + 16, .001),
+    );
+    s.result = '{}';
+    await s.speech.refill(s.sound!, 0);
+    expect(s.speech.clip, s.appends.first['clip']);
+    s.seekWord(0, 800 * 9);
+    await s.speech.refill(s.sound!, 0);
+    expect(s.speech.clip, isNull);
+    await s.speech.refill(s.sound!, 0);
+    expect(s.speech.priority, s.pinnedAt / 1000);
+  });
+
+  test('retiming for silence keeps the passage but lowers word confidence', () {
+    final s = session(compact: false);
+    final words = List.generate(20, (i) => 'unique${i}token');
+    final track = Narration.build(
+      [words.join(' ')],
+      12000,
+      [],
+      {},
+      [
+        {
+          'segments': [
+            {
+              'words': [
+                for (int i = 0; i < words.length; i++)
+                  {'text': words[i], 'start': 1 + .4 * i, 'end': 1.3 + .4 * i},
+              ],
+            },
+          ],
+          'pauses': [
+            [2.75, 3.55],
+          ],
+        },
+      ],
+    );
+    expect(track.rank[5], 1);
+    expect(track.times[5], 3550);
+    expect(track.inPassage(5), isTrue);
+    expect(s.repairs.firstGap(track, 2000, 7100), isNull);
+    final checkpoint = Narration.build(
+      [words.join(' ')],
+      12000,
+      [
+        {
+          'words': [
+            for (int i = 0; i < words.length; i++)
+              {'text': words[i], 'start': 1 + .4 * i, 'end': 1.3 + .4 * i},
+          ],
+          'pauses': [
+            [2.75, 3.55],
+          ],
+        },
+      ],
+      {},
+      [],
+    );
+    expect(checkpoint.rank[5], 1);
+    expect(checkpoint.inPassage(5), isTrue);
+    expect(s.repairs.firstGap(checkpoint, 2000, 7100), isNull);
+  });
+
+  test('speech confirmed in one clip spans a pause without confirming hidden words', () {
+    final s = session(compact: false);
+    final words = List.generate(23, (i) => 'unique${i}token');
+    Narration withClips(bool split) {
+      final rows = [
+        for (int i = 0; i < words.length; i++)
+          {
+            'text': i >= 6 && i < 16 ? 'unheard$i' : words[i],
+            'start': 1 + i * .4,
+            'end': 1.32 + i * .4,
+          },
+      ];
+      return Narration.build(
+        [words.join(' ')],
+        14000,
+        [],
+        {},
+        [
+          for (final group
+              in split
+                  ? [rows.take(11).toList(), rows.skip(11).toList()]
+                  : [rows])
+            {
+              'segments': [
+                {'words': group},
+              ],
+            },
+        ],
+      );
+    }
+
+    final t = withClips(false);
+    expect(t.rank[10], 0);
+    expect(t.inPassage(10), isTrue);
+    expect(s.repairs.needsCheck(t, 10), isTrue);
+    expect(s.repairs.firstGap(t, 2000, 8400), isNull);
+    final unrelated = withClips(true);
+    expect(unrelated.inPassage(10), isFalse);
+    expect(s.repairs.firstGap(unrelated, 2000, 8400), isNotNull);
+  });
+
+  test(
+    'two damaged phrases only bridge a short gap with similar speech density',
+    () {
+      final s = session(compact: false);
+      final words = List.generate(30, (i) => 'unique${i}token');
+      Narration damaged({int inserted = 0}) {
+        final tokens = [
+          for (int i = 0; i < words.length; i++) ...[
+            if (i == 14)
+              for (int j = 0; j < inserted; j++) 'extra${j}speech',
+            i == 6 || i >= 8 && i < 17 || i == 19 ? 'unheard$i' : words[i],
+          ],
+        ];
+        return Narration.build(
+          [words.join(' ')],
+          14000,
+          [],
+          {},
+          [
+            {
+              'segments': [
+                {
+                  'words': [
+                    for (int i = 0; i < tokens.length; i++)
+                      {
+                        'text': tokens[i],
+                        'start': 1 + .26 * i,
+                        'end': 1.21 + .26 * i,
+                      },
+                  ],
+                },
+              ],
+            },
+          ],
+        );
+      }
+
+      final t = damaged();
+      expect(t.inPassage(12), isTrue);
+      expect(t.rank[12], 0);
+      expect(s.repairs.needsCheck(t, 12), isTrue);
+      expect(s.repairs.firstGap(t, 2600, 5750), isNull);
+      expect(damaged(inserted: 5).inPassage(12), isFalse);
+    },
+  );
+
+  test('a second tap cancels prefill and seeks immediately inside a verified phrase', () async {
+    final s = session(compact: false);
+    s.audioInfo({'paused': true});
+    s.sample = 120400;
+    s.sound!['time'] = 120.4;
+    s.timing = clock(300, 120000);
+    s.repairs.hold(rolling: true);
+    s.repairs.pausedClock();
+    s.repairs.reconcileHeld(s.timing!);
+    expect(s.repairs.buffering, isTrue);
+    await s.speech.refill(s.sound!, 0);
+    expect(s.commands.last['action'], 'clip');
+    s.seekWord(0, 304 * 9);
+    expect(s.commands.last['action'], 'word');
+    expect(s.commands.last['bufferWord'], isNull);
+    expect(s.repairs.buffering, isFalse);
+    s.repairs.playBuffered();
+    expect(s.commands.last['action'], 'word');
+  });
+
   test(
     'standard holds retry the paused clock behind a completed checkpoint',
     () async {
@@ -890,6 +1077,69 @@ void main() {
     },
   );
 
+  testWidgets('a slow first clip cannot restart a few seconds of speech', (
+    tester,
+  ) async {
+    final s = session(compact: false);
+    s.sample = 120400;
+    s.sound!['time'] = 120.4;
+    s.timing = clock(300, 120000);
+    s.repairs.hold(rolling: true);
+    s.repairs.pausedClock();
+    s.repairs.reconcileHeld(s.timing!);
+    await tester.pump(const Duration(seconds: 56));
+    expect(s.repairs.buffering, isTrue);
+    expect(s.commands.where((m) => m['action'] == 'play'), isEmpty);
+    final more = clock(300, 120000);
+    more.rank.fillRange(300, 370, 4);
+    more.evidence = Int32List.fromList(List.generate(70, (i) => 300 + i));
+    s.timing = more;
+    s.repairs.reconcileHeld(more);
+    expect(s.commands.last['action'], 'play');
+    expect(s.repairs.holding, isFalse);
+    await tester.pump(const Duration(seconds: 100));
+    expect(s.commands.where((m) => m['action'] == 'play'), hasLength(1));
+  });
+
+  testWidgets(
+    'a late match has its own bounded wait for the following speech',
+    (tester) async {
+      final s = session(compact: false);
+      s.sample = 120400;
+      s.sound!['time'] = 120.4;
+      s.repairs.hold(rolling: true);
+      s.repairs.pausedClock();
+      await tester.pump(const Duration(seconds: 120));
+      s.timing = clock(300, 120000);
+      s.repairs.reconcileHeld(s.timing!);
+      await tester.pump(const Duration(seconds: 30));
+      expect(s.repairs.buffering, isTrue);
+      expect(s.repairs.holding, isTrue);
+      s.repairs.playBuffered();
+      expect(s.commands.last['action'], 'play');
+      await tester.pump(const Duration(seconds: 150));
+      expect(s.following, isTrue);
+      expect(s.commands, hasLength(1));
+    },
+  );
+
+  test(
+    'screen-off listening queues speech, a paused hidden reader does not',
+    () async {
+      final s = session(compact: false);
+      s.visible = false;
+      s.timing = clock(300, 120000);
+      s.sound!['time'] = 120.0;
+      s.audioInfo({'paused': true});
+      await s.speech.refill(s.sound!, 0);
+      expect(s.commands, isEmpty);
+      s.audioInfo({'paused': false});
+      await s.speech.refill(s.sound!, 0);
+      expect(s.appends, hasLength(2));
+      expect(s.commands.single['action'], 'clip');
+    },
+  );
+
   test(
     'standard recovery needs a match at the acknowledged playhead',
     () async {
@@ -903,6 +1153,14 @@ void main() {
       expect(s.repairs.holding, isTrue);
       s.timing = clock(300, 120000);
       s.repairs.reconcileHeld(s.timing!);
+      expect(s.repairs.buffering, isTrue);
+      expect(s.commands.where((m) => m['action'] == 'play'), isEmpty);
+      expect(s.audio.value['bufferSeconds'], inInclusiveRange(4, 7));
+      final full = clock(300, 120000);
+      full.rank.fillRange(300, 420, 4);
+      full.evidence = Int32List.fromList(List.generate(120, (i) => 300 + i));
+      s.timing = full;
+      s.repairs.reconcileHeld(full);
       expect(s.commands.last['action'], 'play');
       expect(s.highlight.value, 301);
       expect(s.repairs.holding, isFalse);

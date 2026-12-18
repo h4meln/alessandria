@@ -9,9 +9,12 @@ class _CheckingAudio extends StatelessWidget {
     final attempt = audio.integer('checkAttempt');
     final waiting = audio.flag('waitingForWord');
     final passage = audio.flag('waitingForPassage');
+    final buffering = audio.flag('bufferingSpeech');
     final unavailable = audio.flag('matchUnavailable');
     final label = unavailable
         ? 'Paused · No verified timing'
+        : buffering
+        ? 'Matching ahead'
         : attempt == 0
         ? 'Waiting for device resources'
         : passage
@@ -38,7 +41,9 @@ class _CheckingAudio extends StatelessWidget {
               SizedBox.square(
                 dimension: 32,
                 child: Center(
-                  child: attempt == 0
+                  child: buffering
+                      ? const Icon(Icons.playlist_play_rounded)
+                      : attempt == 0
                       ? const Icon(Icons.hourglass_empty)
                       : Text(
                           '$attempt/${passage ? 3 : 5}',
@@ -52,12 +57,19 @@ class _CheckingAudio extends StatelessWidget {
               child: Semantics(
                 liveRegion: true,
                 child: Text(
-                  tr(context, label),
+                  buffering
+                      ? "${tr(context, label)} · ${audio.integer('bufferSeconds')} s"
+                      : tr(context, label),
                   style: Theme.of(context).textTheme.labelMedium,
                 ),
               ),
             ),
-            if (passage)
+            if (buffering)
+              TextButton(
+                onPressed: session.repairs.playBuffered,
+                child: Text(tr(context, 'Play now')),
+              ),
+            if (passage && !buffering)
               TextButton(
                 onPressed: session.repairs.listenOnly,
                 child: Text(tr(context, 'Listen only')),

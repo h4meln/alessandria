@@ -238,6 +238,8 @@ public final class MainActivity extends FlutterActivity {
             case "paused":return w.batteryPaused();
             case "poll":return w.status(id,number(call,"cursor").intValue());
             case "clip":return w.requestPriorityClip(id,clip,number(call,"center").doubleValue(),"",Boolean.TRUE.equals(call.argument("checkWord")),Boolean.TRUE.equals(call.argument("urgent")));
+            case "append":return w.appendClip(id,arg(call,"after"),clip,number(call,"center").doubleValue());
+            case "drop":w.dropClips(id,clip);break;
             case "retarget":return w.retarget(id,clip,number(call,"center").doubleValue(),Boolean.TRUE.equals(call.argument("checkWord")),Boolean.TRUE.equals(call.argument("urgent")));
             case "result":return w.priorityResult(id,clip);
             case "release":w.releasePriorityClip(id,clip);break;

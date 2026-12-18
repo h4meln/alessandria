@@ -38,6 +38,7 @@ class LiveProbe extends NativeSession {
   bool prepared = false, started = false, tapping = false, done = false;
   final List<int> attempts = [6500, 18000, 34000, 53000, 76000, 105000];
   final wordTargets = <int>[];
+  int observeMs = 152000;
   int firstMeasured = 0;
   Narration? lastTiming;
   bool verifiedTap = false;
@@ -94,6 +95,13 @@ class LiveProbe extends NativeSession {
       final pack = File('$dir/cavaalign.onnx');
       final compact = await pack.exists();
       longSeeks = !synthetic && await File('$dir/long-seeks').exists();
+      final observation = File('$dir/observe-ms');
+      if (await observation.exists()) {
+        observeMs =
+            (int.tryParse((await observation.readAsString()).trim()) ??
+                    observeMs)
+                .clamp(15000, 480000);
+      }
       final targets = File('$dir/word-seeks');
       if (!synthetic && await targets.exists()) {
         wordTargets.addAll(
@@ -396,6 +404,8 @@ class LiveProbe extends NativeSession {
           'checkCenter': repairs.check?.center,
           'checkAttempt': repairs.check?.attempts,
           'held': repairs.holding,
+          'prefill': repairs.buffering,
+          'bufferSeconds': audio.value['bufferSeconds'],
           'activeRepair': repairs.busy,
           'deferred': repairs.retry?.isAfter(DateTime.now()) ?? false,
         });
@@ -455,7 +465,7 @@ class LiveProbe extends NativeSession {
                       (finishWithScrub
                           ? 140000
                           : wordTargets.length == 1
-                          ? 152000
+                          ? observeMs
                           : 72000) ||
           longSeeks && age >= 140000 ||
           age >= 600000 ||

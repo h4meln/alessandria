@@ -292,6 +292,7 @@ final class WhisperBridge {
         final double center;
         final byte[] pcm;
         boolean started;
+        PriorityClip next;
         String result;
         final boolean checkWord, urgent;
         PriorityClip(String id, double center, byte[] pcm, boolean checkWord, boolean urgent) {
@@ -315,7 +316,29 @@ final class WhisperBridge {
         byte[] pcm = encoded.isEmpty() ? null : android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
         if (pcm != null && (pcm.length < 2 || pcm.length % 2 != 0 || pcm.length > 800000)) return false;
         current.priority = new PriorityClip(id, center, pcm, checkWord, urgent);
+        notifyAll();
         return true;
+    }
+
+    // Only metadata is queued. One worker reuses the loaded model and
+    // decodes each window after releasing the previous PCM buffer.
+    synchronized boolean appendClip(String book, String after, String id, double center) {
+        Job current = matching(book);
+        if (current == null || current.cancelled || !current.running || !validId(id)
+                || !Double.isFinite(center) || center < 0) return false;
+        PriorityClip tail = current.priority;
+        if (tail == null) return false;
+        if (tail.next != null) tail = tail.next;
+        if (tail.next != null || !tail.id.equals(after) || center <= tail.center) return false;
+        tail.next = new PriorityClip(id, center, null, false, true);
+        notifyAll();
+        return true;
+    }
+
+    synchronized void dropClips(String book, String head) {
+        Job current = matching(book);
+        if (current != null && current.priority != null && current.priority.id.equals(head))
+            current.priority = null;
     }
 
     synchronized boolean retarget(String book,String id,double center,boolean checkWord,boolean urgent) {
@@ -335,13 +358,14 @@ final class WhisperBridge {
 
     @JavascriptInterface public synchronized void releasePriorityClip(String book, String id) {
         Job current = matching(book);
-        if (current != null && current.priority != null && current.priority.id.equals(id)) current.priority = null;
+        if (current != null && current.priority != null && current.priority.id.equals(id)) current.priority = current.priority.next;
     }
 
     private boolean runPriority(Job current, long handle, boolean checksOnly) {
         PriorityClip clip;
         synchronized (this) {
             clip = current.priority;
+            while (clip != null && clip.result != null) clip = clip.next;
             if (clip == null || clip.started || current.cancelled || (checksOnly && !clip.urgent)) return false;
             clip.started = true;
         }
@@ -350,16 +374,41 @@ final class WhisperBridge {
         int priority = android.os.Process.getThreadPriority(android.os.Process.myTid());
         String result;
         try {
-            if (clip.urgent) android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
+            int budget = Math.min(threads(false), current.threads);
+            if (clip.urgent) {
+                int cores = Runtime.getRuntime().availableProcessors();
+                // Let an urgent decode use a second core at lower priority
+                // on small phones. The long transcript keeps its old cap.
+                android.os.Process.setThreadPriority(cores <= 3 ? 5 : android.os.Process.THREAD_PRIORITY_DEFAULT);
+                budget = Math.min(cores, cores >= 8 ? 3 : 2);
+            }
             result = WhisperEngine.priorityClip(handle, context, current.input, current.document, current.language,
-                Math.min(threads(false), current.threads), ignored -> {
+                budget, ignored -> {
                     awaitPower(current);
                 }, clip.center, clip.pcm, clip.checkWord ? 16 : 24).toString();
         } catch (Exception failure) { result = "{}"; }
         finally {
             if (clip.urgent) android.os.Process.setThreadPriority(priority);
         }
-        synchronized (this) { clip.result = result; }
+        synchronized (this) {
+            clip.result = result;
+            // Dart polls every 540 ms. Give it a chance to merge a word
+            // check and request the next passage before starting another
+            // long sequential inference. wait releases the bridge lock.
+            if (clip.urgent && current.priority == clip && clip.next == null) {
+                long until = android.os.SystemClock.elapsedRealtime() + 1800;
+                while (!current.cancelled && clip.next == null &&
+                        (current.priority == clip || current.priority == null)) {
+                    long left = until - android.os.SystemClock.elapsedRealtime();
+                    if (left <= 0) break;
+                    try { wait(left); }
+                    catch (InterruptedException stopped) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        }
         return true;
     }
 

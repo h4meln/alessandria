@@ -1,5 +1,43 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.16 · Matching ahead during linked reading
+
+### Standard timing
+
+A new destination that needs a word check stays silent at the corrected position while the reader matches the following passage. A tap on an already verified word remains a direct seek. The reader shows the number of seconds of continuous support and offers **Play now**. At normal speed the initial goal is 38 seconds. A slow result alone cannot start playback. Normal page following plans up to three pages ahead, bounded to 65–150 seconds of audio or the end of the recording. The planning horizon is not a guarantee of how much has been transcribed.
+
+One native worker shares the existing model between checkpoint transcription and short overlapping windows. Its queue holds the current clip and two more requests. A jump can discard the queue. The worker allows a brief handoff after an urgent request so a full checkpoint does not automatically take precedence over a newly located passage. Screen-off listening can continue requesting windows while the session is alive. Hiding a waiting reader cancels automatic resume.
+
+Two measured runs in one clip can support following across a short interior omission if their word counts and timestamps agree. The renderer keeps estimated timings distinct. A passage match does not turn a guessed word into an instant seek anchor. A real hole in the visible reader still stops audio and highlighting together.
+
+### Dune checks
+
+The private fixture was the same Italian Dune EPUB and MP3. On the Redmi Note 12S with Android 15 and 0.6.14, the visible reader stayed paused at 5,125.011 s after the song while transcription was active. The phone then locked.
+
+For a separate local comparison, the Windows host (Intel i7-9750H, WSL, whisper.cpp tiny Q5_1 CPU, two threads) supplied ten 24-second windows spaced 16 seconds apart to the Flutter matcher on an excerpt. Starting at 5,115 s, the earlier support rule left a gap from 5,193.0 to 5,196.7 s. The new rule covered the passage continuously to 5,275.71 s. Both runs had the same 321 measured word comparisons with a separate Italian wav2vec2 int8 ONNX Runtime CPU reference (median absolute difference 132 ms, p95 528 ms). This measures coverage with results already available. It cannot establish live decode speed or exact word accuracy.
+
+The page 21 check used a different passage near 338 s. With several tokens misheard at the boundaries, the earlier local replay left a roughly two-second gap starting near 380 s. Replaying seven short samples with the revised same-clip tests kept coverage from 338.430 s to 423.120 s. Each damaged boundary still requires three timed hits in order, an adjacent pair and a distinctive word. The shorter extension allows at most four seconds and checks the number of decoded tokens against the intervening text.
+
+### Live low-memory probe
+
+The Android 16 x86_64 emulator ran with two virtual CPUs, about 2 GiB of RAM, Standard timing, bundled tiny Q5_1 Whisper on CPU, the full private Italian Dune files and no existing transcript. The probe double-tapped printed word 904 and recorded Android's audio clock and the rendered page of each new highlight. An allocation helper reduced available memory during the initial part of each run, and the app received a critical memory trim. The emulator ran with audio output disabled, so these checks cannot verify audible synchronization on the Redmi.
+
+The 0.6.15 test build acknowledged the double tap in 49 ms. It moved the silent seek from 332.110 s to 338.430 s in about 48 seconds, then waited 55 seconds for more matching speech. It played 49.846 seconds from page 19 through page 22 and paused at 388.276 s. It resumed there automatically after 81 seconds. The probe recorded 129 highlight frames with zero page mismatches. Available RAM fell to 315 MiB and sampled peak PSS was 275 MiB. This emulator was slower than real time. The stress allocation ran for about 200 seconds and had been released before automatic resume.
+
+In the emulator's saved live results, silence correction shifted several word onsets by more than 100 ms. Their rank correctly dropped to estimated. Testing the whole EPUB with the first four windows reproduced the 376.928–379.878 s hole. The reader now determines passage membership after conflict resolution and before adjusting for silence, then rechecks both endpoints against the resulting clock. With those same four windows the first unsupported point moved to 388.260 s. With seven windows it moved to 411.327 s. Estimated times do not become measured times.
+
+### Physical phone
+
+On the Redmi Note 12S the 0.6.15 test build resumed the existing 8% transcript. A double tap on page 126 started the requested passage. The Android clock was 5,123.200 s. Three short windows of internal playback matched the same MP3 at 5,123.207 s, with normalized correlations above 0.99. We heard the selected word and the next sentence. This is a decoder check. It measures the position in the file independently of word accuracy. A later hold at 5,145.385 s took about 118 seconds to resume automatically. Android reported thermal status 2. Normal power limits remained enabled.
+
+The 0.6.16 revision applies the same checks to sequential speech as well as requested clips. During a merge it uses at most one temporary byte per word for the sequential runs. The resulting evidence uses one bit per word. It prioritizes the next clip earlier when the last decode was slow.
+
+After that refill, playback advanced for 112 s on 0.6.15 through page 129 with no pause observed before the test stopped it. On 0.6.16 the same nearby tap gave the same spoken result and 7 ms difference against the player clock. It still paused after about 22 seconds, then resumed after 18.8 seconds at 5,145.528 s. The two runs had different amounts of cached timing information. Their wait times are observations, not a controlled speed comparison.
+
+With 0.6.16 still transcribing, a fresh tap well beyond the checkpoint on page 226 initially projected 9,039.277 s. Five checks located the word. The first playing session reported 9,322.805 s, 173 ms after the independent CPU word estimate (9,322.632 s). The wait including prefill was about 179 seconds. The short internal recording started during playback. Its first audible sample correlated to 9,325.562 s in the source and the words agreed with the visible passage. The reader continued from page 226 to 228 until paused by the test at 9,404.984 s, about 82 seconds of uninterrupted listening. This is longer than the 37 seconds visible in the prefill indicator just before playback. The Redmi used the bundled Whisper tiny Q5_1 CPU backend in Standard mode. These samples do not demonstrate uninterrupted playback for an entire book.
+
+A repeat double tap on page 126 after background repairs played from 5,123.200 s to 5,211.845 s without an observed stop. The test paused playback and restored the original position at 5,125.011 s on page 126 with transcription active. Static analysis and 114 Flutter tests passed. The private fixture and device recordings are excluded from version control.
+
 ## Flutter 0.6.14 · Audio after double taps
 
 ### What the player clock missed

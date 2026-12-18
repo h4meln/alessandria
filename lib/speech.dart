@@ -16,6 +16,8 @@ class Speech {
   int? heldOwner;
   bool checkingWord = false;
   final recentGaps = <int>{};
+  final _ahead = <(String, double)>[];
+  bool _redirect = false;
   final queued = <double>[];
   final attempted = <int>{};
   double lead = 7;
@@ -46,6 +48,8 @@ class Speech {
     cursor = 0;
     through = data.number('through');
     queued.clear();
+    _ahead.clear();
+    _redirect = false;
     attempted.clear();
     recentGaps.clear();
     heldOwner = null;
@@ -156,6 +160,12 @@ class Speech {
     if (book == null || book != s.sound) return;
     queued.clear();
     recentGaps.clear();
+    _redirect =
+        clip != null &&
+        priority != null &&
+        (priority! < time - 12 ||
+            priority! > time + 50 ||
+            s.repairs.active != null);
     requested = time > through + 2 ? time + 6 : null;
     if (requested != null) queued.add(requested!);
     buffer();
@@ -169,21 +179,23 @@ class Speech {
     if (d.pages.isEmpty || length <= 0) return;
     final p =
         s.reader.integer('page') + (s.reader['layout'] == 'spread' ? 4 : 3);
-    double until = t + 90;
+    double until = t + 120;
     if (p < d.pages.length) {
       final next = d.pages[p], offset = index.bases[next.section] + next.start;
       final i = floorIndex(
         index.starts.length,
         (i) => index.starts[i] <= offset,
       );
-      if (i >= 0) until = (index.times[i] / 1000).clamp(t + 30, t + 90);
+      if (i >= 0) until = (index.times[i] / 1000).clamp(t + 65, t + 150);
     }
     queued.removeWhere((x) => x < t - 12 || x > until + 12 || x < through);
-    if (!s.repairs.compact && s.following && s.visible) {
+    if (!s.repairs.compact &&
+        s.following &&
+        (s.visible || !s.audio.value.flag('paused'))) {
       // Plan against the actual word clock. A slow previous request must
       // never project the next clip past an unverified sentence.
       queued.clear();
-      if (s.repairs.checking) return;
+      if (s.repairs.checking && !s.repairs.buffering) return;
       var cursor = (t * 1000).round();
       final end = (math.min(length, until) * 1000).round();
       while (cursor < end && queued.length < 5) {
@@ -192,7 +204,14 @@ class Speech {
         // A 24 s clip starts six seconds before the hole. Overlap the
         // next one by eight seconds to avoid relying on a clipped word.
         final center = math.min(length, gap / 1000 + 6);
-        if (!recentGaps.contains(center ~/ 4)) queued.add(center);
+        if (!recentGaps.contains(center ~/ 4)) {
+          queued.add(center);
+        } else if (queued.isEmpty && gap < (t + 16) * 1000) {
+          // A clipped word at the edge needs another context. Do not
+          // keep skipping the same hole until the listener reaches it.
+          final retry = math.max(0.0, center - 7);
+          if (!recentGaps.contains(retry ~/ 4)) queued.add(retry);
+        }
         cursor = gap + 16000;
       }
       return;
@@ -230,6 +249,21 @@ class Speech {
         (s.repairs.check?.buffered == true || s.repairs.holding) &&
         s.sound == b)
       return;
+    if (clip != null &&
+        standard &&
+        (_redirect ||
+            (_ahead.isNotEmpty &&
+                target != null &&
+                (priority! - target).abs() > 9))) {
+      _redirect = false;
+      await call('drop', b, {'clip': clip});
+      if (token != epoch) return;
+      clip = null;
+      priority = null;
+      _ahead.clear();
+      heldOwner = null;
+      return;
+    }
     if (clip != null) {
       final key = clip!;
       final time = b.number('time');
@@ -237,6 +271,7 @@ class Speech {
       final current =
           wanted ?? time + (s.audio.value.flag('paused') ? 6 : lead);
       if (priority != null &&
+          _ahead.isEmpty &&
           (target != null
               ? (priority! - target).abs() > 3 ||
                     checkingWord != short ||
@@ -279,6 +314,7 @@ class Speech {
           priority != null &&
           (priority! - target).abs() <= 3;
       s.repairs.completedClip(heldOwner);
+      if (standard && heldOwner == null && !checked) s.repairs.bufferedClip();
       heldOwner = null;
       checkingWord = false;
       if (r.items('segments').isNotEmpty) {
@@ -303,7 +339,15 @@ class Speech {
         }
         if (token != epoch) return;
       }
-      clip = null;
+      if (_ahead.isEmpty) {
+        clip = null;
+        _redirect = false;
+      } else {
+        final next = _ahead.removeAt(0);
+        clip = next.$1;
+        priority = next.$2;
+        queuedAt = elapsed.elapsedMilliseconds;
+      }
       if (checked && r.items('segments').isEmpty && s.timing != null) {
         s.repairs.advance(q, s.timing!);
       }
@@ -314,11 +358,11 @@ class Speech {
     if (q != null && (q != s.repairs.active || q.waiting)) return;
     if (standard &&
         target == null &&
-        (s.repairs.checking ||
+        (s.repairs.checking && !s.repairs.buffering ||
             s.aligning ||
             !s.following ||
-            !s.visible ||
-            s.audio.value.flag('paused') && requested == null))
+            s.audio.value.flag('paused') &&
+                (!s.visible || requested == null && !s.repairs.buffering)))
       return;
     if (target == null && s.sound == b && s.repairs.covers(s.sample)) return;
     buffer();
@@ -333,7 +377,9 @@ class Speech {
               'clip': key,
               'center': center,
               if (short) 'checkWord': true,
-              if (target != null || standard && center <= b.number('time') + 30)
+              if (target != null ||
+                  standard &&
+                      center <= b.number('time') + math.max(38.0, lead + 15))
                 'urgent': true,
             }) ==
             true &&
@@ -351,6 +397,31 @@ class Speech {
       queued.remove(center);
       clip = key;
       priority = center;
+      if (standard && target == null && !_redirect) {
+        // Reserve two adjacent windows before Dart starts merging the
+        // first one. Each job only owns timings, never another model.
+        var after = key, previous = center;
+        for (final next in queued.take(2).toList()) {
+          if (_redirect ||
+              next - previous < 12 ||
+              next > b.number('time') + 115)
+            break;
+          final id = uniqueId();
+          if (await call('append', b, {
+                    'after': after,
+                    'clip': id,
+                    'center': next,
+                  }) !=
+                  true ||
+              token != epoch)
+            break;
+          _ahead.add((id, next));
+          recentGaps.add(next ~/ 4);
+          if (recentGaps.length > 32) recentGaps.remove(recentGaps.first);
+          previous = next;
+          after = id;
+        }
+      }
     }
   }
 

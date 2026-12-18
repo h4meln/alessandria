@@ -478,6 +478,7 @@ void main() {
     s.doc = ReaderDocument('', [Section('one two three')], true)
       ..pages = [const Leaf(0)];
     final requests = <double>[];
+    final ahead = <double>[];
     binding.defaultBinaryMessenger.setMockMethodCallHandler(s.channel, (
       call,
     ) async {
@@ -486,6 +487,11 @@ void main() {
       if (call.arguments['action'] == 'clip') {
         requests.add(call.arguments['center']);
         return requests.length > 1;
+      }
+      if (call.arguments['action'] == 'append') {
+        expect(call.arguments['after'], isNotEmpty);
+        ahead.add(call.arguments['center']);
+        return true;
       }
       if (call.arguments['action'] == 'result') return '';
       fail('Unexpected action');
@@ -496,6 +502,7 @@ void main() {
     await speech.refill(b, 0);
     await speech.refill(b, 0);
     expect(requests, [156, 156]);
+    expect(ahead, [172, 188]);
     expect(speech.clip, isNotNull);
     s.dispose();
   });

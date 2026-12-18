@@ -152,6 +152,7 @@ final class WhisperEngine {
         SegmentWindow window = new SegmentWindow(handle, language, threads, progress, ignored -> {}, null);
         window.firstChunkSize = WINDOW_SAMPLES;
         window.collectPauses = true;
+        window.power = (android.os.PowerManager)context.getSystemService(Context.POWER_SERVICE);
         if (pcm == null) {
             decode(audio, context, document, window, Double.NaN, center, seconds);
         } else {
@@ -250,16 +251,19 @@ final class WhisperEngine {
             long lastOutput = SystemClock.elapsedRealtime();
             while (!outputEnded) {
                 window.checkProgress();
-                // Reserve up to two tap or buffer checks between normal priority
-                // windows. Share one model without starving sequential work.
+                // A tap may supersede an in-flight check. Still allow the
+                // following three clips before the next checkpoint window.
                 long consumed = window.processed - window.replay;
                 if (window.priority != null) {
                     boolean checksOnly = consumed < window.nextPriority;
-                    if ((!checksOnly || window.extraChecks < 2) &&
+                    if ((!checksOnly || window.extraChecks < 4) &&
                             window.priority.run(window.handle, checksOnly)) {
                         if (checksOnly) window.extraChecks++;
                         else {
-                            window.nextPriority = consumed + WINDOW_SAMPLES;
+                            // The first checkpoint is only 12 seconds. Waiting
+                            // for 28 would also force the next full batch.
+                            window.nextPriority = consumed + (window.processed == 0
+                                    ? window.firstChunkSize : WINDOW_SAMPLES);
                             window.extraChecks = 0;
                         }
                         // Time spent on inference is not a decoder output stall.

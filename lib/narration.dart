@@ -74,6 +74,17 @@ class Narration {
   int openingWord = -1;
   Int32List evidence = Int32List(0);
 
+  // One bit per printed word, only when we have a local passage match.
+  // This is evidence for following, never a new word time or seek anchor.
+  Uint8List? _passages;
+  bool inPassage(int i) {
+    final bits = _passages;
+    return bits != null &&
+        i >= 0 &&
+        i < times.length &&
+        bits[i >> 3] & (1 << (i & 7)) != 0;
+  }
+
   // Some linked files are excerpts. A short silent tail must not scroll
   // through an entire remaining book. Keep manual seeks as local anchors
   // until a measured cue takes over.
@@ -452,6 +463,10 @@ class Narration {
     }
 
     final priorityRuns = <List<int>>[];
+    final passages = <(int, int, int, int)>[];
+    // Full-book timestamps can contain hundreds of thousands of words.
+    // Keep only the length of the local run until the merge is complete.
+    Uint8List? transcriptRuns;
     void align(
       List rows, {
       int strength = 4,
@@ -460,6 +475,46 @@ class Narration {
       List<int>? priorityRun,
     }) {
       final decoded = <(int, int, int)>[];
+      // Never join unrelated windows. A pause or misheard proper name
+      // between two runs in the same clip can still be followed, even
+      // where there is no individual timestamp to seek to.
+      int runStart = -1, runTime = -1, runToken = 0, token = 0;
+      int left = -1, leftTime = 0, leftToken = 0, lastToken = -1;
+      final nearby = <(int, int, int)>[];
+      void remember(int a, int from, int b, int to) {
+        if (strength == 4) {
+          if (a < 0 ||
+              b <= a ||
+              b - a > 14 ||
+              rank[a] != 4 ||
+              rank[b] != 4 ||
+              times[a] != from ||
+              times[b] != to)
+            return;
+          final runs = transcriptRuns ??= Uint8List(count);
+          if (runs[a] < b - a) runs[a] = b - a;
+        } else {
+          passages.add((a, from, b, to));
+        }
+      }
+
+      // A damaged token in either boundary phrase need not break the
+      // passage. Require three timed hits including an adjacent pair
+      // and a distinctive word on each side, all in this same clip.
+      bool phrase(int k) {
+        final (a, start, first) = nearby[k];
+        final (b, _, middle) = nearby[k + 1];
+        final (c, finish, last) = nearby[k + 2];
+        return c - a <= 5 &&
+            last - first <= 5 &&
+            finish - start <= 3400 &&
+            (b == a + 1 && middle == first + 1 ||
+                c == b + 1 && last == middle + 1) &&
+            (ends[a] - starts[a] >= 5 ||
+                ends[b] - starts[b] >= 5 ||
+                ends[c] - starts[c] >= 5);
+      }
+
       // Use surrounding words to reattach after omissions, prefaces and
       // recognition errors. Common words alone never relocate the cursor.
       int cursor = -1, lastTime = 0;
@@ -577,6 +632,7 @@ class Narration {
             : math.max(0, tokens.length - 6);
         for (int j = 0; j < ready; j++) {
           final (key, t, priority, end, spelling) = tokens[j];
+          token++;
           // A split in a long word can lose a doubled consonant. Match
           // only inside the current phrase and require both full pieces.
           // Keep the observed onset of the first token, never the second.
@@ -781,6 +837,60 @@ class Narration {
                 best < 1400)
               priorityRun.add(best);
             record(best, t, priority, end);
+            if ((priority == 4 || priorityRun != null && priority == 3) &&
+                end > t) {
+              if (nearby.isNotEmpty &&
+                  (best <= nearby.last.$1 || t <= nearby.last.$2)) {
+                nearby.clear();
+              }
+              if (nearby.length == 6) nearby.removeAt(0);
+              nearby.add((best, t, token));
+              if (nearby.length == 6) {
+                final (a, from, first) = nearby[2];
+                final (b, to, last) = nearby[3];
+                final words = b - a;
+                if (words >= 2 &&
+                    words <= 11 &&
+                    to - from >= 110 * words &&
+                    to - from <= 4000 &&
+                    (last - first - words).abs() <= 3 &&
+                    phrase(0) &&
+                    phrase(3)) {
+                  remember(a, from, b, to);
+                }
+              }
+              if (lastToken != token - 1 ||
+                  best != cursor ||
+                  t <= lastTime ||
+                  t - lastTime > 1700) {
+                runStart = best;
+                runTime = t;
+                runToken = token;
+              }
+              lastToken = token;
+              if (best - runStart >= 2 && ends[best] - starts[runStart] >= 10) {
+                // Store consecutive runs as well as the gaps between them.
+                // A pause can move the estimated onset inside a matched run.
+                if (best - runStart == 2) {
+                  remember(runStart, runTime, best, t);
+                } else {
+                  remember(best - 1, lastTime, best, t);
+                }
+                final words = runStart - left;
+                final span = runTime - leftTime;
+                if (left >= 0 &&
+                    words >= 1 &&
+                    words <= 14 &&
+                    span >= words * 100 &&
+                    span <= 6000 &&
+                    (runToken - leftToken - words).abs() <= 3) {
+                  remember(left, leftTime, runStart, runTime);
+                }
+                left = best;
+                leftTime = t;
+                leftToken = token;
+              }
+            }
           }
           cursor = best + 1;
           lastTime = t;
@@ -1166,6 +1276,18 @@ class Narration {
       }
     }
     pauses.sort((a, b) => a.$1.compareTo(b.$1));
+    // Require measured endpoints after conflict resolution. A subsequent
+    // adjustment for silence can lower the timing rank without changing
+    // the words heard on both sides of the pause.
+    passages.removeWhere((p) => rank[p.$1] < 3 || rank[p.$3] < 3);
+    final runs = transcriptRuns;
+    if (runs != null) {
+      for (int i = 0; i < runs.length; i++) {
+        if (runs[i] != 0 && (rank[i] != 4 || rank[i + runs[i]] != 4)) {
+          runs[i] = 0;
+        }
+      }
+    }
     bool locked(int i) => rank[i] >= 5 || fixedAnchors.contains(starts[i]);
     for (int p = 0; p < pauses.length; p++) {
       var (start, end) = pauses[p];
@@ -1302,6 +1424,29 @@ class Narration {
           text.substring(offset, ends[i]) == item['word']) {
         times[i] = times[i + 1];
       }
+    }
+    void markPassage(int left, int right) {
+      if (times[right] <= times[left] || times[right] - times[left] > 6000)
+        return;
+      final bits = index._passages ??= Uint8List((count + 7) >> 3);
+      for (int i = left; i < right; i++) {
+        bits[i >> 3] |= 1 << (i & 7);
+      }
+    }
+
+    if (runs != null) {
+      for (int i = 0; i < runs.length; i++) {
+        if (runs[i] != 0) markPassage(i, i + runs[i]);
+      }
+    }
+    for (final (left, from, right, to) in passages) {
+      // A newer merge or a manual correction can invalidate either end.
+      if (rank[left] == 0 ||
+          rank[right] == 0 ||
+          (times[left] - from).abs() > 700 ||
+          (times[right] - to).abs() > 700)
+        continue;
+      markPassage(left, right);
     }
     index.evidence = Int32List.fromList([
       for (int j = 0; j < size; j++)
