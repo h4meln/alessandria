@@ -40,6 +40,25 @@ class WordCheck {
     predictFrom(old, i, (mid.number('start') * 1000).round());
   }
 
+  // Use measured words from this audio neighbourhood for the next probe.
+  // An interpolated word at the exact centre can be in a different sentence.
+  void heardPhrase(Narration old, Narration now) {
+    final points = now.evidence;
+    var k =
+        floorIndex(points.length, (j) => now.times[points[j]] < center - 8000) +
+        1;
+    int nearest = -1;
+    for (; k < points.length; k++) {
+      final i = points[k], time = now.times[i];
+      if (time > center + 8000) break;
+      if (now.rank[i] < 3) continue;
+      if (i < word && (lower == null || i > lower!.$1)) lower = (i, time);
+      if (i > word && (upper == null || i < upper!.$1)) upper = (i, time);
+      if (nearest < 0 || (word - i).abs() < (word - nearest).abs()) nearest = i;
+    }
+    if (nearest >= 0) predictFrom(old, nearest, now.times[nearest]);
+  }
+
   void predictFrom(Narration old, int i, int heard) {
     if (i < 0 || i >= old.times.length || word >= old.times.length) return;
     final expected = old.times[i], destination = old.times[word];
@@ -215,6 +234,53 @@ class LocalRepairs {
     if (!compact && canSearch) s.speech.prioritize(s.sample / 1000);
   }
 
+  // The standard decoder shares Whisper with sequential transcription.
+  // A stopped clock gets its own finite search, even if a rolling clip
+  // has already visited this part of the recording.
+  (int, double)? get heldClip {
+    if (compact ||
+        !_acknowledged ||
+        _heldSerial != s.serial ||
+        !canSearch ||
+        !s.following ||
+        s.aligning)
+      return null;
+    if (_passes >= 3) {
+      fail('Could not match this passage.');
+      return null;
+    }
+    final duration = s.sound!.number('duration');
+    final at = s.sample / 1000;
+    var center = at + const [5.0, -3.0, 8.0][_passes];
+    if (at < 10) center = 12.0 + _passes * 4;
+    if (duration > 24 && at > duration - 10)
+      center = duration - 12 - _passes * 4;
+    s.audioInfo({'checkAttempt': _passes + 1});
+    return (s.serial, center.clamp(0.0, duration));
+  }
+
+  void completedClip(int? owner) {
+    if (owner != null && owner == _heldSerial && owner == s.serial) _passes++;
+  }
+
+  // Locate the first hole in continuous support. Interpolated words inside
+  // a short, bounded phrase stay estimates and do not consume another pass.
+  int? firstGap(Narration t, int from, int until) {
+    if (from > until || t.times.isEmpty) return null;
+    var i = t.at(from);
+    if (!supports(t, i, from)) return from;
+    for (; i < t.times.length; i++) {
+      final edge = t.times[i] + 1801;
+      if (edge > from &&
+          edge <= until &&
+          (i + 1 == t.times.length || t.times[i + 1] > edge))
+        return edge;
+      if (i + 1 == t.times.length || t.times[i + 1] > until) break;
+      if (!supports(t, i + 1, t.times[i + 1])) return t.times[i + 1];
+    }
+    return null;
+  }
+
   void retryHeld() {
     final t = s.timing;
     if (!holding ||
@@ -238,8 +304,7 @@ class LocalRepairs {
   // zero. Only allow the first located phrase after an explicit cold play.
   int _verifiedOpening(Narration t) {
     final first = t.openingWord;
-    if (!compact ||
-        !_coldPlay ||
+    if (!_coldPlay ||
         s.sample != 0 ||
         first < 0 ||
         t.evidence.isEmpty ||
@@ -248,8 +313,12 @@ class LocalRepairs {
     final i = t.evidence.first;
     if (i - first > 8 ||
         t.times[i] > 30000 ||
-        t.rank[i] < 9 ||
-        !t.hasPhraseNear(t.times[i], radius: 6000, minimumRank: 9))
+        t.rank[i] < (compact ? 9 : 3) ||
+        !t.hasPhraseNear(
+          t.times[i],
+          radius: 6000,
+          minimumRank: compact ? 9 : 3,
+        ))
       return -1;
     return i;
   }
@@ -446,8 +515,7 @@ class LocalRepairs {
       if (!acousticCheck &&
           previous != null &&
           index.hasPhraseNear(q.center, minimumRank: 3)) {
-        final heard = index.at(q.center);
-        if (heard >= 0) q.predictFrom(previous, heard, index.times[heard]);
+        q.heardPhrase(previous, index);
       }
       advance(q, index);
     }

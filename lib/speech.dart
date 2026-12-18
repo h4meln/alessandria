@@ -13,6 +13,9 @@ class Speech {
   double through = 0;
   String? clip;
   double? priority;
+  int? heldOwner;
+  bool checkingWord = false;
+  final recentGaps = <int>{};
   final queued = <double>[];
   final attempted = <int>{};
   double lead = 7;
@@ -44,6 +47,9 @@ class Speech {
     through = data.number('through');
     queued.clear();
     attempted.clear();
+    recentGaps.clear();
+    heldOwner = null;
+    checkingWord = false;
     lead = 7;
     requested = null;
     queuedAt = null;
@@ -149,6 +155,7 @@ class Speech {
   void prioritize(double time) {
     if (book == null || book != s.sound) return;
     queued.clear();
+    recentGaps.clear();
     requested = time > through + 2 ? time + 6 : null;
     if (requested != null) queued.add(requested!);
     buffer();
@@ -172,6 +179,24 @@ class Speech {
       if (i >= 0) until = (index.times[i] / 1000).clamp(t + 30, t + 90);
     }
     queued.removeWhere((x) => x < t - 12 || x > until + 12 || x < through);
+    if (!s.repairs.compact && s.following && s.visible) {
+      // Plan against the actual word clock. A slow previous request must
+      // never project the next clip past an unverified sentence.
+      queued.clear();
+      if (s.repairs.checking) return;
+      var cursor = (t * 1000).round();
+      final end = (math.min(length, until) * 1000).round();
+      while (cursor < end && queued.length < 5) {
+        final gap = s.repairs.firstGap(index, cursor, end);
+        if (gap == null) break;
+        // A 24 s clip starts six seconds before the hole. Overlap the
+        // next one by eight seconds to avoid relying on a clipped word.
+        final center = math.min(length, gap / 1000 + 6);
+        if (!recentGaps.contains(center ~/ 4)) queued.add(center);
+        cursor = gap + 16000;
+      }
+      return;
+    }
     // Continuous decoding owns its immediate frontier. Reserve the shared
     // model for short gaps only when the listener is well ahead.
     if (t < through + 8) return;
@@ -194,7 +219,11 @@ class Speech {
     final q = s.sound == b && !s.repairs.acousticCheck
         ? s.repairs.active
         : null;
-    final target = q == null || q.waiting ? null : q.center / 1000;
+    final standard = s.sound == b && s.linked && !s.repairs.compact;
+    final held = standard && s.repairs.holding ? s.repairs.heldClip : null;
+    final word = q != null && !q.waiting;
+    final short = word && !q.fullWindow;
+    final target = word ? q.center / 1000 : held?.$2;
     // Leave the short-clip worker free while the acoustic locator is
     // preparing an explicit tap. The sequential transcript keeps running.
     if (s.repairs.acousticCheck &&
@@ -209,20 +238,27 @@ class Speech {
           wanted ?? time + (s.audio.value.flag('paused') ? 6 : lead);
       if (priority != null &&
           (target != null
-              ? (priority! - target).abs() > 3
-              : (wanted != null && (priority! - wanted).abs() > 10 ||
+              ? (priority! - target).abs() > 3 ||
+                    checkingWord != short ||
+                    heldOwner != held?.$1
+              : !standard &&
+                    (wanted != null && (priority! - wanted).abs() > 10 ||
                         priority! < time - 6 ||
                         priority! > time + lead + 16) &&
                     b.number('time') > through + 8)) {
         if (await call('retarget', b, {
                   'clip': key,
                   'center': current,
-                  if (target != null) 'checkWord': true,
+                  if (short) 'checkWord': true,
+                  if (target != null) 'urgent': true,
                 }) ==
                 true &&
             token == epoch) {
           attempted.remove(priority! ~/ 16);
+          recentGaps.remove(priority! ~/ 4);
           priority = current;
+          heldOwner = held?.$1;
+          checkingWord = short;
           attempted.add(current ~/ 16);
           requested = null;
         }
@@ -242,6 +278,9 @@ class Speech {
           target != null &&
           priority != null &&
           (priority! - target).abs() <= 3;
+      s.repairs.completedClip(heldOwner);
+      heldOwner = null;
+      checkingWord = false;
       if (r.items('segments').isNotEmpty) {
         if (checked) q.waiting = true;
         data['recognizedClips'] = [
@@ -252,7 +291,7 @@ class Speech {
             if (r['pauses'] is List) 'pauses': r['pauses'],
           },
         ];
-        if (s.sound == b) s.align();
+        if (s.sound == b) await s.align();
         // The native checkpoint only contains sequential segments.
         // Preserve the rolling repairs across process death as well.
         try {
@@ -265,17 +304,27 @@ class Speech {
         if (token != epoch) return;
       }
       clip = null;
-      if (checked) {
-        if (r.items('segments').isEmpty && s.timing != null) {
-          s.repairs.advance(q, s.timing!);
-        }
-        return;
+      if (checked && r.items('segments').isEmpty && s.timing != null) {
+        s.repairs.advance(q, s.timing!);
       }
+      // A merge may have resumed playback, revealed another gap or been
+      // superseded by a new tap. Recompute the request from current state.
+      if (standard || checked) return;
     }
     if (q != null && (q != s.repairs.active || q.waiting)) return;
+    if (standard &&
+        target == null &&
+        (s.repairs.checking ||
+            s.aligning ||
+            !s.following ||
+            !s.visible ||
+            s.audio.value.flag('paused') && requested == null))
+      return;
     if (target == null && s.sound == b && s.repairs.covers(s.sample)) return;
     buffer();
-    while (queued.isNotEmpty && attempted.contains(queued.first ~/ 16)) {
+    while (!standard &&
+        queued.isNotEmpty &&
+        attempted.contains(queued.first ~/ 16)) {
       queued.removeAt(0);
     }
     if (target == null && queued.isEmpty) return;
@@ -283,10 +332,18 @@ class Speech {
     if (await call('clip', b, {
               'clip': key,
               'center': center,
-              if (target != null) 'checkWord': true,
+              if (short) 'checkWord': true,
+              if (target != null || standard && center <= b.number('time') + 30)
+                'urgent': true,
             }) ==
             true &&
         token == epoch) {
+      heldOwner = held?.$1;
+      checkingWord = short;
+      if (standard && target == null) {
+        recentGaps.add(center ~/ 4);
+        if (recentGaps.length > 32) recentGaps.remove(recentGaps.first);
+      }
       attempted.add(center ~/ 16);
       if (attempted.length > 96) attempted.remove(attempted.first);
       queuedAt = elapsed.elapsedMilliseconds;

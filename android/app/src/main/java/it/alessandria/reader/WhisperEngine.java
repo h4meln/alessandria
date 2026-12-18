@@ -151,6 +151,7 @@ final class WhisperEngine {
             String language, int threads, Progress progress, double center, byte[] pcm, int seconds) throws Exception {
         SegmentWindow window = new SegmentWindow(handle, language, threads, progress, ignored -> {}, null);
         window.firstChunkSize = WINDOW_SAMPLES;
+        window.collectPauses = true;
         if (pcm == null) {
             decode(audio, context, document, window, Double.NaN, center, seconds);
         } else {
@@ -249,7 +250,7 @@ final class WhisperEngine {
             long lastOutput = SystemClock.elapsedRealtime();
             while (!outputEnded) {
                 window.checkProgress();
-                // Reserve up to two short word checks between normal priority
+                // Reserve up to two tap or buffer checks between normal priority
                 // windows. Share one model without starving sequential work.
                 long consumed = window.processed - window.replay;
                 if (window.priority != null) {

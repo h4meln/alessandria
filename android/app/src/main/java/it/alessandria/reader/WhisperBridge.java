@@ -293,35 +293,36 @@ final class WhisperBridge {
         final byte[] pcm;
         boolean started;
         String result;
-        final boolean checkWord;
-        PriorityClip(String id, double center, byte[] pcm, boolean checkWord) {
+        final boolean checkWord, urgent;
+        PriorityClip(String id, double center, byte[] pcm, boolean checkWord, boolean urgent) {
             this.id = id;
             this.center = center;
             this.pcm = pcm;
             this.checkWord = checkWord;
+            this.urgent = urgent || checkWord;
         }
     }
 
     @JavascriptInterface public synchronized boolean requestPriorityClip(String book, String id, double center, String encoded) {
-        return requestPriorityClip(book,id,center,encoded,false);
+        return requestPriorityClip(book,id,center,encoded,false,false);
     }
 
-    synchronized boolean requestPriorityClip(String book, String id, double center, String encoded, boolean checkWord) {
+    synchronized boolean requestPriorityClip(String book, String id, double center, String encoded, boolean checkWord, boolean urgent) {
         Job current = matching(book);
         if (current == null || !current.running || current.cancelled || current.sampled || Double.isFinite(current.center)
             || current.priority != null || !validId(id) || !Double.isFinite(center) || center < 0
             || encoded == null || encoded.length() > 1100000) return false;
         byte[] pcm = encoded.isEmpty() ? null : android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
         if (pcm != null && (pcm.length < 2 || pcm.length % 2 != 0 || pcm.length > 800000)) return false;
-        current.priority = new PriorityClip(id, center, pcm, checkWord);
+        current.priority = new PriorityClip(id, center, pcm, checkWord, urgent);
         return true;
     }
 
-    synchronized boolean retarget(String book,String id,double center,boolean checkWord) {
+    synchronized boolean retarget(String book,String id,double center,boolean checkWord,boolean urgent) {
         Job current=matching(book);
         if(current==null || current.priority==null || current.priority.started ||
             !current.priority.id.equals(id) || !Double.isFinite(center) || center<0) return false;
-        current.priority=new PriorityClip(id,center,null,checkWord);
+        current.priority=new PriorityClip(id,center,null,checkWord,urgent);
         return true;
     }
 
@@ -341,16 +342,23 @@ final class WhisperBridge {
         PriorityClip clip;
         synchronized (this) {
             clip = current.priority;
-            if (clip == null || clip.started || current.cancelled || (checksOnly && !clip.checkWord)) return false;
+            if (clip == null || clip.started || current.cancelled || (checksOnly && !clip.urgent)) return false;
             clip.started = true;
         }
+        // A user seek or imminent playback gap can take a bounded extra
+        // slot between checkpoint batches. Reuse the same model and worker.
+        int priority = android.os.Process.getThreadPriority(android.os.Process.myTid());
         String result;
         try {
+            if (clip.urgent) android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
             result = WhisperEngine.priorityClip(handle, context, current.input, current.document, current.language,
                 Math.min(threads(false), current.threads), ignored -> {
                     awaitPower(current);
                 }, clip.center, clip.pcm, clip.checkWord ? 16 : 24).toString();
         } catch (Exception failure) { result = "{}"; }
+        finally {
+            if (clip.urgent) android.os.Process.setThreadPriority(priority);
+        }
         synchronized (this) { clip.result = result; }
         return true;
     }

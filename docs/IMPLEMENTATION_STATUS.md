@@ -1,5 +1,43 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.13 · Standard timing during transcription
+
+### Redmi Note 12S, Android 15
+
+Installed 0.6.12 over 0.6.11 and then 0.6.13 in place. The connected phone used Standard timing with the optional pack absent. The fixture was the owner's linked Italian Dune EPUB and 20 h 31 min MP3. Tests resumed the existing Whisper tiny Q5_1 CPU checkpoint and verified that the transcription service was active while reading. No library reset or manufactured memory pressure on the phone.
+
+The comparison uses MediaSession positions and the visible reader. The reference is an independent Italian wav2vec2 int8 decode of the same MP3 with ONNX Runtime CPU on a Windows Intel i7-9750H. These are model estimates. No speaker output was recorded.
+
+- In 0.6.12 the nearby tap started at 338.455 s against a 338.492 s reference. The reader paused repeatedly near 344.6, 359.6 and 371.5 s. The last hold lasted over a minute. A distant tap reached 6473.615 s against 6473.492 s after 22.3 s of checking. It played eight seconds before a further hold of about 50 s.
+- In the first 0.6.13 build, playback crossed pages 12–14 and all three previous hold points. It ran about 94 seconds after the nearby tap before a 3.8 s automatic hold and recovery at 431.7 s. The nearby start was 338.049 s, 443 ms early. The checkpoint had advanced since the earlier test, so this is not a controlled comparison of recognition quality. Sampled peak process PSS was 399801 KiB on 0.6.12 and 354770 KiB in the first 0.6.13 run. These maxima include different cache states.
+- A fresh tap near 6912 s started with a 6935.107 s prediction. Playback stayed paused. Five checks failed to confirm a repeated word. A nearby word started at 6907.739 s against a 6907.912 s reference. Following crossed onto the next page but also encountered long holds. One recovery took approximately 81 s. This led to the additional boundary repair below.
+
+### Corrections
+
+The standard queue looks ahead for the first unsupported speech, using overlapping 24 s windows. An acknowledged pause has up to three checks independent of the recent queue. Interactive clips borrow the existing worker between checkpoint batches. The same worker and model are reused. Short clips now return sustained silence boundaries. A distant retry uses heard neighbours, can widen the clip and keeps the selected word pinned until verification or cancellation. A paused Fine seek accepts a precise clock or decimal seconds.
+
+A local replay used the project's whisper.cpp 1.8.3 tiny Q5_1 CPU model with the Android token grouping logic on short clips of the same recording. The recognizer sometimes fused two words or moved the break between them. The matcher checks short character sequences between neighbouring matches, retaining only the measured group onset. Internal boundaries remain estimates. Overlapping clips can supply a second measured onset if a small clock difference would otherwise discard it. With seven overlapping clips the target onset was 6912.350 s against a 6912.432 s reference. A clip with insufficient agreement stayed unverified.
+
+### Final phone retest
+
+The signed 0.6.13 APK (201) was installed over the test build. Standard timing remained selected. Whisper continued transcribing while listening. The phone retained earlier clips. These are repeat jumps, so they measure reuse of verified work and do not establish cold seek speed.
+
+| Double tap | Player start | Reference | Difference |
+| --- | ---: | ---: | ---: |
+| Previously checked distant word | 6473.615 s | 6473.492 s | +123 ms |
+| First occurrence of the previously unresolved word | 6912.058 s | 6912.432 s | −374 ms |
+| Nearby word on page 171 | 6969.838 s | 6969.872 s | −34 ms |
+
+Android reported playing on the first observation after each double tap. Page 157 advanced to 158. From the repeated word the highlight followed pages 169, 170 and 171. At 6953.165 s the player paused for 40.446 s. It resumed at 6953.343 s and the highlight returned on the correct page. Other holds lasted 11.527 s and 15.646 s. Some gaps were interrupted by the next navigation or tap. Playback was not continuous. The highest sampled PSS during this run was 367084 KiB. At the end both jobs were paused and the original page 12 and Android position 326065 ms were restored. The checkpoint advanced to about 1%.
+
+### Low-memory runs
+
+A temporary offline Android 16 x86_64 emulator had two cores and 1.93 GiB RAM. Each isolated probe opened the same private Dune files with fresh IDs, no transcript or model pack, and one Whisper CPU thread. The two scheduled runs included an additional memory load and a critical trim. At 7, 45 and 117 seconds the probes tapped word indices 904, 911 and 16266. Both 0.6.12 and the first 0.6.13 build acknowledged the taps, but neither completed verification in those intervals. Both transcribed 40 s sequentially. Peak sampled process PSS was 260709 and 263963 KiB respectively. This schedule did not establish uninterrupted playback on a 2 GB device.
+
+With the final build and one uninterrupted tap on word 904, Flutter dispatched the seek in 5 ms, painted the selection in 38 ms and received Android's paused acknowledgement in 76 ms. The initial estimate was 332.110 s. The full decoder was working on the opening when the tap arrived. Corrected playback started 121.894 s after the tap at 338.430 s, 62 ms before the independent reference. The reader followed three more words on page 20, then held again at 340.099 s. The test ended while still checking. Peak sampled PSS was 313730 KiB. The pressure helper held 288 MiB near the end. This is a stress test on an emulated CPU. The waiting time is unsuitable for instant uncached seeking.
+
+Dart analysis and 103 Flutter tests passed. The reader assets were built before packaging. The v3 signature matches the previous Android certificate. The private books, recognition outputs and captures are excluded from the APK and source tree.
+
 ## Flutter 0.6.12 · Keeping the player with the reader
 
 On a Redmi Note 12S (Android 15) running 0.6.11, the user demonstrated linked reading with their Italian Dune audiobook. We sampled the app window and Android MediaSession during the demonstration. Highlighting disappeared repeatedly in the same part of the opening. The final frames showed no highlight while the media session reported playback after seeks to 118.781, 149.854 and 162.877 seconds. The listener confirmed audio kept playing. These are reported player positions. The capture did not record the speaker output, settings or exact finger coordinates.

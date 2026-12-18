@@ -132,6 +132,29 @@ class MiniPlayer extends StatelessWidget {
   );
 }
 
+// Accept a playback clock or seconds. Preserve millisecond precision for
+// returning to an exact cue in a long recording.
+double? parseSeekTime(String value, double duration) {
+  final fields = value.trim().replaceAll(',', '.').split(':');
+  if (fields.length > 3 ||
+      !RegExp(r'^\d+(?:\.\d{1,3})?$').hasMatch(fields.last))
+    return null;
+  final seconds = double.tryParse(fields.last);
+  if (seconds == null ||
+      !seconds.isFinite ||
+      fields.length > 1 && seconds >= 60)
+    return null;
+  double total = 0;
+  for (int i = 0; i < fields.length - 1; i++) {
+    if (!RegExp(r'^\d+$').hasMatch(fields[i])) return null;
+    final n = int.tryParse(fields[i]);
+    if (n == null || i > 0 && n >= 60) return null;
+    total = total * 60 + n;
+  }
+  total = total * 60 + seconds;
+  return total <= duration ? total : null;
+}
+
 class Transport extends StatefulWidget {
   const Transport(this.s, this.audio, {super.key, this.linked = false});
   final Session s;
@@ -351,6 +374,28 @@ class _TransportState extends State<Transport> {
                           style: displayType(c, 34),
                           textAlign: TextAlign.center,
                         ),
+                      ),
+                      TextFormField(
+                        keyboardType: TextInputType.datetime,
+                        textInputAction: TextInputAction.go,
+                        decoration: InputDecoration(
+                          labelText: tr(ctx, 'Fine seek'),
+                          hintText: 'hh:mm:ss.sss',
+                          prefixIcon: const Icon(Icons.schedule),
+                        ),
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
+                        validator: (v) =>
+                            v == null ||
+                                v.isEmpty ||
+                                parseSeekTime(v, length) != null
+                            ? null
+                            : '00:00 – ${clock(length)}',
+                        onFieldSubmitted: (v) {
+                          final t = parseSeekTime(v, length);
+                          if (t == null) return;
+                          Navigator.pop(ctx);
+                          s.send('seek', value: t);
+                        },
                       ),
                       Wrap(
                         alignment: WrapAlignment.center,

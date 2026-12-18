@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _SeekSession extends NativeSession {
   final commands = <Data>[];
+  String result = '';
   @override
   Future<dynamic> platform(String op, [Data args = const {}]) async {
     if (op == 'media') commands.add(args);
@@ -15,7 +16,7 @@ class _SeekSession extends NativeSession {
       commands.add(args);
       return true;
     }
-    if (op == 'speech' && args['action'] == 'result') return '';
+    if (op == 'speech' && args['action'] == 'result') return result;
     return null;
   }
 }
@@ -605,6 +606,80 @@ void main() {
     },
   );
 
+  test('overlapping recognition preserves a measured onset at a clip seam', () {
+    List<Data> clip(double time) => [
+      {
+        'words': [
+          for (int i = 0; i < 16; i++)
+            {
+              'text': text.substring(i * 9, i * 9 + 8),
+              'start': i == 8 ? time : 1 + i * .4,
+              'end': i == 8 ? time + .12 : 1.2 + i * .4,
+            },
+        ],
+      },
+    ];
+    // The later clip begins at the disputed word, before the preceding
+    // word from the earlier clip. A real earlier observation is available.
+    final second = clip(3.79);
+    (second.single['words'] as List).removeRange(0, 8);
+    final t = Narration.build(
+      [text],
+      480000,
+      [],
+      {},
+      [
+        {'segments': clip(4.12)},
+        {'segments': second},
+      ],
+    );
+    expect(t.rank[8], 3);
+    expect(t.times[8], 4120);
+  });
+
+  test('joined and shifted speech boundaries need matching neighbours', () {
+    const phrase =
+        'dal ponte vediamo il transatlantico spaziale quando il sole sale fa parte della flotta intera oggi';
+    Narration transcript(String split) => Narration.build(
+      [phrase],
+      12500,
+      [],
+      {},
+      [
+        {
+          'segments': [
+            {
+              'words': [
+                for (final e
+                    in 'dal ponte vediamo il $split quando il sole sale faparte della flotta intera oggi'
+                        .split(' ')
+                        .asMap()
+                        .entries)
+                  {
+                    'word': e.value,
+                    'start': .5 + e.key * .45,
+                    'end': .9 + e.key * .45,
+                  },
+              ],
+            },
+          ],
+        },
+      ],
+    );
+    for (final split in [
+      'transatlanti cospaziale',
+      'tranzatlanti cospaziale',
+    ]) {
+      final result = transcript(split);
+      expect(result.rank[4], 3);
+      expect(result.times[4], 2300);
+      expect(result.rank[5], lessThan(2));
+      expect(result.rank[10], 3);
+      expect(result.rank[11], lessThan(2));
+    }
+    expect(transcript('transazione postale').rank[4], lessThan(2));
+  });
+
   test('a missed window continues past the last heard passage', () {
     final index = clock();
     final pending = WordCheck(600, 180000, 1, buffered: true)
@@ -691,6 +766,80 @@ void main() {
     expect(s.repairs.checking, isFalse);
     expect(s.pinned, -1);
   });
+
+  test('fine seek preserves fractional seconds and rejects invalid clocks', () {
+    expect(parseSeekTime('326.065', 500), 326.065);
+    expect(parseSeekTime('05:26,065', 500), 326.065);
+    expect(parseSeekTime('1:47:53.615', 7000), 6473.615);
+    for (final bad in ['1:60', '-1', 'NaN', '1:2:3:4', '500.01', '00:99:00']) {
+      expect(parseSeekTime(bad, 500), isNull);
+    }
+  });
+
+  test(
+    'slow recognition checks the first unverified words before later pages',
+    () async {
+      final s = session(compact: false);
+      final t = s.timing = clock(300, 120000);
+      s.audioInfo({'paused': false});
+      s.sound!['time'] = 120.0;
+      s.speech.lead = 55;
+      t.rank[303] = 0;
+      await s.speech.refill(s.sound!, 0);
+      final clip = s.commands.single;
+      expect(clip['action'], 'clip');
+      expect(clip['urgent'], isTrue);
+      expect(clip['center'], closeTo(t.times[316] / 1000 + 6, .001));
+      expect(t.rank[303], 0);
+      expect(s.speech.queued.length, lessThanOrEqualTo(5));
+    },
+  );
+
+  test(
+    'standard holds retry the paused clock behind a completed checkpoint',
+    () async {
+      final s = session(compact: false);
+      s.sample = 171686;
+      s.sound!['time'] = s.sample / 1000;
+      s.speech.through = 240;
+      s.speech.attempted.add(11);
+      s.repairs.hold(rolling: true);
+      await s.speech.refill(s.sound!, 0);
+      expect(s.commands, isEmpty);
+      s.repairs.pausedClock();
+      s.result = '{}';
+      for (final center in [176.686, 168.686, 179.686]) {
+        await s.speech.refill(s.sound!, 0);
+        expect(s.commands.last['center'], closeTo(center, .001));
+        expect(s.commands.last['urgent'], isTrue);
+        await s.speech.refill(s.sound!, 0);
+      }
+      await s.speech.refill(s.sound!, 0);
+      expect(s.commands, hasLength(3));
+      expect(s.repairs.holding, isFalse);
+      expect(s.audio.value['paused'], isTrue);
+      expect(s.highlight.value, -1);
+    },
+  );
+
+  test(
+    'standard recovery needs a match at the acknowledged playhead',
+    () async {
+      final s = session(compact: false);
+      s.sample = 120400;
+      s.sound!['time'] = 120.4;
+      s.repairs.hold(rolling: true);
+      s.repairs.pausedClock();
+      await s.speech.refill(s.sound!, 0);
+      s.repairs.reconcileHeld(clock(320, 128000));
+      expect(s.repairs.holding, isTrue);
+      s.timing = clock(300, 120000);
+      s.repairs.reconcileHeld(s.timing!);
+      expect(s.commands.last['action'], 'play');
+      expect(s.highlight.value, 301);
+      expect(s.repairs.holding, isFalse);
+    },
+  );
 
   test(
     'standard transcription keeps the clip on the word as playback advances',

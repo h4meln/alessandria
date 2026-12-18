@@ -337,8 +337,20 @@ class Narration {
       n++;
     }
     final releases = Int32List(count);
+    final alternatives = <int, (int, int)>{};
     void record(int i, int t, int priority, [int end = 0]) {
-      if (i < 0 || i >= count || t < 0 || rank[i] >= priority) return;
+      if (i < 0 || i >= count || t < 0) return;
+      if (rank[i] >= priority) {
+        // Overlapping clips can disagree by one syllable. Keep one
+        // alternative onset for an otherwise reversed pair of words.
+        if (priority == 3 &&
+            rank[i] == 3 &&
+            t > times[i] &&
+            t - times[i] <= 450) {
+          alternatives[i] = (t, end);
+        }
+        return;
+      }
       rank[i] = priority;
       times[i] = t;
       releases[i] = end > t && end - t <= 3000 ? end : 0;
@@ -453,7 +465,53 @@ class Narration {
       int cursor = -1, lastTime = 0;
       // Only carry six words into the next decoder segment. Keeping the
       // complete token list duplicates a large audiobook in memory.
-      final tokens = <(int, int, int, int)>[];
+      final tokens = <(int, int, int, int, String)>[];
+      // Keep at most three unmatched tokens. Word boundaries can move
+      // between the audio and the book even when the phrase is the same.
+      final missed = <(String, int, int)>[];
+      void checkBoundary(int next, int time) {
+        if (missed.isEmpty ||
+            cursor < 0 ||
+            next <= cursor ||
+            next - cursor > 6 ||
+            time - lastTime > 4200)
+          return;
+        String spoken = '';
+        for (int j = missed.length - 1; j >= 0; j--) {
+          final part = missed[j];
+          if (part.$2 <= lastTime ||
+              time - part.$2 > 2600 ||
+              part.$3 > time + 80)
+            break;
+          spoken = part.$1 + spoken;
+          if (spoken.length < 6 || spoken.length > 44) continue;
+          String printed = '';
+          for (int i = next - 1; i >= math.max(cursor, next - 3); i--) {
+            printed = _key(text.substring(starts[i], ends[i])) + printed;
+            if (printed.length > spoken.length) break;
+            if (printed.length != spoken.length) continue;
+            // Accept a single internal spelling difference only in a
+            // long phrase with matching edges and a changed word break.
+            if (spoken != printed) {
+              if (spoken.length < 12 ||
+                  spoken[0] != printed[0] ||
+                  spoken[spoken.length - 1] != printed[printed.length - 1] ||
+                  (i == next - 1 && j == missed.length - 1))
+                continue;
+              int errors = 0;
+              for (int k = 0; k < spoken.length && errors < 2; k++) {
+                if (spoken.codeUnitAt(k) != printed.codeUnitAt(k)) errors++;
+              }
+              if (errors != 1) continue;
+            }
+            // Only the start of the group was heard. Never invent
+            // internal word cues, even on an exact character match.
+            record(i, part.$2, 3, i == next - 1 ? missed.last.$3 : 0);
+            return;
+          }
+        }
+      }
+
       for (int ri = 0; ri <= rows.length; ri++) {
         if (ri < rows.length) {
           final row = rows[ri];
@@ -468,8 +526,9 @@ class Narration {
             final t = origin + _ms(word['start'] ?? row['start']),
                 end = origin + _ms(word['end'] ?? row['end']);
             for (int j = 0; j < matches.length; j++) {
+              final spelling = _key(matches[j][0]!);
               tokens.add((
-                _key(matches[j][0]!).hashCode,
+                spelling.hashCode,
                 t + math.max(0, end - t) * j ~/ matches.length,
                 word == row ||
                         word['estimated'] == true ||
@@ -478,6 +537,7 @@ class Narration {
                     ? 1
                     : strength,
                 matches.length == 1 ? end : 0,
+                spelling,
               ));
             }
           }
@@ -486,7 +546,7 @@ class Narration {
             ? tokens.length
             : math.max(0, tokens.length - 6);
         for (int j = 0; j < ready; j++) {
-          final (key, t, priority, end) = tokens[j];
+          final (key, t, priority, end, spelling) = tokens[j];
           // A title, publisher credit or recognition error is not evidence
           // for a jump across chapters. Anchor each clip near the audio
           // clock, then follow its accepted words in reading order.
@@ -617,7 +677,31 @@ class Narration {
             }
             if (found >= 0 && found >= cursor && rare != 0) best = found;
           }
-          if (best < 0 || tied) continue;
+          if (best < 0 || tied) {
+            if (acoustic ||
+                tied ||
+                priority < 3 ||
+                end <= t ||
+                cursor < 0 ||
+                spelling.length > 44) {
+              missed.clear();
+            } else {
+              if (missed.length == 3) missed.removeAt(0);
+              missed.add((spelling, t, end));
+            }
+            continue;
+          }
+          if (missed.isNotEmpty) {
+            if (priority >= 3 &&
+                j + 1 < tokens.length &&
+                best + 1 < count &&
+                tokens[j + 1].$1 == keys[best + 1] &&
+                tokens[j + 1].$3 >= 3 &&
+                tokens[j + 1].$2 - t < 1800) {
+              checkBoundary(best, t);
+            }
+            missed.clear();
+          }
           if (acoustic) {
             if (priority != 1 && end > t) decoded.add((best, t, end));
           } else {
@@ -864,6 +948,16 @@ class Narration {
       if (duration > 0 && times[i] > duration) {
         rank[i] = 0;
         continue;
+      }
+      if (size > 0 && rank[i] == 3 && times[accepted[size - 1]] >= times[i]) {
+        final other = alternatives[i];
+        if (other != null &&
+            other.$1 > times[accepted[size - 1]] &&
+            (duration <= 0 || other.$1 <= duration) &&
+            (i + 1 == count || rank[i + 1] < 3 || other.$1 < times[i + 1])) {
+          times[i] = other.$1;
+          releases[i] = other.$2;
+        }
       }
       while (size > 0 &&
           times[accepted[size - 1]] >= times[i] &&
