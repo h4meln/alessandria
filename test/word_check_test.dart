@@ -483,7 +483,8 @@ void main() {
       final t = clock(594, 279000);
       t.rank.fillRange(597, 605, 0);
       expect(s.repairs.firstGap(t, 279800, 283400), isNull);
-      expect(s.repairs.needsCheck(t, 600), isTrue);
+      expect(s.repairs.needsCheck(t, 600), isFalse);
+      expect(t.timedWord(600, minimumRank: 3), isFalse);
       expect(t.rank[600], 0);
       t.rank[606] = 0;
       expect(s.repairs.supports(t, 600, 281400), isFalse);
@@ -534,22 +535,16 @@ void main() {
   });
 
   test(
-    'a completed probe can place a missed article between close phrases',
+    'a missed article between close phrases can replay without another probe',
     () {
       final s = session(compact: false);
       final t = s.timing = clock(594, 279000);
       t.rank.fillRange(598, 603, 0);
       final i = 598;
-      expect(s.repairs.needsCheck(t, i), isTrue);
+      expect(s.repairs.needsCheck(t, i), isFalse);
       s.seekWord(0, i * 9);
-      final q = s.repairs.active!;
-      s.audioInfo({'seeking': false});
-      s.repairs.reconcile(t, null);
-      expect(s.commands, hasLength(1));
-      q.waiting = true;
-      s.repairs.reconcile(t, q);
-      expect(s.commands.last['value'], t.times[i]);
-      expect(s.commands, hasLength(2));
+      expect(s.commands.single['value'], t.times[i]);
+      expect(s.commands.single['bufferWord'], isNull);
       expect(s.repairs.active, isNull);
       expect(t.rank[i], 0);
     },
@@ -583,7 +578,7 @@ void main() {
     expect(s.reader['page'], 1);
     expect(s.commands, isEmpty);
     expect(t.rank[328], 0);
-    expect(s.repairs.needsCheck(t, 328), isTrue);
+    expect(s.repairs.needsCheck(t, 328), isFalse);
     s.timing = interrupted(380);
     s.sample = 132000;
     s.syncTime();
@@ -627,6 +622,156 @@ void main() {
     expect(t.hasPhraseNear(280000), isTrue);
     expect(t.hasPhraseNear(280000, radius: 100), isFalse);
     expect(t.hasPhraseNear(100000), isFalse);
+  });
+
+  test('sparse speech brackets recover every intermediate tap but never a long gap', () {
+    final s = session(compact: false);
+    final t = s.timing = interrupted(344);
+    t.rank.fillRange(300, 358, 0);
+    for (final i in [300, 305, 310, 315, 344, 349, 354, 358]) {
+      t.rank[i] = 4;
+    }
+    for (int i = 316; i < 344; i++) {
+      expect(s.repairs.coversPosition(t, t.times[i]), isTrue);
+      s.seekWord(0, i * 9);
+      expect(s.commands.last['value'], t.times[i]);
+      expect(s.commands.last['bufferWord'], isNull);
+      expect(s.repairs.checking, isFalse);
+      expect(t.rank[i], 0);
+    }
+    final lost = interrupted(399);
+    expect(s.repairs.needsCheck(lost, 330), isTrue);
+    expect(s.repairs.coversPosition(lost, lost.times[330]), isFalse);
+    t.rank.fillRange(344, t.rank.length, 0);
+    expect(s.repairs.needsCheck(t, 330), isTrue);
+  });
+
+  test('the first few cues after a sparse sentence still support replay', () {
+    final s = session(compact: false);
+    final t = s.timing = interrupted(343);
+    t.rank.fillRange(316, 362, 0);
+    for (final i in [343, 345, 352, 358]) {
+      t.rank[i] = 4;
+    }
+    t.evidence = Int32List.fromList([
+      for (int i = 0; i < t.rank.length; i++)
+        if (t.rank[i] >= 3) i,
+    ]);
+    for (int i = 315; i < 362; i++) {
+      expect(s.repairs.needsCheck(t, i), isFalse, reason: 'word $i');
+      expect(s.repairs.canFollow(t, i, t.times[i]), isTrue);
+    }
+  });
+
+  test('a collapsed decoder interval is rebuilt from the flanking phrases', () {
+    final s = session(compact: false);
+    final t = Narration.build(
+      [text],
+      480000,
+      [
+        {
+          'words': [
+            for (final i in [
+              for (int i = 280; i <= 300; i++) i,
+              312,
+              313,
+              for (int i = 326; i < 346; i++) i,
+            ])
+              {
+                'text': text.substring(i * 9, i * 9 + 8),
+                'start': i == 312
+                    ? 120.5
+                    : i == 313
+                    ? 120.7
+                    : i * .4,
+                'end': i == 312
+                    ? 120.7
+                    : i == 313
+                    ? 121.0
+                    : i * .4 + .4,
+              },
+          ],
+        },
+      ],
+      {},
+      [],
+    );
+    expect(t.rank[300], 4);
+    expect(t.rank[326], 4);
+    expect(t.rank[312], lessThan(2));
+    expect(t.times[312], closeTo(124800, 100));
+    for (int i = 301; i < 326; i++) {
+      expect(s.repairs.needsCheck(t, i), isFalse);
+      expect(
+        s.repairs.canFollow(t, t.following(t.times[i]), t.times[i]),
+        isTrue,
+      );
+    }
+  });
+
+  test('a backward search discounts a skipped printed introduction', () {
+    final t = clock();
+    final q = WordCheck(500, 200000, 1, buffered: true);
+    q.predictFrom(t, 700, 239000);
+    expect(q.projection, closeTo(143000, 500));
+  });
+
+  test('a fifth check does not discard an improving search', () {
+    final t = clock();
+    final check = WordCheck(600, 220000, 1, buffered: true)
+      ..attempts = 4
+      ..lower = (580, 233000)
+      ..upper = (610, 245000);
+    expect(check.advance(t, 480000), isTrue);
+    expect(check.center, inInclusiveRange(233000, 245000));
+  });
+
+  test('old clips keep their measured words without storing guesses or moving to a different edition', () {
+    final s = session(compact: false);
+    final b = s.sound!;
+    b['link'] = 'text';
+    final t = s.timing = clock(300, 120000);
+    t.rank.fillRange(300, 316, 3);
+    t.rank[306] = 0;
+    final data = s.speech.data = <String, dynamic>{
+      'recognizedClips': List.generate(48, (i) => {'center': 123 + i * 20.0}),
+    };
+    s.speech.retainPassage(b);
+    final link = data['ebookLink'] as Data;
+    expect(link['bookId'], 'text');
+    final saved = Narration.build([text], 480000, [], link, []);
+    expect(saved.times[304], t.times[304]);
+    expect(saved.rank[304], 3);
+    expect(saved.rank[306], lessThan(2));
+    expect(s.repairs.needsCheck(saved, 306), isFalse);
+    final changed = Narration.build(
+      [text.replaceFirst('word0305', 'edit0305')],
+      480000,
+      [],
+      link,
+      [],
+    );
+    expect(changed.evidence, isEmpty);
+    final fresh = Narration.build(
+      [text],
+      480000,
+      [
+        {
+          'words': [
+            for (int i = 300; i < 316; i++)
+              {
+                'text': text.substring(i * 9, i * 9 + 8),
+                'start': 121 + (i - 300) * .4,
+                'end': 121.3 + (i - 300) * .4,
+              },
+          ],
+        },
+      ],
+      link,
+      [],
+    );
+    expect(fresh.rank[304], 4);
+    expect(fresh.times[304], 122600);
   });
 
   test(
@@ -1126,7 +1271,8 @@ void main() {
     final t = withClips(false);
     expect(t.rank[10], 0);
     expect(t.inPassage(10), isTrue);
-    expect(s.repairs.needsCheck(t, 10), isTrue);
+    expect(s.repairs.needsCheck(t, 10), isFalse);
+    expect(t.timedWord(10, minimumRank: 3), isFalse);
     expect(s.repairs.firstGap(t, 2000, 8400), isNull);
     final unrelated = withClips(true);
     expect(unrelated.inPassage(10), isFalse);
@@ -1173,7 +1319,8 @@ void main() {
       final t = damaged();
       expect(t.inPassage(12), isTrue);
       expect(t.rank[12], 0);
-      expect(s.repairs.needsCheck(t, 12), isTrue);
+      expect(s.repairs.needsCheck(t, 12), isFalse);
+      expect(t.timedWord(12, minimumRank: 3), isFalse);
       expect(s.repairs.firstGap(t, 2600, 5750), isNull);
       expect(damaged(inserted: 5).inPassage(12), isFalse);
     },

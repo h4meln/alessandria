@@ -1175,7 +1175,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     final d = doc!, hits = <Data>[];
     if (!ink && query.isEmpty) return hits;
     final pattern = RegExp(RegExp.escape(query), caseSensitive: false);
-    for (int i = 0; i < d.sections.length && hits.length < 300; i++) {
+    for (int i = 0; i < d.sections.length && (ink || hits.length < 300); i++) {
       if (d.pdfFile != null &&
           d.sections[i].text.isEmpty &&
           (!ink || state['ink']?['$i'] != null)) {
@@ -1184,17 +1184,18 @@ class NativeSession extends Session with WidgetsBindingObserver {
         d.sections[i] = Section(content?.fullText ?? '');
       }
       final text = d.sections[i].text;
-      void add(int start, int end) {
+      void add(int start, int end, [String? color]) {
         if (start < 0 ||
             end > text.length ||
             end <= start ||
-            hits.length >= 300)
+            !ink && hits.length >= 300)
           return;
         final match = text.substring(start, end);
         if (ink && query.isNotEmpty && !pattern.hasMatch(match)) return;
         hits.add({
           'page': i,
           'displayPage': d.pageAt(i, start),
+          if (ink) 'color': markerHex(color),
           'start': start,
           'end': end,
           'before': text.substring(math.max(0, start - 28), start),
@@ -1204,9 +1205,9 @@ class NativeSession extends Session with WidgetsBindingObserver {
       }
 
       if (ink) {
-        for (final stroke in state['ink']['$i'] ?? []) {
+        for (final stroke in state['ink']?['$i'] ?? []) {
           for (final range in stroke['ranges'] ?? []) {
-            add(range[0], range[1]);
+            add(range[0], range[1], stroke['color'] as String?);
           }
         }
       } else {
@@ -1215,6 +1216,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
           if (hits.length >= 300) break;
         }
       }
+    }
+    if (ink) {
+      hits.sort((a, b) {
+        final page = a.integer('page').compareTo(b.integer('page'));
+        return page != 0
+            ? page
+            : a.integer('start').compareTo(b.integer('start'));
+      });
     }
     return hits;
   }

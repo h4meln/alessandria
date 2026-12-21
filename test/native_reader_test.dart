@@ -10,6 +10,75 @@ import 'package:material_ui/material_ui.dart' hide Row;
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('highlight badges filter in book order without editing strokes', (
+    tester,
+  ) async {
+    final s = NativeSession();
+    addTearDown(s.dispose);
+    s.doc = ReaderDocument('', [Section('first second third')], true)
+      ..pages = [const Leaf(0)];
+    final strokes = [
+      {
+        'color': '#3D8969',
+        'ranges': [
+          [13, 18],
+        ],
+      },
+      {
+        'color': '#B64F34',
+        'ranges': [
+          [0, 5],
+        ],
+      },
+      {
+        'ranges': [
+          [6, 12],
+        ],
+      },
+    ];
+    s.state = {
+      'ink': {'0': strokes},
+    };
+    final rows = await s.matches(true, '');
+    expect(rows.map((e) => e['match']), ['first', 'second', 'third']);
+    expect(rows.map((e) => e['color']), ['#b64f34', '#ffcd42', '#3d8969']);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => findInBook(context, s, highlights: true),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Red'), findsOneWidget);
+    expect(find.text('Green'), findsOneWidget);
+    expect(find.text('Yellow'), findsOneWidget);
+    await tester.tap(find.text('Green · 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Green'), findsOneWidget);
+    expect(find.text('Red'), findsNothing);
+    expect(find.text('Yellow'), findsNothing);
+    expect(strokes.first['color'], '#3D8969');
+    expect(strokes.last.containsKey('color'), isFalse);
+    strokes.addAll(
+      List.generate(
+        305,
+        (_) => {
+          'color': '#b64f34',
+          'ranges': [
+            [0, 5],
+          ],
+        },
+      ),
+    );
+    expect(await s.matches(true, ''), hasLength(308));
+  });
   test(
     'moved repair windows recover a unique passage without rewriting it',
     () {

@@ -1,5 +1,21 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.18 · Replaying matched passages
+
+Highlighted phrases are ordered by book position with a named marker dot and optional color filters. The ordinary text search limit no longer hides annotations. Highlight colors are never inputs to the production matcher.
+
+Standard timing uses surrounding speech to validate short gaps for both following and seeking. It checks pace, duration, distance and independent cues on both sides. A gap of five or more words at less than 105 ms per word can indicate a collapsed decoder interval. When reliable phrases surround it, the reader rebuilds the uncertain stretch using word weights and pauses. The saved source transcript and manual corrections remain intact. These estimates retain their distinct highlighting. Genuinely unsupported audio can still pause the reader.
+
+A first tap can now continue a productive search past five probes. The deadline and visited-window checks bound the search. Backward searches can estimate pace from the remaining recording when the narrator skipped introductory text. As older clips leave the 48-window cache, the reader retains compact measured word times for the linked edition, up to 4,096 entries. A mismatched text signature or conflicting fresh timing invalidates a saved entry.
+
+### Private fixture checks
+
+The Redmi Note 12S ran Standard timing on the completed Italian Dune I transcript. The baseline allowed direct seeks at 12 of 145 marked problem words and 23 of 55 adjacent comparison words. With the new code the phone issued 200 direct commands to a simulated player, with zero holds and zero differences from the reconstructed timeline in 1,205 playback steps at 80 ms intervals. An offline Flutter replay also crossed ten simulated page boundaries in the problem passages. These are control-flow tests. They do not measure speaker latency.
+
+An independent Italian wav2vec2 int8 pass on the Windows host (Intel i7-9750H, ONNX Runtime CPU, two threads) found comparable onsets for 117 of the 145 problem words in the private MP3. Median absolute disagreement was 126 ms, the 90th percentile was 492 ms and the maximum was 1,073 ms. The reference is another model estimate.
+
+On the same host, whisper.cpp tiny Q5_1 CPU under WSL with two threads decoded Italian Dune II against the full EPUB. Three simulated taps starting independently with no transcript each located a passage after three probes. Across three excerpts from 20 overlapping 24-second windows, direct seek coverage rose from 752 to 848 of 848 words. After removing the windows and rebuilding from 5,261 bytes of serialized timing entries alone, the same words remained available. Exact onset accuracy and live phone transcription speed need separate measurements.
+
 ## Flutter 0.6.17 · Repeated words and gaps in speech
 
 ### Matching and playback

@@ -67,7 +67,17 @@ class WordCheck {
     if (i < 0 || i >= old.times.length || word >= old.times.length) return;
     final expected = old.times[i], destination = old.times[word];
     if (expected < 180000 || (destination - expected).abs() < 12000) return;
-    final pace = (heard / expected).clamp(.85, 1.20);
+    // A narrator may omit a printed introduction. For a backwards search
+    // scaling by elapsed audio spreads that omission over every word.
+    // Use the unaffected tail of the book to estimate the local pace.
+    final end = old.times.last;
+    final pace =
+        (destination < expected &&
+                    heard < expected - 30000 &&
+                    end - expected > 180000
+                ? (end - heard) / (end - expected)
+                : heard / expected)
+            .clamp(.85, 1.20);
     projection = heard + ((destination - expected) * pace).round();
   }
 
@@ -80,7 +90,8 @@ class WordCheck {
   // has already advanced or the target is several pages away.
   bool advance(Narration track, int duration) {
     waiting = false;
-    if (++attempts >= 5 || word >= track.times.length) return false;
+    if (word >= track.times.length) return false;
+    attempts++;
     visited.add(center ~/ 4000);
     var revised = projection ?? track.times[word];
     final left = lower, right = upper;
@@ -131,13 +142,13 @@ class WordCheck {
           return true;
         }
       }
+      return false;
     }
     if ((revised - center).abs() >= 4500) {
       center = revised;
     } else {
       // Silence, a repeated line or a clipped end. Try overlapping audio
       // on either side once, never a speculative seek to another chapter.
-      if (attempts >= 3 && !track.hasPhraseNear(center)) return false;
       center = revised + (attempts.isOdd ? 8000 : -8000);
     }
     center = center.clamp(0, duration);
@@ -279,11 +290,11 @@ class LocalRepairs {
     if (t.rank[i] >= rank) return true;
     // A phrase can contain a few poorly pronounced or hyphenated words.
     // Bridge only an interior gap in measured speech. This never changes
-    // the confidence of the words, or the stricter check for a direct tap.
+    // the confidence of the words.
     // For fast narration, an eight-word name or dialogue exchange can
     // be shorter than a six-word phrase. Require short consecutive runs
     // on BOTH sides before following through this larger word count.
-    // These words remain estimates and never qualify for instant seeks.
+    // These words remain estimates even on immediate replay.
     final limit = compact ? 7 : 9;
     int a = i, b = i;
     while (a > 0 && i - a < limit && t.rank[a] < rank) a--;
@@ -339,7 +350,7 @@ class LocalRepairs {
 
   // Different recordings can bracket an omission. This is permission to
   // follow on the *existing* audio clock, never to skip to the next cue.
-  // A tapped word needs much tighter brackets and a completed probe.
+  // A completed acoustic probe still needs tighter brackets.
   bool _betweenPhrases(Narration t, int i, int ms, {bool tap = false}) {
     if (i < 0 ||
         i + 1 >= t.times.length ||
@@ -347,6 +358,7 @@ class LocalRepairs {
         ms >= t.times[i + 1])
       return false;
     final minimum = compact ? (tap ? 9 : 5) : 3;
+    if (!compact && !tap && _localTiming(t, i)) return true;
     final a = _phraseEdge(t, i, -1, minimum);
     if (a < 0 || ms - t.times[a] > (tap ? 2400 : 18000)) return false;
     final b = _phraseEdge(t, i + 1, 1, minimum);
@@ -354,6 +366,55 @@ class LocalRepairs {
     final span = t.times[b] - t.times[a];
     return span >= (b - a) * 105 &&
         span <= (tap ? 3200 : math.min(18000, 4500 + (b - a) * 750));
+  }
+
+  // A passage can contain several damaged words on the same side of a
+  // gap. Use the closest measured boundaries, then look *outwards* for
+  // corroboration. Requiring every adjacent word to be strong rejects
+  // sparse dialogue even when the clock is well constrained on both sides.
+  bool _localTiming(Narration t, int i) {
+    if (i < 0 || i + 1 >= t.rank.length) return false;
+    int a = i, b = i + 1;
+    while (a >= 0 && t.rank[a] < 3 && i - a < 56) {
+      a--;
+    }
+    if (a < 0 || t.rank[a] < 3) return false;
+    while (b < t.rank.length && t.rank[b] < 3 && b - a < 56) {
+      b++;
+    }
+    if (b == t.rank.length || b - a > 56 || t.rank[b] < 3) return false;
+    final span = t.times[b] - t.times[a];
+    if (span < 105 * (b - a) ||
+        span > 24000 ||
+        span > 3500 + (b - a) * 780 ||
+        t.section(b) - t.section(a) > 1)
+      return false;
+    // The first cue after a longer omission can have no other cue in
+    // its immediate wake. For a short interval only, let the same
+    // preceding/following phrase corroborate that boundary again.
+    final short = b - a <= 9 && span <= 4000;
+    final reach = short ? 36 : 20;
+    int count(int edge, int direction) {
+      int hits = 0;
+      for (
+        int j = edge;
+        j >= 0 && j < t.rank.length && (edge - j).abs() <= reach;
+        j += direction
+      ) {
+        final delta = (t.times[j] - t.times[edge]).abs();
+        if (delta > (short ? 20000 : 10000)) break;
+        if ((edge - j).abs() > 20 &&
+            (delta < 105 * (edge - j).abs() ||
+                delta > 3500 + 780 * (edge - j).abs() ||
+                (t.section(edge) - t.section(j)).abs() > 1))
+          break;
+        if (t.rank[j] >= 3 && ++hits == 5) break;
+      }
+      return hits;
+    }
+
+    final left = count(a, -1), right = count(b, 1);
+    return left >= 2 && right >= 2 && left + right >= (span > 12000 ? 8 : 6);
   }
 
   bool coversPosition(Narration t, int ms) {
@@ -574,6 +635,11 @@ class LocalRepairs {
 
   bool needsCheck(Narration track, int i) {
     if (s.sound == null || track.protectedWord(i)) return false;
+    // The same bounded interval that is safe to follow can be replayed.
+    // Use its existing weighted, pause-adjusted time without promoting it.
+    if (!compact &&
+        (track.inPassage(i) || _betweenPhrases(track, i, track.times[i])))
+      return false;
     if (!supports(track, i, track.times[i])) return true;
     if (compact) {
       // Narrow acoustic refinements inside an independently located
@@ -713,7 +779,8 @@ class LocalRepairs {
             completed == q &&
                 q.waiting &&
                 (target - q.center).abs() <= 15000) &&
-        (index.timedWord(q.word, minimumRank: minimum) &&
+        (!compact && !needsCheck(index, q.word) ||
+            index.timedWord(q.word, minimumRank: minimum) &&
                 index.hasPhraseNear(target, minimumRank: minimum) &&
                 supports(index, q.word, target) ||
             q.buffered && _betweenPhrases(index, q.word, target, tap: true))) {

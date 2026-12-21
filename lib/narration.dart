@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -75,7 +76,7 @@ class Narration {
   Int32List evidence = Int32List(0);
 
   // One bit per printed word, only when we have a local passage match.
-  // This is evidence for following, never a new word time or seek anchor.
+  // This validates the interval. Individual estimates keep their low rank.
   Uint8List? _passages;
   bool inPassage(int i) {
     final bits = _passages;
@@ -195,6 +196,42 @@ class Narration {
   }
 
   bool protectedWord(int i) => rank[i] == 10;
+
+  // When a rolling clip leaves the small ASR cache, retain only the word
+  // clocks it actually contributed. Store ordinal and millisecond deltas,
+  // never surrounding text or interpolated highlights.
+  Row? packPassage(int center, String Function(int i) spelling) {
+    final points = <int>[];
+    for (int i = math.max(0, at(center - 12000)); i < rank.length; i++) {
+      if (times[i] > center + 12000) break;
+      if (times[i] >= center - 12000 && rank[i] == 3) points.add(i);
+    }
+    if (points.length < 6 || points.last - points.first > 160) return null;
+    final bytes = ByteData(points.length * 3);
+    for (int j = 0; j < points.length; j++) {
+      final i = points[j];
+      bytes.setUint8(j * 3, i - points.first);
+      bytes.setUint16(j * 3 + 1, times[i] - times[points.first]);
+    }
+    return {
+      'first': points.first,
+      'time': times[points.first],
+      'offset': starts[points.first],
+      'signature': _signature(points.first, points.last, spelling),
+      'points': base64Encode(bytes.buffer.asUint8List()),
+    };
+  }
+
+  static int _signature(int first, int last, String Function(int) spelling) {
+    int value = 17;
+    for (int i = first; i <= last; i++) {
+      for (final unit in spelling(i).codeUnits) {
+        value = (value * 31 + unit) & 0x7fffffff;
+      }
+      value = (value * 31 + 32) & 0x7fffffff;
+    }
+    return value;
+  }
 
   final _fixedOffsets = <int>{};
 
@@ -1154,6 +1191,63 @@ class Narration {
         );
       }
     }
+    // Load the compact archive last. Fresh clips, full transcription and
+    // user corrections always take precedence. Ignore stale EPUB offsets.
+    final saved = link['passageTimings'];
+    if (saved is Map) {
+      for (final row in saved.values.toList().reversed) {
+        if (row is! Map ||
+            row['points'] is! String ||
+            row['first'] is! int ||
+            row['time'] is! int)
+          continue;
+        final first = row['first'] as int, time = row['time'] as int;
+        if (first < 0 ||
+            first >= count ||
+            starts[first] != row['offset'] ||
+            time < 0 ||
+            (row['points'] as String).length > 644)
+          continue;
+        try {
+          final bytes = ByteData.sublistView(base64Decode(row['points']));
+          final size = bytes.lengthInBytes;
+          if (size < 18 || size % 3 != 0) continue;
+          final last = first + bytes.getUint8(size - 3);
+          if (last >= count ||
+              last - first > 160 ||
+              _signature(
+                    first,
+                    last,
+                    (i) => text.substring(starts[i], ends[i]),
+                  ) !=
+                  row['signature'])
+            continue;
+          bool valid = true;
+          for (int p = 0; p < size; p += 3) {
+            final i = first + bytes.getUint8(p);
+            final delta = bytes.getUint16(p + 1);
+            if (i > last ||
+                delta > 24000 ||
+                duration > 0 && time + delta > duration ||
+                rank[i] >= 3 && (time + delta - times[i]).abs() > 900 ||
+                (p == 0
+                    ? i != first || delta != 0
+                    : bytes.getUint8(p) <= bytes.getUint8(p - 3) ||
+                          delta <= bytes.getUint16(p - 2))) {
+              valid = false;
+              break;
+            }
+          }
+          if (!valid) continue;
+          for (int p = 0; p < size; p += 3) {
+            final i = first + bytes.getUint8(p);
+            if (rank[i] < 3) record(i, time + bytes.getUint16(p + 1), 3);
+          }
+        } on FormatException {
+          continue;
+        }
+      }
+    }
     // Audio editions often skip printed front matter. The long quiet
     // break after multiple short spoken credits is a provisional marker
     // only. Real phrase matches, repairs or user timings take precedence.
@@ -1221,6 +1315,59 @@ class Narration {
         continue;
       }
       accepted[size++] = i;
+    }
+    // A decoder can put a pair of words on the wrong side of an entire
+    // sentence. Chronological order alone accepts e.g. twelve words in
+    // 600 ms. Find corroborating phrases on both sides before withdrawing
+    // sparse decoder cues. Never edit the transcript, manual or acoustic
+    // timings. The ordinary pause-aware interpolation below fills the hole.
+    bool protectedCue(int i) =>
+        rank[i] >= 5 || fixedAnchors.contains(starts[i]);
+    int stableEdge(int k, int step) {
+      final origin = accepted[k];
+      for (; k >= 0 && k < size; k += step) {
+        final edge = accepted[k];
+        if ((edge - origin).abs() > 36) break;
+        if (protectedCue(edge)) return k;
+        if (rank[edge] < 3) continue;
+        int hits = 1;
+        for (int p = k + step; p >= 0 && p < size; p += step) {
+          final j = accepted[p], gap = (j - edge).abs();
+          final delta = (times[j] - times[edge]).abs();
+          if (gap > 10 || delta > 5500) break;
+          if (rank[j] >= 3 && ++hits >= 4 && delta >= 150 * gap) return k;
+        }
+      }
+      return -1;
+    }
+
+    bool removed = false;
+    for (int k = 1; k < size; k++) {
+      final a = accepted[k - 1], b = accepted[k];
+      if (b - a < 5 || b - a > 48 || times[b] - times[a] >= 105 * (b - a))
+        continue;
+      final l = stableEdge(k - 1, -1), r = stableEdge(k, 1);
+      if (l < 0 || r < 0 || r - l <= 1) continue;
+      final left = accepted[l], right = accepted[r];
+      final gap = right - left, span = times[right] - times[left];
+      if (gap > 56 ||
+          span < gap * 175 ||
+          span > 24000 ||
+          span > 3500 + gap * 780 ||
+          index.section(right) - index.section(left) > 1)
+        continue;
+      for (int j = l + 1; j < r; j++) {
+        rank[accepted[j]] = 0;
+        removed = true;
+      }
+      k = r;
+    }
+    if (removed) {
+      int kept = 0;
+      for (int j = 0; j < size; j++) {
+        if (rank[accepted[j]] != 0) accepted[kept++] = accepted[j];
+      }
+      size = kept;
     }
     // Reuse the temporary lookup storage for the old reader's speech
     // weights. Only the packed timeline survives this background build.

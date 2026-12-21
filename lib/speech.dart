@@ -239,6 +239,39 @@ class Speech {
     }
   }
 
+  void retainPassage(Data b) {
+    final old = data.items('recognizedClips');
+    final t = s.timing, doc = s.doc;
+    if (old.length < 48 ||
+        s.sound != b ||
+        !s.linked ||
+        doc == null ||
+        t == null ||
+        t.times.isEmpty ||
+        b['link'] != s.current?['id'])
+      return;
+    final clip = old.first;
+    if (clip is! Map || clip['center'] is! num) return;
+    final center = ((clip['center'] as num) * 1000).round();
+    final row = t.packPassage(center, (i) {
+      final section = t.section(i);
+      return doc.sections[section].text.substring(
+        t.starts[i] - t.bases[section],
+        t.ends[i] - t.bases[section],
+      );
+    });
+    if (row == null) return;
+    final link = data['ebookLink'] ??= <String, dynamic>{'bookId': b['link']};
+    if (link['bookId'] != b['link']) return;
+    final archive = link['passageTimings'] ??= <String, dynamic>{};
+    // At most one small entry per eight seconds of audio, bounded even
+    // for a multi-volume recording and repeated corrections.
+    final key = (center ~/ 8000).toString();
+    archive.remove(key);
+    archive[key] = row;
+    if (archive.length > 4096) archive.remove(archive.keys.first);
+  }
+
   Future<void> refill(Data b, int token) async {
     // A word check is fixed to a printed destination. Moving the clip
     // ahead with the playhead makes it miss that destination forever.
@@ -337,6 +370,7 @@ class Speech {
       checkingWord = false;
       if (r.items('segments').isNotEmpty) {
         if (checked) q.waiting = true;
+        if (standard) retainPassage(b);
         data['recognizedClips'] = [
           ...data.items('recognizedClips').reversed.take(47).toList().reversed,
           {

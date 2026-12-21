@@ -36,8 +36,6 @@ class _CheckingAudio extends StatelessWidget {
         child: Row(
           children: [
             if (!unavailable && MediaQuery.sizeOf(context).width > 340)
-              // Don't run a continuous animation while the player is paused
-              // for a CPU-bound search. Show the real probe count instead.
               SizedBox.square(
                 dimension: 32,
                 child: Center(
@@ -45,11 +43,7 @@ class _CheckingAudio extends StatelessWidget {
                       ? const Icon(Icons.playlist_play_rounded)
                       : attempt == 0
                       ? const Icon(Icons.hourglass_empty)
-                      : Text(
-                          '$attempt/${passage ? 3 : 5}',
-                          style: Theme.of(context).textTheme.labelMedium
-                              ?.copyWith(color: colors(context).primary),
-                        ),
+                      : const Icon(Icons.manage_search_rounded),
                 ),
               ),
             const SizedBox(width: 8),
@@ -309,7 +303,7 @@ void readerMenu(BuildContext c, Session s) {
         if (r.flag('text')) ...[
           tile(
             Icons.format_color_fill_outlined,
-            'Highlighted phrases',
+            tr(ctx, 'Highlighted phrases'),
             () => findInBook(ctx, s, highlights: true),
           ),
           tile(Icons.edit_note, 'Edit page text', () {
@@ -628,7 +622,7 @@ Widget inkControls(BuildContext c, Session s) {
                           ])
                             IconButton.filled(
                               isSelected: r['color'] == '#' + color,
-                              tooltip: '#' + color,
+                              tooltip: tr(ctx, markerName('#' + color)),
                               style: IconButton.styleFrom(
                                 shapeVariant: ButtonShapeVariant.round,
                                 side: BorderSide(
@@ -750,9 +744,42 @@ Future<void> pages(BuildContext c, Session s) async {
   }
 }
 
+const _markerNames = {
+  '#b64f34': 'Red',
+  '#ecbc40': 'Gold',
+  '#ffcd42': 'Yellow',
+  '#89b35d': 'Light green',
+  '#3d8969': 'Green',
+  '#4874ad': 'Blue',
+  '#944f95': 'Purple',
+  '#e6799a': 'Pink',
+  '#181818': 'Black',
+  '#eeeeee': 'White',
+};
+
+String markerHex(String? raw) {
+  final value = (raw ?? '').trim().toLowerCase().replaceFirst('#', '');
+  if (!RegExp(r'^[0-9a-f]{6}$').hasMatch(value)) return '#ffcd42';
+  return '#$value';
+}
+
+String markerName(String color) => _markerNames[color] ?? color.toUpperCase();
+
+Widget _markerDot(BuildContext c, String color) => Container(
+  width: 13,
+  height: 13,
+  decoration: BoxDecoration(
+    shape: BoxShape.circle,
+    color: Color(0xff000000 | int.parse(color.substring(1), radix: 16)),
+    border: Border.all(color: colors(c).outline),
+  ),
+);
+
 void findInBook(BuildContext c, Session s, {bool highlights = false}) {
   String term = '';
   List<Data>? hits;
+  String? selected;
+  final counts = <String, int>{};
   int serial = 0;
   showModalBottomSheet(
     context: c,
@@ -766,11 +793,23 @@ void findInBook(BuildContext c, Session s, {bool highlights = false}) {
             highlights ? 'highlights' : 'search',
             value,
           );
-          if (c.mounted && request == serial)
-            set(() => hits = result.cast<Data>());
+          if (!c.mounted || request != serial) return;
+          if (highlights) {
+            counts.clear();
+            for (final m in result.cast<Data>()) {
+              final color = markerHex(m['color'] as String?);
+              counts[color] = (counts[color] ?? 0) + 1;
+            }
+          }
+          set(() => hits = result.cast<Data>());
         }
 
         if (highlights && serial == 0) search('');
+        final visible = selected == null
+            ? hits
+            : hits
+                  ?.where((m) => markerHex(m['color'] as String?) == selected)
+                  .toList();
         return Padding(
           padding: EdgeInsets.fromLTRB(
             18,
@@ -782,7 +821,7 @@ void findInBook(BuildContext c, Session s, {bool highlights = false}) {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                highlights ? 'Highlighted phrases' : 'Find in book',
+                tr(c, highlights ? 'Highlighted phrases' : 'Find in book'),
                 style: displayType(c, 32),
               ),
               const SizedBox(height: 12),
@@ -797,15 +836,73 @@ void findInBook(BuildContext c, Session s, {bool highlights = false}) {
                     action('Search', Icons.search, () => search(term)),
                   ],
                 ),
-              if (hits != null) eyebrow(hits!.length.toString() + ' results'),
+              if (highlights && counts.isNotEmpty)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final color in <String?>[null, ...counts.keys])
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(end: 8),
+                          child: FilterChip(
+                            showCheckmark: false,
+                            selected: selected == color,
+                            avatar: color == null ? null : _markerDot(c, color),
+                            label: Text(
+                              color == null
+                                  ? tr(c, 'All')
+                                  : '${tr(c, markerName(color))} · ${counts[color]}',
+                            ),
+                            onSelected: (on) =>
+                                set(() => selected = on ? color : null),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              if (visible != null)
+                eyebrow('${visible.length} ${tr(c, 'results')}'),
               Expanded(
                 child: ListView.builder(
-                  itemCount: hits?.length ?? 0,
+                  key: ValueKey(selected),
+                  itemCount: visible?.length ?? 0,
                   itemBuilder: (context, i) {
-                    final m = hits![i];
+                    final m = visible![i];
+                    final color = markerHex(m['color'] as String?);
                     return ListTile(
-                      title: Text(
-                        'Page ' + (m.integer('displayPage') + 1).toString(),
+                      title: Wrap(
+                        spacing: 10,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            "${tr(c, 'Page')} ${m.integer('displayPage') + 1}",
+                          ),
+                          if (highlights)
+                            DecoratedBox(
+                              decoration: ShapeDecoration(
+                                color: colors(c).surfaceContainerHighest,
+                                shape: const StadiumBorder(),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _markerDot(c, color),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      tr(c, markerName(color)),
+                                      style: Theme.of(c).textTheme.labelMedium,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                       subtitle: Text.rich(
                         TextSpan(
