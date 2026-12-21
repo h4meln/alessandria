@@ -12,6 +12,8 @@ class WordCheck {
   final visited = <int>{};
   final int word, initial, serial;
   int center, attempts = 0;
+  int? bestDistance;
+  int extensions = 0;
   bool fullWindow = false;
   int? projection;
 
@@ -66,6 +68,32 @@ class WordCheck {
   void predictFrom(Narration old, int i, int heard) {
     if (i < 0 || i >= old.times.length || word >= old.times.length) return;
     final expected = old.times[i], destination = old.times[word];
+    // When the beginning is unspoken, the prefix of a partially matched
+    // book has a distorted pace. With a second, independent phrase farther
+    // ahead, use the actual interval between the two recorded passages.
+    // Only the next probe moves. Playback still needs local confirmation.
+    if (buffered &&
+        i - word >= 25 &&
+        lower == null &&
+        old.evidence.isNotEmpty) {
+      final points = old.evidence;
+      final after = i + math.max(160, (i - word) ~/ 2);
+      final k = floorIndex(points.length, (j) => points[j] < after) + 1;
+      for (int p = k; p < points.length && p < k + 32; p++) {
+        final next = points[p];
+        if (next - i > 6000) break;
+        if (old.rank[next] < 3 ||
+            !old.hasPhraseNear(old.times[next], minimumRank: 3))
+          continue;
+        final elapsed = old.times[next] - heard;
+        if (elapsed < 60000) continue;
+        final rate = elapsed / (next - i);
+        if (rate >= 220 && rate <= 650) {
+          projection = heard - ((i - word) * rate).round();
+          return;
+        }
+      }
+    }
     if (expected < 180000 || (destination - expected).abs() < 12000) return;
     // A narrator may omit a printed introduction. For a backwards search
     // scaling by elapsed audio spreads that omission over every word.
@@ -675,8 +703,18 @@ class LocalRepairs {
       });
       return;
     }
+    _armSearchDeadline(q);
+    s.audioInfo({
+      'checkingWord': true,
+      'waitingForWord': buffered,
+      'checkAttempt': 1,
+    });
+  }
+
+  void _armSearchDeadline(WordCheck q) {
+    deadline?.cancel();
     deadline = Timer(
-      Duration(seconds: buffered && acousticCheck ? 75 : 145),
+      Duration(seconds: q.buffered && acousticCheck ? 75 : 145),
       () {
         if (q != check) return;
         if (q.buffered && q.waiting) {
@@ -690,11 +728,6 @@ class LocalRepairs {
         }
       },
     );
-    s.audioInfo({
-      'checkingWord': true,
-      'waitingForWord': buffered,
-      'checkAttempt': 1,
-    });
   }
 
   void cancelCheck() {
@@ -820,6 +853,23 @@ class LocalRepairs {
     if (!q.advance(index, (s.sound!.number('duration') * 1000).round())) {
       fail();
     } else {
+      // On a slow CPU the first clip can consume nearly the entire timer.
+      // Grant the next clip its own budget only for closer spoken evidence.
+      // Neither empty probes nor a repeated phrase can keep a search alive.
+      if (q.buffered && !compact && q.extensions < 2) {
+        final distances = [
+          if (q.lower != null) q.word - q.lower!.$1,
+          if (q.upper != null) q.upper!.$1 - q.word,
+        ];
+        if (distances.isNotEmpty) {
+          final distance = distances.reduce(math.min);
+          if (q.bestDistance == null || distance < q.bestDistance!) {
+            q.bestDistance = distance;
+            q.extensions++;
+            _armSearchDeadline(q);
+          }
+        }
+      }
       s.audioInfo({'checkAttempt': q.attempts + 1});
     }
   }

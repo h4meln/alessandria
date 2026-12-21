@@ -357,6 +357,63 @@ void main() {
     expect(s.current!['pageOffset'], 2);
     s.dispose();
   });
+  testWidgets(
+    'overlay, appearance and a collapsed pen case preserve the same leaf',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = NativeSession()..store = _MemoryStore();
+      addTearDown(s.dispose);
+      s.current = {'id': 'book', 'page': 0, 'pageOffset': 1000};
+      s.state = {'marks': <String, dynamic>{}, 'ink': <String, dynamic>{}};
+      s.reader = {'ready': true, 'tool': 'read', 'chrome': true, 'text': true};
+      s.doc = ReaderDocument('', [
+        Section('one two three four five six. ' * 160),
+      ], true);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: s,
+              builder: (_, _) => Stack(
+                fit: StackFit.expand,
+                children: [BookView(s), ReaderOverlay(s)],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final view = find.byType(LeafView);
+      final leaf = tester.state(view);
+      final bounds = tester.getRect(view);
+      final pages = s.doc!.pages;
+      final offset = s.current!['pageOffset'];
+      expect(s.reader.integer('page'), greaterThan(0));
+      Future<void> check() async {
+        await tester.pumpAndSettle();
+        expect(tester.state(view), same(leaf));
+        expect(tester.getRect(view), bounds);
+        expect(s.doc!.pages, same(pages));
+        expect(s.current!['pageOffset'], offset);
+      }
+
+      await tester.tap(find.byTooltip('Appearance'));
+      await check();
+      expect(find.text('Page appearance'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await check();
+      await tester.tap(find.byTooltip('Drawing tools'));
+      await check();
+      await tester.tap(find.byTooltip('Hide drawing tools'));
+      await check();
+      expect(s.reader['tool'], 'pen');
+      await tester.tap(find.byTooltip('Show drawing tools'));
+      await check();
+      await tester.pump(const Duration(milliseconds: 500));
+    },
+  );
   test('drawing widths and colors are per instrument', () async {
     final s = NativeSession()..store = _MemoryStore();
     await s.send('tool', value: 'pencil');

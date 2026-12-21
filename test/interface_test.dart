@@ -99,6 +99,15 @@ void main() {
       await show('read', false);
       await show('read', true);
       expect(find.text('9 / 90'), findsOneWidget);
+      await show('marker', true);
+      await t.tap(find.byTooltip('Hide drawing tools'));
+      await t.pump();
+      expect(sent.last, containsPair('value', false));
+      await show('marker', false);
+      expect(find.byKey(const ValueKey('ink-case')), findsNothing);
+      await t.tap(find.byTooltip('Show drawing tools'));
+      await t.pump();
+      expect(sent.last, containsPair('value', true));
       for (final tool in ['pencil', 'pen', 'eraser', 'marker']) {
         await show(tool, true);
         final rim = t.getTopLeft(find.byKey(const ValueKey('ink-case'))).dy;

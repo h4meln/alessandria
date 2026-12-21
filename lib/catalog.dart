@@ -33,6 +33,69 @@ final formats = [
   'audio',
 ];
 
+// A document picker can return files from unrelated folders. Only a tree
+// scan supplies trustworthy sibling relationships. Keep image-only folders
+// intact so that a comic's cover is still its first page.
+List<Data> folderContents(List<Data> entries) {
+  final folders = <String, List<Data>>{};
+  for (final entry in entries) {
+    folders
+        .putIfAbsent(path.posix.dirname(entry.str('relative')), () => [])
+        .add(entry);
+  }
+  final covers = <Data, Data>{};
+  final used = <Data>{};
+  String stem(Data row) =>
+      path.posix.basenameWithoutExtension(row.str('name')).trim().toLowerCase();
+  for (final rows in folders.values) {
+    final books = rows
+        .where(
+          (b) =>
+              !images.contains(ext(b.str('name'))) &&
+              const {
+                'audio',
+                'epub',
+                'pdf',
+                'text',
+                'manga',
+              }.contains(fileKind(b.str('name'))),
+        )
+        .toList();
+    if (books.isEmpty) continue;
+    final pictures = <String, Data>{};
+    for (final item in rows) {
+      if (images.contains(ext(item.str('name')))) {
+        pictures.putIfAbsent(stem(item), () => item);
+      }
+    }
+    if (pictures.isEmpty) continue;
+    final singleTitle = books.map(stem).toSet().length == 1;
+    for (final book in books) {
+      final name = stem(book);
+      final match = [
+        book.str('name').toLowerCase(),
+        name,
+        '$name.cover',
+        '$name-cover',
+        '$name cover',
+        '${name}_cover',
+        if (singleTitle) ...['cover', 'folder', 'front', 'copertina'],
+      ].map((key) => pictures[key]).nonNulls.firstOrNull;
+      if (match == null) continue;
+      covers[book] = match;
+      used.add(match);
+    }
+  }
+  return [
+    for (final row in entries)
+      if (!used.contains(row))
+        if (covers.containsKey(row))
+          {...row, 'folderCover': covers[row]}
+        else
+          row,
+  ];
+}
+
 class Store {
   Store(this.root);
   final String root;
@@ -257,6 +320,28 @@ extension Catalog on NativeSession {
     return [for (final item in items ?? []) Map<String, dynamic>.from(item)];
   }
 
+  Future<void> _addFolderCover(Data book, Data row) async {
+    final art = row['folderCover'];
+    if (art is! Data || book['cover'] != null) return;
+    final id = book.str('id');
+    final target = store.file('$id.cover');
+    final stage = store.file('$id.folderCover');
+    try {
+      if (await target.exists()) return;
+      await platform('copy', {'src': art['uri'], 'id': '$id.folderCover'});
+      if (await stage.length() == 0 ||
+          book['cover'] != null ||
+          await target.exists())
+        return;
+      await stage.rename(target.path);
+      book['cover'] = 1;
+    } on Exception {
+      // A broken sidecar must not prevent the book itself from importing.
+    } finally {
+      if (await stage.exists()) await stage.delete();
+    }
+  }
+
   Future<void> importItems(String op, String? id) async {
     if (importing) return;
     cancelUpdate();
@@ -291,10 +376,10 @@ extension Catalog on NativeSession {
           store.index.items('hidden').remove(folder['id']);
         }
         if (folder == null) return;
-        selection = [
+        selection = folderContents([
           for (final entry in await platform('scan', {'src': folder['tree']}))
             Map<String, dynamic>.from(entry),
-        ];
+        ]);
       }
       if (selection.isEmpty) {
         await changed();
@@ -302,10 +387,9 @@ extension Catalog on NativeSession {
       }
       await platform('work', {'active': true});
       importJob = operation;
-      final seen = store.index
-          .rows('books')
-          .map((b) => b.str('sourceKey'))
-          .toSet();
+      final seen = {
+        for (final b in store.index.rows('books')) b.str('sourceKey'): b,
+      };
       final groups = <String, List<Data>>{};
       for (final item in selection) {
         final name = item.str('name');
@@ -336,7 +420,10 @@ extension Catalog on NativeSession {
           item.str('relative'),
           item['group'] == null ? [] : 'images',
         ]);
-        if (folder != null && seen.contains(key)) continue;
+        if (folder != null && seen.containsKey(key)) {
+          await _addFolderCover(seen[key]!, item);
+          continue;
+        }
         final kind = fileKind(name);
         if (kind == null ||
             !activeFormats.contains(kind == 'text' ? ext(name) : kind))
@@ -414,6 +501,7 @@ extension Catalog on NativeSession {
                 );
               } catch (_) {}
             }
+            await _addFolderCover(b, item);
             store.index.items('books').add(b);
             added++;
           }

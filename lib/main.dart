@@ -78,8 +78,9 @@ class _AppState extends State<Alessandria> {
       });
   }
 
-  bool get immersive =>
-      s.reading && s.reader['kind'] != 'audio' && !s.reader.flag('chrome');
+  // The reader controls are overlays. Changing the system bar insets when
+  // toggling them would repaginate the book and move the selected word.
+  bool get immersive => s.reading && s.reader['kind'] != 'audio';
 
   void updateBars() {
     final hide = immersive;

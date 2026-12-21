@@ -716,6 +716,14 @@ void main() {
     expect(q.projection, closeTo(143000, 500));
   });
 
+  test('a later heard phrase calibrates an uneven printed introduction', () {
+    final old = clock(900, 280000);
+    final check = WordCheck(500, old.times[500], 1, buffered: true);
+    check.predictFrom(old, 700, 200000);
+    expect(check.projection, 120000);
+    expect(check.center, old.times[500]);
+  });
+
   test('a fifth check does not discard an improving search', () {
     final t = clock();
     final check = WordCheck(600, 220000, 1, buffered: true)
@@ -1395,6 +1403,26 @@ void main() {
     expect(s.repairs.holding, isFalse);
     await tester.pump(const Duration(seconds: 100));
     expect(s.commands.where((m) => m['action'] == 'play'), hasLength(1));
+  });
+
+  testWidgets('only a closer spoken phrase renews a slow search', (
+    tester,
+  ) async {
+    final s = session(compact: false);
+    final t = s.timing!;
+    s.seekWord(0, 600 * 9);
+    final q = s.repairs.active!;
+    await tester.pump(const Duration(seconds: 132));
+    q.upper = (750, 240000);
+    s.repairs.advance(q, t);
+    await tester.pump(const Duration(seconds: 20));
+    expect(s.repairs.active, same(q));
+    expect(q.extensions, 1);
+    s.repairs.advance(q, t);
+    expect(q.extensions, 1);
+    await tester.pump(const Duration(seconds: 126));
+    expect(s.repairs.active, isNull);
+    expect(s.commands, hasLength(1));
   });
 
   testWidgets(

@@ -92,13 +92,8 @@ class ReaderOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = s.reader;
     final ready = r.flag('ready');
-    final count = r.integer('count');
-    final page = r.integer('page');
     final doc = s is NativeSession ? (s as NativeSession).doc : null;
-    final number = doc?.pageNumber(page);
-    final pageLabel = doc?.measuring == true
-        ? (number == null ? '≈${page + 1}' : '$number')
-        : '${page + 1} / $count';
+    final pageLabel = readerPageLabel(r, doc);
     final showing = r.flag('chrome');
     final drawing = r.str('tool', 'read') != 'read';
     final linked = r['linked'] != null;
@@ -106,6 +101,46 @@ class ReaderOverlay extends StatelessWidget {
     final height = MediaQuery.sizeOf(context).height;
     return Stack(
       children: [
+        if (ready &&
+            !drawing &&
+            !showing &&
+            r.flag('text') &&
+            r.number('readingMarginY', 36) >= 26 &&
+            height > 240)
+          Positioned(
+            bottom: 3,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: SafeArea(
+                top: false,
+                child: Center(
+                  child: Text(
+                    pageLabel,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: s.prefs.flag('whitePage')
+                          ? Colors.black54
+                          : s.prefs.flag('night')
+                          ? Colors.white70
+                          : colors(context).onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (drawing && !showing)
+          PositionedDirectional(
+            top: 4,
+            end: 4,
+            child: SafeArea(
+              child: IconButton.filledTonal(
+                tooltip: tr(context, 'Show drawing tools'),
+                icon: const Icon(Icons.keyboard_arrow_up_rounded),
+                onPressed: () => s.send('chrome', value: true),
+              ),
+            ),
+          ),
         if (linked && !showing && s is NativeSession)
           Positioned(
             left: 12,
@@ -158,7 +193,7 @@ class ReaderOverlay extends StatelessWidget {
                     ),
                   action(
                     'Hide controls',
-                    Icons.close,
+                    Icons.keyboard_arrow_down_rounded,
                     () => s.send('chrome', value: false),
                   ),
                 ],
@@ -342,8 +377,6 @@ void readerMenu(BuildContext c, Session s) {
 }
 
 void appearance(BuildContext context, Session s) {
-  // Measure against the same fullscreen viewport the reader returns to.
-  s.send('chrome', value: false);
   sheet(context, 'Page appearance', (c) {
     final r = s.reader;
     final font = r.str('readingFont', 'default');
@@ -668,7 +701,11 @@ Widget inkControls(BuildContext c, Session s) {
                   ),
                 ),
                 Text(r.integer('width').toString() + ' px'),
-                const SizedBox(width: 16),
+                action(
+                  tr(c, 'Hide drawing tools'),
+                  Icons.keyboard_arrow_down_rounded,
+                  () => s.send('chrome', value: false),
+                ),
               ],
             ),
           ),
@@ -676,6 +713,17 @@ Widget inkControls(BuildContext c, Session s) {
       ),
     ],
   );
+}
+
+String readerPageLabel(Data r, ReaderDocument? doc) {
+  final i = r.integer('page');
+  final count = r.integer('count', doc?.pages.length ?? 0);
+  if (count < 1) return '—';
+  if (doc?.measuring == true) {
+    final number = doc!.pageNumber(i);
+    return number == null ? '≈${i + 1}' : '$number';
+  }
+  return '${i + 1} / $count';
 }
 
 Future<void> pages(BuildContext c, Session s) async {
@@ -687,7 +735,7 @@ Future<void> pages(BuildContext c, Session s) async {
   if (doc != null && doc.measuring) doc.prioritizeCount = true;
   try {
     await sheet(c, audio ? 'Audio bookmarks' : 'Go to page', (ctx) {
-      final page = s.reader.integer('page'), count = s.reader.integer('count');
+      final count = s.reader.integer('count', doc?.pages.length ?? 0);
       void jump(int p) {
         if (audio) {
           s.send('seek', value: p);
@@ -704,17 +752,18 @@ Future<void> pages(BuildContext c, Session s) async {
           : marks;
       return [
         if (!audio) ...[
+          Text(
+            readerPageLabel(s.reader, doc),
+            style: Theme.of(ctx).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 12),
           TextFormField(
-            initialValue: pending ? null : (page + 1).toString(),
             keyboardType: TextInputType.number,
             textInputAction: TextInputAction.go,
             decoration: InputDecoration(
               labelText: tr(ctx, 'Page'),
-              suffixText: pending ? null : '/ $count',
               floatingLabelBehavior: FloatingLabelBehavior.always,
-              hintText: pending
-                  ? doc?.pageNumber(page)?.toString() ?? '≈${page + 1}'
-                  : (page + 1).toString(),
+              hintText: tr(ctx, 'Enter page number'),
             ),
             onFieldSubmitted: (v) {
               final p = int.tryParse(v);

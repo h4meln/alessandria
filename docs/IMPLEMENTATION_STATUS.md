@@ -1,5 +1,22 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.19 · Playback through marked passages
+
+The reader keeps one viewport when controls or appearance settings open. The drawing toolbar collapses without changing the instrument. The page label reads the current layout and shows the total once pagination is complete. Folder scans recognize matching cover files before filtering standalone images. The native Material wavy indicator now allows waves across the full progress range. Previously the upper amplitude threshold stopped them after 3%.
+
+Standard timing can now project a search backwards using the pace between two independently located passages when the narrator skips an introduction. A slow search gets up to two deadline extensions only as speech narrows the distance to the requested word. The projection guides the next search and does not count as a verified word time.
+
+### Redmi Note 12S, Android 15, arm64
+
+A temporary signed build used separate library records, actual playback and Flutter double taps on rendered word boxes. We sampled the player and highlighted page at roughly 140 ms intervals and checked internal playback against the source MP3s. The timing figures include the wait for recognition and buffering after the second tap. They measure when the player first reported playback, without measuring speaker latency.
+
+- Italian Dune I, existing full transcript, Standard timing. Seven starts covered ten previously marked problem ranges. All ten audio samples matched the original recording by normalized cross-correlation (0.937 or higher over 1.4 seconds each). All seven starts were playing at the first check, 141–145 ms after the second tap. No unexpected pause or off-page highlight was observed across 220 samples. Individual word onsets can still differ from the recording.
+- Italian Dune II, empty transcript, whisper.cpp tiny Q5_1 CPU, Standard timing. The first request took 97.1 s, the nearby tap 141 ms and the far jump 67.0 s. The first and far estimates were corrected by about 1,225 s and 53 s before playback. The far jump initially highlighted the preceding word and reached the target within 281 ms of the first playing sample. The three runs covered 2, 3 and 5 displayed pages respectively. All 156 sampled highlights stayed on the current page with transcription active. The longest uninterrupted run lasted 33 s. The audio comparison covered its beginning and later pages. The recording ended a few seconds before the last highlight. Sampled app PSS reached about 335 MiB. The handset had over 3 GiB available during the run.
+
+### Constrained emulator
+
+Android API 36 x86_64, two virtual cores, 2,019,268 KiB guest RAM, same untranscribed Dune II and CPU backend. The first, nearby and distant starts took 120.6 s, 179 ms and 124.7 s. Playback crossed 1, 3 and 4 page boundaries with no observed loss of follow. PSS sampled during the distant passage was about 270 MiB. The emulator used a silent audio output. Audio comparisons were performed on the physical phone.
+
 ## Flutter 0.6.18 · Replaying matched passages
 
 Highlighted phrases are ordered by book position with a named marker dot and optional color filters. The ordinary text search limit no longer hides annotations. Highlight colors are never inputs to the production matcher.
