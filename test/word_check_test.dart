@@ -709,6 +709,170 @@ void main() {
     }
   });
 
+  test('a recognized short syllable between supported phrases does not stop playback', () {
+    final s = session(compact: false);
+    final t = interrupted(343);
+    t.rank.fillRange(300, 365, 0);
+    for (final i in [300, 304, 308, 313, 316, 317, 319, 333, 334, 337, 340]) {
+      t.rank[i] = 4;
+    }
+    t.times[317] = t.times[316] + 70;
+    t.evidence = Int32List.fromList([
+      for (int i = 300; i < 365; i++)
+        if (t.rank[i] >= 3) i,
+    ]);
+    expect(s.repairs.needsCheck(t, 316), isFalse);
+    expect(s.repairs.canFollow(t, 316, t.times[316] + 35), isTrue);
+    t.rank.fillRange(318, 365, 0);
+    expect(s.repairs.needsCheck(t, 316), isTrue);
+  });
+
+  test('a decoder burst followed by a stalled clock is retimed without promoting estimates', () {
+    final s = session(compact: false);
+    Narration burst({
+      bool manual = false,
+      bool quiet = false,
+      bool omitted = false,
+    }) => Narration.build(
+      [text],
+      480000,
+      [
+        {
+          'words': [
+            for (final i in [
+              for (int i = 288; i <= 300; i++) i,
+              309,
+              310,
+              for (int i = 313; i <= 327; i++) i,
+            ])
+              {
+                'text': text.substring(i * 9, i * 9 + 8),
+                'start': i == 309
+                    ? 120.03
+                    : i == 310
+                    ? 120.13
+                    : i * .4,
+                'end': i == 309
+                    ? 120.13
+                    : i == 310
+                    ? 120.33
+                    : i * .4 + .4,
+              },
+          ],
+          if (quiet)
+            'pauses': [
+              [120.4, 124.9],
+            ],
+        },
+      ],
+      {
+        if (omitted)
+          'omissions': [
+            {
+              'offset': 305 * 9,
+              'endOffset': 305 * 9 + 8,
+              'word': text.substring(305 * 9, 305 * 9 + 8),
+            },
+          ],
+        if (manual)
+          'spokenWordCorrections': [
+            {
+              'offset': 310 * 9,
+              'word': text.substring(310 * 9, 310 * 9 + 8),
+              'start': 120.13,
+            },
+          ],
+      },
+      [],
+    );
+    final t = burst();
+    expect(t.times[300], 120000);
+    expect(t.times[313], 125200);
+    expect(t.times[309], closeTo(123600, 100));
+    expect(t.rank[309], lessThan(2));
+    expect(t.timedWord(309), isFalse);
+    expect(s.repairs.needsCheck(t, 309), isFalse);
+    final pinned = burst(manual: true);
+    expect(pinned.protectedWord(310), isTrue);
+    expect(pinned.times[310], 120130);
+    final silence = burst(quiet: true);
+    expect(silence.inPassage(309), isFalse);
+    // The usual pause adjustment can put words on either side of the
+    // silence. Do not spread an entire missing phrase across the break.
+    for (int i = 301; i <= 310; i++) {
+      expect(
+        silence.times[i],
+        anyOf(lessThanOrEqualTo(120400), greaterThanOrEqualTo(124900)),
+      );
+    }
+    final skip = burst(omitted: true);
+    expect(skip.times[305], skip.times[306]);
+    expect(skip.inPassage(305), isFalse);
+  });
+
+  test('a damaged long decoder window needs matching recorded breaks for continuous replay', () {
+    final s = session(compact: false);
+    final source = StringBuffer();
+    for (int i = 0; i < 1200; i++) {
+      source.write(text.substring(9 * i, 9 * i + 8));
+      source.write([317, 336, 355].contains(i) ? '.' : ' ');
+    }
+    Narration damaged(List pauses) => Narration.build(
+      [source.toString()],
+      480000,
+      [
+        {
+          'pauses': pauses,
+          'words': [
+            for (final i in [
+              for (int i = 285; i <= 300; i++) i,
+              366,
+              367,
+              368,
+              369,
+              for (int i = 376; i < 395; i++) i,
+            ])
+              {
+                'text': text.substring(i * 9, i * 9 + 8),
+                'start': i >= 366 && i <= 369 ? 130 + (i - 366) * 2.7 : i * .4,
+                'end': i >= 366 && i <= 369
+                    ? 132 + (i - 366) * 2.7
+                    : i * .4 + .4,
+              },
+          ],
+        },
+      ],
+      {},
+      [],
+    );
+    final t = damaged([
+      [126.6, 127.2],
+      [134.3, 134.8],
+      [141.8, 142.4],
+    ]);
+    s.timing = t;
+    for (int i = 301; i < 376; i++) {
+      expect(t.times[i], greaterThan(t.times[i - 1]));
+      expect(t.rank[i], lessThan(2));
+      expect(t.inPassage(i), isTrue, reason: 'word $i');
+      expect(s.repairs.needsCheck(t, i), isFalse);
+    }
+    expect(t.times[337], closeTo(134800, 100));
+    expect(s.repairs.firstGap(t, 120000, 150400, continuous: true), isNull);
+    s.seekWord(0, 337 * 9);
+    expect(s.commands.last['value'], t.times[337]);
+    expect(s.commands.last['bufferWord'], isNull);
+    final missing = damaged([]);
+    expect(missing.inPassage(337), isFalse);
+    expect(s.repairs.needsCheck(missing, 337), isTrue);
+    final unrelated = damaged([
+      [120.1, 120.8],
+      [121.1, 121.5],
+      [121.7, 122.4],
+    ]);
+    expect(unrelated.inPassage(337), isFalse);
+  });
+
   test('a backward search discounts a skipped printed introduction', () {
     final t = clock();
     final q = WordCheck(500, 200000, 1, buffered: true);

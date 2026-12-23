@@ -412,7 +412,11 @@ class LocalRepairs {
     }
     if (b == t.rank.length || b - a > 56 || t.rank[b] < 3) return false;
     final span = t.times[b] - t.times[a];
-    if (span < 105 * (b - a) ||
+    // Two adjacent recognized words may be separated by one short
+    // syllable. Check the surrounding pace instead of stopping on the
+    // second half of a contraction. Never extend this to missing words.
+    final adjacent = b == a + 1 && span > 0 && span < 105;
+    if (!adjacent && span < 105 * (b - a) ||
         span > 24000 ||
         span > 3500 + (b - a) * 780 ||
         t.section(b) - t.section(a) > 1)
@@ -431,7 +435,7 @@ class LocalRepairs {
       ) {
         final delta = (t.times[j] - t.times[edge]).abs();
         if (delta > (short ? 20000 : 10000)) break;
-        if ((edge - j).abs() > 20 &&
+        if ((adjacent || (edge - j).abs() > 20) &&
             (delta < 105 * (edge - j).abs() ||
                 delta > 3500 + 780 * (edge - j).abs() ||
                 (t.section(edge) - t.section(j)).abs() > 1))

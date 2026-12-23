@@ -1341,10 +1341,146 @@ class Narration {
       return -1;
     }
 
+    // The full decoder, priority clips and older captured windows can
+    // cover the same silence. Apply each interval once on the source clock.
+    final pauses = <(int, int)>[];
+    void collect(dynamic pairs, [int origin = 0]) {
+      if (pairs is! List) return;
+      for (final pair in pairs) {
+        if (pair is! List ||
+            pair.length != 2 ||
+            pair.first is! num ||
+            pair.last is! num)
+          continue;
+        final a = origin + _ms(pair.first), b = origin + _ms(pair.last);
+        if (a >= 0 && b - a >= 250 && (duration <= 0 || b <= duration))
+          pauses.add((a, b));
+      }
+    }
+
+    collect(opening);
+    for (final source in [segments, windows, clips]) {
+      for (final window in source) {
+        if (window is! Map) continue;
+        collect(window['pauses']);
+        final cached = window['result'];
+        if (cached is Map && window['origin'] is num)
+          collect(cached['pauses'], _ms(window['origin']));
+      }
+    }
+    pauses.sort((a, b) => a.$1.compareTo(b.$1));
+
+    // A genuine dramatic pause cannot compensate for a burst of words.
+    // Overlapping clips describe the same silence on the source clock.
+    int speechBetween(int start, int end) {
+      int speech = end - start;
+      final first = floorIndex(pauses.length, (p) => pauses[p].$1 <= start);
+      for (int p = math.max(0, first); p < pauses.length; p++) {
+        final (a, b) = pauses[p];
+        if (a >= end) break;
+        if (b <= start) continue;
+        speech -= math.min(end, b) - math.max(start, a);
+        start = b;
+        if (start >= end) break;
+      }
+      return speech;
+    }
+
+    // A decoder window can identify the right words but spend almost
+    // none of its clock on a sentence, then stretch a few tokens over the
+    // missing seconds. Neither half alone is proof of bad timestamps.
+    // Look for both errors between two independently timed phrases.
+    final retimed = <(int, int)>[];
+    // Longer gaps need acoustic support as well as a plausible overall pace.
+    final awaitingPauses = <int, int>{};
+    bool steady(int k, int step) {
+      final edge = accepted[k];
+      int last = edge;
+      bool distinctive = false;
+      for (int n = 0; n < 4; n++, k += step) {
+        if (k < 0 || k >= size) return false;
+        final j = accepted[k];
+        if (rank[j] < 3 ||
+            (j - last).abs() > 1 ||
+            (times[j] - times[last]).abs() > 1500)
+          return false;
+        if (ends[j] - starts[j] >= 4) distinctive = true;
+        last = j;
+      }
+      final dt = (times[last] - times[edge]).abs();
+      return distinctive && dt >= 125 * (last - edge).abs() && dt <= 3800;
+    }
+
     bool removed = false;
     for (int k = 1; k < size; k++) {
       final a = accepted[k - 1], b = accepted[k];
-      if (b - a < 5 || b - a > 48 || times[b] - times[a] >= 105 * (b - a))
+      final words = b - a;
+      if (words < 6 ||
+          words > 96 ||
+          rank[a] != 4 ||
+          rank[b] != 4 ||
+          times[b] - times[a] >= (words > 48 ? 180 : 105) * words)
+        continue;
+      int l = k - 1;
+      while (l >= 0 && a - accepted[l] <= 24 && !steady(l, -1)) l--;
+      if (l < 0 || a - accepted[l] > 24) continue;
+      final left = accepted[l];
+      int r = -1;
+      for (int j = k + 1; j < size; j++) {
+        final here = accepted[j], prior = accepted[j - 1];
+        if (here - left > 100 || times[here] - times[left] > 35000) break;
+        // A new stretch of well-paced speech separates independent
+        // incidents. Do not reach through it to a later long pause.
+        if (j >= k + 8 &&
+            prior - accepted[j - 8] == 7 &&
+            steady(j - 8, 1) &&
+            steady(j - 1, -1))
+          break;
+        final gap = here - prior;
+        if (times[here] - times[prior] < 1850 + 450 * gap ||
+            speechBetween(times[prior], times[here]) < 900 + 350 * gap)
+          continue;
+        int next = j;
+        while (next < size && accepted[next] - here <= 12 && !steady(next, 1)) {
+          next++;
+        }
+        if (next < size && accepted[next] - here <= 12) {
+          r = next;
+          break;
+        }
+      }
+      if (r < 0) continue;
+      final right = accepted[r], span = times[right] - times[left];
+      if (span < 205 * (right - left) ||
+          span > 650 * (right - left) ||
+          span > 35000 ||
+          index.section(right) - index.section(left) > 1)
+        continue;
+      bool blocked = false;
+      for (int j = l; j <= r; j++) {
+        if (protectedCue(accepted[j])) blocked = true;
+      }
+      if (blocked ||
+          targets.any((saved) {
+            final offset = saved + (relocations[saved] ?? 0);
+            return offset >= starts[left] && offset < ends[right];
+          }))
+        continue;
+      for (int j = l + 1; j < r; j++) {
+        rank[accepted[j]] = 0;
+      }
+      retimed.add((left, right));
+      if (right - left > 56 || span > 24000) awaitingPauses[left] = right;
+      removed = true;
+      k = r;
+    }
+    for (int k = 1; k < size; k++) {
+      final a = accepted[k - 1], b = accepted[k];
+      if (rank[a] == 0 ||
+          rank[b] == 0 ||
+          b - a < 5 ||
+          b - a > 48 ||
+          times[b] - times[a] >= 105 * (b - a))
         continue;
       final l = stableEdge(k - 1, -1), r = stableEdge(k, 1);
       if (l < 0 || r < 0 || r - l <= 1) continue;
@@ -1468,34 +1604,6 @@ class Narration {
     if (spokenStart >= 0 && opening != null) {
       index._applyOpening(text, spokenStart, opening, weights);
     }
-    // The full decoder, priority clips and older captured windows can
-    // cover the same silence. Apply each interval once on the source clock.
-    final pauses = <(int, int)>[];
-    void collect(dynamic pairs, [int origin = 0]) {
-      if (pairs is! List) return;
-      for (final pair in pairs) {
-        if (pair is! List ||
-            pair.length != 2 ||
-            pair.first is! num ||
-            pair.last is! num)
-          continue;
-        final a = origin + _ms(pair.first), b = origin + _ms(pair.last);
-        if (a >= 0 && b - a >= 250 && (duration <= 0 || b <= duration))
-          pauses.add((a, b));
-      }
-    }
-
-    collect(opening);
-    for (final source in [segments, windows, clips]) {
-      for (final window in source) {
-        if (window is! Map) continue;
-        collect(window['pauses']);
-        final cached = window['result'];
-        if (cached is Map && window['origin'] is num)
-          collect(cached['pauses'], _ms(window['origin']));
-      }
-    }
-    pauses.sort((a, b) => a.$1.compareTo(b.$1));
     // Require measured endpoints after conflict resolution. A subsequent
     // adjustment for silence can lower the timing rank without changing
     // the words heard on both sides of the pause.
@@ -1509,10 +1617,24 @@ class Narration {
       }
     }
     bool locked(int i) => rank[i] >= 5 || fixedAnchors.contains(starts[i]);
+    int repair = 0;
     for (int p = 0; p < pauses.length; p++) {
       var (start, end) = pauses[p];
       while (p + 1 < pauses.length && pauses[p + 1].$1 <= end) {
         end = math.max(end, pauses[++p].$2);
+      }
+      // In a rebuilt window, snapping to each silence separately can
+      // choose the wrong sentence break and move the ending anchor. Fit
+      // the entire sequence below before allowing uninterrupted follow.
+      while (repair < retimed.length && times[retimed[repair].$2] < start) {
+        repair++;
+      }
+      if (repair < retimed.length) {
+        final (left, right) = retimed[repair];
+        if (awaitingPauses.containsKey(left) &&
+            times[left] <= start &&
+            times[right] >= end)
+          continue;
       }
       final i = floorIndex(count, (i) => times[i] <= start);
       // A single missing word after a sentence break can be interpolated
@@ -1625,7 +1747,15 @@ class Narration {
       final first = cursor;
       while (cursor < merged && pauses[cursor].$2 < times[right]) cursor++;
       if (cursor - first >= 3) {
-        index._refinePauses(text, left, pauses.sublist(first, cursor), weights);
+        final recovering = awaitingPauses[left] == right;
+        final matched = index._refinePauses(
+          text,
+          left,
+          pauses.sublist(first, cursor),
+          weights,
+          recovering: recovering,
+        );
+        if (recovering && matched) awaitingPauses.remove(left);
       }
     }
     // An omission must still refer to the identical printed word and
@@ -1645,8 +1775,8 @@ class Narration {
         times[i] = times[i + 1];
       }
     }
-    void markPassage(int left, int right) {
-      if (times[right] <= times[left] || times[right] - times[left] > 6000)
+    void markPassage(int left, int right, {int limit = 6000}) {
+      if (times[right] <= times[left] || times[right] - times[left] > limit)
         return;
       final bits = index._passages ??= Uint8List((count + 7) >> 3);
       for (int i = left; i < right; i++) {
@@ -1654,6 +1784,12 @@ class Narration {
       }
     }
 
+    for (final (left, right) in retimed) {
+      if (!awaitingPauses.containsKey(left) &&
+          rank[left] >= 2 &&
+          rank[right] >= 2)
+        markPassage(left, right, limit: 35000);
+    }
     if (runs != null) {
       for (int i = 0; i < runs.length; i++) {
         if (runs[i] != 0) markPassage(i, i + runs[i]);
@@ -1805,13 +1941,15 @@ class Narration {
   // locally plausible pause can be the wrong one for the next sentence.
   // Compare intervals on a clock that excludes silence. Only change
   // estimates between anchors, never the evidence used to build them.
-  void _refinePauses(
+  bool _refinePauses(
     String text,
     int first,
     List<(int, int)> breaks,
-    Int32List weights,
-  ) {
-    if (breaks.length < 3) return;
+    Int32List weights, {
+    bool recovering = false,
+  }) {
+    if (breaks.length < 3) return false;
+    bool matched = false;
     final limit = breaks.last.$2;
     int voice(int t) {
       int removed = 0;
@@ -1836,7 +1974,7 @@ class Narration {
       int to = from + 1;
       while (to < times.length - 1 &&
           rank[to] == 0 &&
-          times[to] < limit + 8000 &&
+          (recovering || times[to] < limit + 8000) &&
           to - from < 1024)
         to++;
       if (to - from >= 5) {
@@ -1871,7 +2009,7 @@ class Narration {
             if (a <= times[from] ||
                 b >= times[to] ||
                 distance > (level == 1 ? 1850 : 4400) ||
-                b - a < (level == 1 ? 300 : 400) ||
+                b - a < (recovering || level == 1 ? 300 : 400) ||
                 (level == 1 && b - a > 1250))
               continue;
             final bonus = level == 1
@@ -1928,6 +2066,9 @@ class Narration {
         // break leave the original estimate alone, except for continuity
         // when the matched onset is later than the next word.
         if (best > 0 && points[best].parent > 0) {
+          if (from == first &&
+              voice(times[to]) - startVoice >= (to - from) * 150)
+            matched = true;
           int right = points[best].word, end = points[best].wallMs;
           if (end > times[right]) {
             int after = right + 1;
@@ -1964,6 +2105,7 @@ class Narration {
       }
       from = to;
     }
+    return matched;
   }
 
   // The narration can pause for several seconds between a part title,

@@ -1,5 +1,29 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.20 · Recovering a damaged narration clock
+
+A transcript can match the right text while assigning implausible times to consecutive phrases. A few milliseconds for a long run of words followed by several seconds for a single word can survive a chronological check. In Standard timing, the reader now looks for both errors between two independently supported phrases. It subtracts recorded silence when testing the slow interval and stops searching at sustained, normally paced speech. Manual and acoustic corrections take precedence.
+
+The reader rebuilds only the bounded interval, using speech weights and recorded pauses. For intervals over 56 words or 24 seconds, continuous follow and direct seeking through the reconstructed gap require a compatible sequence of recorded breaks. The reconstructed words retain estimated timing. A separate check allows two adjacent recognized words less than 105 ms apart when the surrounding phrases support their pace. Neither change requires editing a transcript or reimporting a book.
+
+### Redmi Note 12S, Android 15, arm64
+
+A temporary signed test used the existing Italian Dune I transcript in Standard mode. The comparison used red and green annotations and only Part III violet annotations. Marker colors and positions were used solely for selecting test cases. The reader receives no marker data when building its timeline.
+
+For Part III, 202 distinct words were marked across the three colors, with some overlap. Before the fix, 66 of 67 red words required another search. After the fix, all 202 word requests issued the expected direct seek command. Across 1,712 simulated clock samples at 60 ms intervals, including the edges of the ranges, there were no holds or backward jumps. The test drove the reader on the phone with an in-memory player. It measures the commands and highlight decisions, without measuring sound output or physical tap latency.
+
+### Independent timing comparison
+
+We matched speech from the source Italian MP3 to the EPUB in overlapping 18-second windows on a Windows PC with an Intel Core i7-9750H, ONNX Runtime CPU, two threads, and an Italian int8 wav2vec2 model. The same independently recognized word onsets were compared against the old and new Redmi timelines. These are model-based timing estimates. Words without a reliable comparison were excluded.
+
+| Part III markers | Words compared | Median absolute difference before | After | Worst after |
+| --- | ---: | ---: | ---: | ---: |
+| Violet | 103 of 109 | 2,410 ms | 95 ms | 466 ms |
+| Red | 61 of 67 | 6,660 ms | 89 ms | 519 ms |
+| Green | 27 of 28 | 192 ms | 83 ms | 272 ms |
+
+The median difference across 533 nearby unmarked words remained 88 ms. Across 4,433 sampled positions, no word that previously supported direct replay lost that ability. The tests cover the saved transcript and selected passages. New transcription and other editions can produce different recognition errors.
+
 ## Flutter 0.6.19 · Playback through marked passages
 
 The reader keeps one viewport when controls or appearance settings open. The drawing toolbar collapses without changing the instrument. The page label reads the current layout and shows the total once pagination is complete. Folder scans recognize matching cover files before filtering standalone images. The native Material wavy indicator now allows waves across the full progress range. Previously the upper amplitude threshold stopped them after 3%.
