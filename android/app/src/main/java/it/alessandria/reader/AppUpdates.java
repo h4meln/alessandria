@@ -151,10 +151,17 @@ public final class AppUpdates extends BroadcastReceiver {
         }
         String version=asset.getString("name").substring("Alessandria-".length()).replace(".apk","");
         result.put("available",version);
+        result.put("size",asset.getLong("size"));
         PackageManager pm=ctx.getPackageManager();
         if(!pm.canRequestPackageInstalls()){
             result.put("permission",true);
             result.put("message","Version "+version+" available. Allow updates in Android.");
+            return result;
+        }
+        // Discovery must never create a file or an installer session. Only
+        // the explicit download action can proceed beyond this point.
+        if(!manual){
+            result.put("message","Version "+version+" available.");
             return result;
         }
         long size=asset.getLong("size");
@@ -182,18 +189,19 @@ public final class AppUpdates extends BroadcastReceiver {
         }
         if(!owner.autoInstall || foreground!=owner)throw new UpdateDownload.Paused();
         progress(owner,"install",version,size,size);
-        install(owner,file,size,manual);
+        install(owner,file,size);
         file.delete();
+        result.put("submitted",true);
         result.put("message","Version "+version+" sent to Android for installation.");
         return result;
     }
 
-    private static void install(MainActivity owner,File file,long size,boolean manual)throws IOException {
+    private static void install(MainActivity owner,File file,long size)throws IOException {
         PackageInstaller installer=owner.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(owner.getPackageName());
         params.setSize(size);
-        if(Build.VERSION.SDK_INT>=31)params.setRequireUserAction(manual ? PackageInstaller.SessionParams.USER_ACTION_REQUIRED : PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        if(Build.VERSION.SDK_INT>=31)params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
         int sessionId=installer.createSession(params);
         boolean committed=false;
         try(PackageInstaller.Session session=installer.openSession(sessionId)){

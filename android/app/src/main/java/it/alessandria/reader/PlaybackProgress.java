@@ -5,7 +5,7 @@ import android.view.ContextThemeWrapper;
 import android.view.LayoutInflater;
 import android.view.View;
 
-import com.google.android.material.progressindicator.LinearProgressIndicator;
+import com.google.android.material.progressindicator.BaseProgressIndicator;
 import io.flutter.plugin.common.BasicMessageChannel;
 import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.common.StandardMessageCodec;
@@ -13,7 +13,7 @@ import io.flutter.plugin.platform.PlatformView;
 import io.flutter.plugin.platform.PlatformViewFactory;
 import java.util.List;
 
-/** Google Material's determinate wave. Flutter owns the slider, focus and gestures. */
+/** Material Expressive waves for playback and app downloads. Flutter owns semantics. */
 final class PlaybackProgress implements PlatformView {
     static final class Factory extends PlatformViewFactory {
         private final BinaryMessenger messenger;
@@ -26,7 +26,7 @@ final class PlaybackProgress implements PlatformView {
         }
     }
 
-    private final LinearProgressIndicator indicator;
+    private final BaseProgressIndicator<?> indicator;
     private final int amplitude;
     private final BasicMessageChannel<Object> channel;
     private int active, track;
@@ -34,8 +34,9 @@ final class PlaybackProgress implements PlatformView {
     private PlaybackProgress(Context context, BinaryMessenger messenger, int id, List<?> values) {
         Context themed = new ContextThemeWrapper(context,
             com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar);
-        indicator = (LinearProgressIndicator) LayoutInflater.from(themed)
-            .inflate(R.layout.playback_progress, null, false);
+        boolean circular = values.size() > 4 && Boolean.TRUE.equals(values.get(4));
+        indicator = (BaseProgressIndicator<?>) LayoutInflater.from(themed)
+            .inflate(circular ? R.layout.update_progress : R.layout.playback_progress, null, false);
         amplitude = indicator.getWaveAmplitude();
         indicator.setWaveSpeed(0);
         update(values);

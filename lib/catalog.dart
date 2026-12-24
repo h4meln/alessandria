@@ -297,7 +297,7 @@ extension Catalog on NativeSession {
           speech.book == null &&
           prefs['autoSpeech'] != false)
         await speech.start(pending);
-      if (!reading && speech.book == null) unawaited(checkUpdate());
+      unawaited(checkUpdate());
     } catch (e) {
       startupError =
           'Could not open your library. The old files are still intact.\n$e';
@@ -536,7 +536,7 @@ extension Catalog on NativeSession {
   Future<void> importItems(String op, String? id) async {
     if (importing) return;
     cancelUpdate();
-    importing = true;
+    final finished = importFinished = Completer<void>();
     cancelImport = false;
     final operation = uniqueId();
     int added = 0, skipped = 0;
@@ -700,11 +700,16 @@ extension Catalog on NativeSession {
         done: true,
       );
     } finally {
-      if (importJob != null) {
-        importJob = null;
-        await platform('work', {'active': false});
+      try {
+        if (importJob != null) {
+          importJob = null;
+          await platform('work', {'active': false});
+        }
+      } finally {
+        importFinished = null;
+        finished.complete();
+        _checkWhenIdle();
       }
-      importing = false;
     }
   }
 

@@ -329,13 +329,7 @@ void _about(BuildContext context, Session s) => _page(
       ),
     ]),
     _cluster(s, [
-      _link(
-        c,
-        s,
-        Icons.menu_book,
-        'User guide',
-        '/blob/codex/native-flutter-reader/docs/READER.md',
-      ),
+      _link(c, s, Icons.menu_book, 'User guide', '/blob/main/docs/READER.md'),
       if (!_Style(_Area.about, s).pins.contains(_Pin.contact))
         _row(c, s, _Pin.contact.icon, 'Contact', () => _contact(c, s)),
       if (!_Style(_Area.about, s).pins.contains(_Pin.privacy))
@@ -437,69 +431,222 @@ void _contact(BuildContext context, Session s) => _page(
   ],
   area: _Area.about,
 );
-void _updates(BuildContext context, Session s) => _page(context, s, 'Updates', (
-  c,
-) {
+Future<bool> _updateAvailableDialog(BuildContext c, String version) async =>
+    await showDialog<bool>(
+      context: c,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        icon: Center(child: _appArt()),
+        title: Text(tr(ctx, 'Update available')),
+        content: Text(
+          tr(
+            ctx,
+            'Alessandria {version} is ready to download.',
+          ).replaceAll('{version}', version),
+          textAlign: TextAlign.center,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(tr(ctx, 'Later')),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.system_update_rounded),
+            label: Text(tr(ctx, 'View updates')),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
+Future<bool> _stopForUpdateDialog(BuildContext c, Data prompt) async =>
+    await showDialog<bool>(
+      context: c,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        icon: const Icon(Icons.pause_circle_outline_rounded),
+        title: Text(tr(ctx, prompt.str('title'))),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(tr(ctx, prompt.str('message'))),
+            for (final step in prompt.items('steps').cast<String>())
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.check_rounded,
+                      size: 20,
+                      color: colors(ctx).primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(tr(ctx, step))),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(tr(ctx, prompt.str('action'))),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
+Future<void> _updates(BuildContext context, Session s) async {
+  if (s.updatesOpen) return;
+  s.updatesOpen = true;
+  try {
+    await _page(
+      context,
+      s,
+      'Updates',
+      (c) => _updateContents(c, s),
+      area: _Area.settings,
+    );
+  } finally {
+    s.updatesOpen = false;
+  }
+}
+
+List<Widget> _updateContents(BuildContext c, Session s) {
   final status = s.update.value;
   final busy = status.flag('busy');
-  final downloading =
-      busy && (status['stage'] == 'download' || status['stage'] == 'retry');
+  final paused = status.flag('paused');
+  final progress = status.number('progress').clamp(0.0, 1.0);
+  final transfer =
+      (busy || paused) &&
+      status.integer('size') > 0 &&
+      (status['stage'] == 'download' || status['stage'] == 'retry');
+  final available = status.str('available');
+  final pending = available.isNotEmpty && !status.flag('submitted');
+  final permission = status.flag('permission');
+  final message = switch (status['stage']) {
+    _ when status.flag('pausing') => 'Pausing update…',
+    _ when paused => status.str('message'),
+    'retry' => 'Reconnecting…',
+    'verify' => 'Verifying download…',
+    'install' => 'Preparing installation…',
+    'download' => 'Downloading',
+    _ when permission => 'Allow updates in Android to continue.',
+    _ when pending && !busy => 'Update available',
+    _ when status.str('message').startsWith('Up to date') => 'Up to date',
+    _ when status.flag('submitted') => 'Sent to Android for installation.',
+    _ => status.str('message', 'Installed version'),
+  };
+  final action = busy
+      ? 'Pause update'
+      : permission
+      ? 'Allow updates'
+      : paused
+      ? 'Resume update'
+      : pending
+      ? 'Download and install'
+      : 'Check now';
   return [
     _feature(
       c,
       s,
-      Text('Alessandria ${status.str('version')}', style: displayType(c, 30)),
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 8),
+          Center(
+            child: SizedBox.square(
+              dimension: busy || transfer ? 96 : 56,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (transfer)
+                    IgnorePointer(
+                      child: _MaterialWave(
+                        s,
+                        progress,
+                        paused ||
+                            status.flag('pausing') ||
+                            status['stage'] == 'retry',
+                        circular: true,
+                      ),
+                    )
+                  else if (busy)
+                    CircularProgressIndicator(
+                      strokeWidth: 5,
+                      value: MediaQuery.disableAnimationsOf(c) ? 1 : null,
+                    ),
+                  Center(child: _appArt()),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Alessandria ${pending ? available : status.str('version')}',
+            style: displayType(c, 29),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 5),
+          Text(tr(c, message), textAlign: TextAlign.center),
+          if (transfer)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '${(progress * 100).floor()}%  ·  ${storageAmount(status.integer('bytes'))} / ${storageAmount(status.integer('size'))}',
+                textAlign: TextAlign.center,
+                style: Theme.of(c).textTheme.labelLarge,
+              ),
+            )
+          else if (pending && !busy && status.integer('size') > 0)
+            Text(
+              storageAmount(status.integer('size')),
+              textAlign: TextAlign.center,
+            ),
+          if (!busy || !['install', 'saving'].contains(status['stage'])) ...[
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 52),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(_corner(c, 18)),
+                ),
+              ),
+              icon: Icon(
+                busy
+                    ? Icons.pause_rounded
+                    : permission
+                    ? Icons.verified_user_outlined
+                    : paused
+                    ? Icons.play_arrow_rounded
+                    : pending
+                    ? Icons.download_rounded
+                    : Icons.refresh_rounded,
+              ),
+              label: Text(tr(c, action), textAlign: TextAlign.center),
+              onPressed: status.flag('pausing')
+                  ? null
+                  : () => s.send(
+                      busy
+                          ? 'pauseUpdate'
+                          : permission
+                          ? 'updatePermission'
+                          : 'checkUpdate',
+                    ),
+            ),
+          ],
+        ],
+      ),
     ),
     const SizedBox(height: 16),
-    _cluster(s, [
-      _row(
-        c,
-        s,
-        Icons.install_mobile,
-        busy
-            ? 'Updating Alessandria'
-            : status.flag('paused')
-            ? 'Resume update'
-            : 'Check now',
-        busy ? null : () => s.send('checkUpdate'),
-        info: s.update.value.str(
-          'message',
-          'Alessandria ' + s.update.value.str('version'),
-        ),
-      ),
-      if (s.update.value.flag('permission'))
-        _row(
-          c,
-          s,
-          Icons.verified_user_outlined,
-          'Allow updates',
-          () => s.send('updatePermission'),
-        ),
-    ]),
-    if (busy) ...[
-      LinearProgressIndicator(
-        value: downloading ? status.number('progress') : null,
-      ),
-      const SizedBox(height: 12),
-      if (downloading)
-        Text(
-          storageAmount(status.integer('bytes')) +
-              ' / ' +
-              storageAmount(status.integer('size')),
-          textAlign: TextAlign.center,
-          style: Theme.of(c).textTheme.labelLarge,
-        ),
-      if (status['stage'] != 'install')
-        Center(
-          child: TextButton.icon(
-            icon: const Icon(Icons.pause_rounded),
-            label: Text(tr(c, 'Pause update')),
-            onPressed: status.flag('pausing')
-                ? null
-                : () => s.send('pauseUpdate'),
-          ),
-        ),
-    ],
     _cluster(s, [
       _switch(
         c,
@@ -508,7 +655,7 @@ void _updates(BuildContext context, Session s) => _page(context, s, 'Updates', (
         'automaticUpdates',
         'Automatic updates',
         fallback: true,
-        info: tr(c, 'Check on launch and install when Android allows it'),
+        info: tr(c, 'Check daily and tell me when an update is available.'),
       ),
       _switch(
         c,
@@ -520,7 +667,8 @@ void _updates(BuildContext context, Session s) => _page(context, s, 'Updates', (
       ),
     ]),
   ];
-});
+}
+
 Future<void> _alignmentOptions(BuildContext context, NativeSession s) async {
   final installed = await s.platform('getAlignmentPack') == true;
   if (!context.mounted) return;

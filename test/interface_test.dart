@@ -320,6 +320,32 @@ void main() {
       find.descendant(of: find.byType(Shelves), matching: find.byType(Ink)),
     );
   });
+  testWidgets(
+    'update announcement opens the actual Updates screen without installing',
+    (t) async {
+      await load(t);
+      s.update.value = {
+        'version': '0.6.20',
+        'available': '0.6.21',
+        'size': 4194304,
+      };
+      s.onPrompt!('updateAvailable', {'version': '0.6.21'});
+      await t.pumpAndSettle();
+      await t.tap(find.text('Later'));
+      await t.pumpAndSettle();
+      expect(s.updatesOpen, isFalse);
+      s.onPrompt!('updateAvailable', {'version': '0.6.21'});
+      await t.pumpAndSettle();
+      await t.tap(find.text('View updates'));
+      await t.pumpAndSettle();
+      expect(s.updatesOpen, isTrue);
+      expect(find.text('Download and install'), findsOneWidget);
+      expect(sent.where((e) => e['op'] == 'checkUpdate'), isEmpty);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(s.updatesOpen, isFalse);
+    },
+  );
   testWidgets('sort and layout use Material selection controls', (t) async {
     await load(t);
     await t.tap(find.byTooltip('Sort'));

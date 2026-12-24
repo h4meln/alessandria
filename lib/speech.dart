@@ -146,6 +146,7 @@ class Speech {
     data = {};
     clip = null;
     priority = null;
+    s._checkWhenIdle();
   }
 
   Future<void> stop() =>

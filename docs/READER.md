@@ -115,7 +115,9 @@ Open **Settings → Customize → Themes** to choose system, light, dark or OLED
 
 Install the complete APK over your existing version. Keep the current app installed if Android rejects the package. Clearing app data or uninstalling can remove your private files.
 
-**Settings → Updates** checks GitHub when the library is idle. Automatic checks run on launch or resume. Disable prereleases to follow stable releases. Use **Check now** to request an upgrade and confirm the installation when prompted. Android may require permission to install from Alessandria.
+**Settings → Updates** checks GitHub when the library is idle. On launch or resume, automatic checks run at most once a day. Choose **View updates** to review a new version, or **Later** to keep reading. Automatic checks only fetch release information. Disable prereleases to follow stable releases.
+
+Use **Check now** or **Download and install** to start a manual upgrade. If a task is active, review the steps before choosing **Stop and update**. Alessandria checks that an update is available and installation is allowed before stopping playback, pausing transcription or finishing the current import item. Completed books and transcription progress are retained. The circular wave around the app icon shows download progress. Confirm installation in Android when prompted.
 
 From 0.6.5 the update screen shows the version, percentage and transferred size. **Pause update** keeps the partial APK in private cache. **Resume update** checks GitHub again and requests the remaining bytes for the same file. A new release, a cleared cache or a server that ignores a range request can restart the transfer. Before installation, Alessandria verifies the size, SHA-256 digest, app ID, version and signing certificate. A rejected installer session can report an Android error code in the Updates screen.
 

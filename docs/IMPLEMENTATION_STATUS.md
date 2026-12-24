@@ -1,5 +1,13 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.21 · Library, reader and updates
+
+The stable Android build includes the personalized Material 3 library, linked player, chapter illustrations and drawing overlays. The flat bookshelf uses equal-height spines. Generated covers share one dune scene with a palette chosen from the title and author. Reader search keeps its header in place when the keyboard opens.
+
+Automatic update discovery reads the GitHub release list without starting a download. Manual checks ask before interrupting playback, transcription, an import or an open book. Alessandria checks availability and permission first, then waits for the current import item and saved progress before downloading. The download uses the Material 3 Expressive circular wave. Android retains installation confirmation.
+
+On an Android 16 Pixel 9a emulator, a separate app with simulated release metadata and byte counts displayed the automatic announcement, opened Updates, animated the native ring, paused, cancelled a stop request and resumed after confirmation. The Java transfer tests used local fixture bytes to check partial downloads, range handling, retries and checksum rejection. These checks do not exercise a live Android installer upgrade.
+
 ## Flutter 0.6.20 · Recovering a damaged narration clock
 
 A transcript can match the right text while assigning implausible times to consecutive phrases. A few milliseconds for a long run of words followed by several seconds for a single word can survive a chronological check. In Standard timing, the reader now looks for both errors between two independently supported phrases. It subtracts recorded silence when testing the slow interval and stops searching at sustained, normally paced speech. Manual and acoustic corrections take precedence.

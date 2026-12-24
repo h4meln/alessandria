@@ -220,7 +220,7 @@ class _MiniTransport extends StatelessWidget {
                                     child: SizedBox(
                                       height: 14,
                                       child: Center(
-                                        child: _PlaybackWave(
+                                        child: _MaterialWave(
                                           s,
                                           (position / length).clamp(0, 1),
                                           paused,
@@ -2154,16 +2154,21 @@ class _TranscriptState extends State<Transcript> {
 
 bool _hasWave(Session s) => s is NativeSession && Platform.isAndroid;
 
-class _PlaybackWave extends StatefulWidget {
-  const _PlaybackWave(this.session, this.value, this.paused);
+class _MaterialWave extends StatefulWidget {
+  const _MaterialWave(
+    this.session,
+    this.value,
+    this.paused, {
+    this.circular = false,
+  });
   final Session session;
   final double value;
-  final bool paused;
+  final bool paused, circular;
   @override
-  State<_PlaybackWave> createState() => _PlaybackWaveState();
+  State<_MaterialWave> createState() => _MaterialWaveState();
 }
 
-class _PlaybackWaveState extends State<_PlaybackWave> {
+class _MaterialWaveState extends State<_MaterialWave> {
   BasicMessageChannel<Object?>? channel;
   List<Object> sent = const [];
 
@@ -2174,6 +2179,7 @@ class _PlaybackWaveState extends State<_PlaybackWave> {
     !widget.paused &&
         !MediaQuery.disableAnimationsOf(context) &&
         TickerMode.valuesOf(context).enabled,
+    widget.circular,
   ];
 
   void refresh() {
@@ -2186,12 +2192,15 @@ class _PlaybackWaveState extends State<_PlaybackWave> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_hasWave(widget.session))
-      return LinearProgressIndicator(value: widget.value);
+    if (!_hasWave(widget.session)) {
+      return widget.circular
+          ? CircularProgressIndicator(value: widget.value, strokeWidth: 5)
+          : LinearProgressIndicator(value: widget.value);
+    }
     refresh();
     return ExcludeSemantics(
       child: SizedBox(
-        height: 20,
+        height: widget.circular ? double.infinity : 20,
         width: double.infinity,
         child: AndroidView(
           viewType: 'alessandria/wave',

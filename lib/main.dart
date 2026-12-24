@@ -138,8 +138,20 @@ class _AppState extends State<Alessandria> with WidgetsBindingObserver {
               ),
             ),
           );
+      case 'updateAvailable':
+        final available = data.str('version');
+        final open = await _updateAvailableDialog(ctx, available);
+        if (open &&
+            mounted &&
+            ctx.mounted &&
+            !s.updatesOpen &&
+            s.update.value['available'] == available) {
+          _updates(ctx, s);
+        }
       case 'confirm':
-        final ok = data['preview'] == null
+        final ok = data['steps'] != null
+            ? await _stopForUpdateDialog(ctx, data)
+            : data['preview'] == null
             ? await confirm(
                 ctx,
                 data.str('title'),

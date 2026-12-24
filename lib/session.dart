@@ -40,6 +40,7 @@ abstract class Session extends ChangeNotifier {
   // Presentation state is tied to a recording, independent of stored book progress.
   String? playerRecording, transcriptRecording;
   final update = ValueNotifier<Data>({});
+  bool updatesOpen = false;
   final jobs = ValueNotifier<List<Data>>([]);
   bool ready = false;
   bool get reading => reader.isNotEmpty;

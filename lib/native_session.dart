@@ -11,7 +11,9 @@ class NativeSession extends Session with WidgetsBindingObserver {
   late final Speech speech = Speech(this);
   late final LocalRepairs repairs = LocalRepairs(this);
   String? startupError, importJob;
-  bool importing = false, cancelImport = false;
+  Completer<void>? importFinished;
+  bool get importing => importFinished != null;
+  bool cancelImport = false;
   bool alignmentInstalled = false, alignmentBusy = false;
   final confirms = <String, Completer<bool>>{};
   Data? current, sound;
@@ -57,6 +59,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     String message,
     String action, {
     String? preview,
+    List<String>? steps,
   }) {
     final key = uniqueId(), reply = Completer<bool>();
     confirms[key] = reply;
@@ -66,6 +69,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       'action': action,
       'key': key,
       if (preview != null) 'preview': preview,
+      if (steps != null) 'steps': steps,
     });
     return reply.future;
   }
@@ -115,6 +119,10 @@ class NativeSession extends Session with WidgetsBindingObserver {
     if (key == 'automaticUpdates' || key == 'prereleases') {
       cancelUpdate();
       prefs.remove('updatedAt');
+      if (key == 'prereleases' && !update.value.flag('busy')) {
+        update.value = {'version': update.value['version']};
+        _announcedUpdate = null;
+      }
     }
     prefs[key] = value;
     if (key == 'keepScreenOn') unawaited(syncScreenAwake());
@@ -170,8 +178,24 @@ class NativeSession extends Session with WidgetsBindingObserver {
     }
   }
 
+  bool _confirmingUpdate = false;
+  bool _updateDeferred = false;
+  String? _announcedUpdate;
+
+  // A confirmation applies only to the work the user actually saw.
+  // Never stop a different book or a replacement import after an await.
+  bool get _hasUpdateBlockers =>
+      reading || sound != null || importing || speech.book != null;
+
+  void _checkWhenIdle() {
+    if (_updateDeferred && visible && !disposed && !_hasUpdateBlockers) {
+      _updateDeferred = false;
+      unawaited(checkUpdate());
+    }
+  }
+
   Future<void> checkUpdate({bool manual = false}) async {
-    if (disposed || !ready) return;
+    if (disposed || !ready || _confirmingUpdate) return;
     if (!manual) {
       final before = _installResults;
       final pending = await platform('takeUpdateResult');
@@ -181,20 +205,61 @@ class NativeSession extends Session with WidgetsBindingObserver {
         return;
       }
     }
-    if (update.value.flag('busy')) return;
+    if (update.value.flag('busy') || _confirmingUpdate || !visible) return;
+    _updateDeferred = false;
     final now = DateTime.now().millisecondsSinceEpoch;
+    final prior = update.value;
     if (!manual &&
         (prefs['automaticUpdates'] != true ||
+            prior.flag('paused') ||
             now - prefs.integer('updatedAt') < 86400000))
       return;
-    if (reading || sound != null || importing || speech.book != null) {
-      if (manual)
-        notice(
-          'Stop playback, transcription and imports before installing an update.',
-        );
+    if (!manual && _hasUpdateBlockers) {
+      _updateDeferred = true;
       return;
     }
-    final version = update.value.str('version');
+
+    final page = generation;
+    final recording = sound;
+    final transcript = speech.book;
+    final importingNow = importFinished;
+    final needsStop = _hasUpdateBlockers;
+    bool workChanged() =>
+        generation != page ||
+        (sound != null && !identical(sound, recording)) ||
+        (speech.book != null && !identical(speech.book, transcript)) ||
+        (importing && importFinished != importingNow);
+    if (needsStop) {
+      if (onPrompt == null) return;
+      _confirmingUpdate = true;
+      try {
+        final ok = await _requestConfirmation(
+          'Stop for an update?',
+          'We’ll check first. Only if an update is ready, Alessandria will take these steps.',
+          'Stop and update',
+          steps: [
+            if (recording != null) 'Stop playback and save your position.',
+            if (transcript != null)
+              'Pause transcription and keep its progress.',
+            if (importingNow != null)
+              'Finish the current import item and keep completed books.',
+            if (reading) 'Save and close the open book.',
+          ],
+        );
+        if (!ok || disposed || !visible) return;
+        if (workChanged()) {
+          update.value = {
+            ...prior,
+            'message': 'Active tasks changed. Check again.',
+          };
+          return;
+        }
+      } finally {
+        _confirmingUpdate = false;
+      }
+    }
+
+    final version = prior.str('version');
     final results = _installResults;
     _pauseRequested = false;
     update.value = {
@@ -202,45 +267,112 @@ class NativeSession extends Session with WidgetsBindingObserver {
       'busy': true,
       'message': 'Checking GitHub…',
     };
+    Future<Data> request(bool download) async => Map<String, dynamic>.from(
+      await platform('checkUpdate', {
+        'manual': download,
+        'previews': prefs['prereleases'] != false,
+      }),
+    );
+    bool interrupted() => disposed || results != _installResults;
     try {
-      final response = Map<String, dynamic>.from(
-        await platform('checkUpdate', {
-          'manual': manual,
-          'previews': prefs['prereleases'] != false,
-        }),
-      );
-      if (disposed || results != _installResults) return;
-      update.value = {'version': version, ...response};
-      if (response.flag('paused')) {
-        if (_pauseRequested) {
-          prefs['updatedAt'] = now;
+      // Check availability and Android permission before interrupting work.
+      var response = await request(manual && !needsStop);
+      if (interrupted()) return;
+      if (needsStop &&
+          response['available'] != null &&
+          !response.flag('permission') &&
+          !response.flag('paused')) {
+        if (!_pauseRequested && visible && !workChanged()) {
+          update.value = {
+            ...update.value,
+            'stage': 'saving',
+            'message': 'Saving progress…',
+          };
+          if (importingNow != null && importFinished == importingNow) {
+            cancelImport = true;
+          }
+          if (recording != null) await media('stop');
+          if (interrupted()) return;
+          if (transcript != null && identical(speech.book, transcript)) {
+            await speech.stop();
+          }
+          if (interrupted()) return;
+          if (reading && generation == page) {
+            await persist();
+            if (interrupted()) return;
+            if (generation == page) close();
+          }
+          await importingNow?.future;
+          if (interrupted()) return;
           await store.save();
         }
+        if (interrupted()) return;
+        if (_pauseRequested || !visible || _hasUpdateBlockers) {
+          response = {
+            'paused': true,
+            'message': 'Update paused. Resume when the reader is idle.',
+          };
+        } else {
+          update.value = {
+            ...update.value,
+            'stage': 'check',
+            'message': 'Checking GitHub…',
+          };
+          response = await request(true);
+        }
+      }
+      if (interrupted()) return;
+      if (response.flag('paused')) {
+        update.value = {
+          ...update.value,
+          ...response,
+          'busy': false,
+          'pausing': false,
+        };
         return;
       }
-      if (!manual &&
-          response['available'] != null &&
-          response.flag('permission'))
-        notice(response.str('message'));
+      update.value = {'version': version, ...response};
+      if (_pauseRequested) return;
       prefs['updatedAt'] = now;
       await store.save();
+      final available = response.str('available');
+      if (!interrupted() &&
+          !manual &&
+          available.isNotEmpty &&
+          visible &&
+          !updatesOpen &&
+          !_hasUpdateBlockers &&
+          prefs.flag('automaticUpdates') &&
+          _announcedUpdate != available &&
+          update.value['available'] == available &&
+          !update.value.flag('busy')) {
+        _announcedUpdate = available;
+        onPrompt?.call('updateAvailable', {'version': available});
+      }
     } catch (e) {
-      if (!disposed && results == _installResults)
+      if (!interrupted()) {
+        final paused =
+            _pauseRequested ||
+            update.value['stage'] == 'download' ||
+            update.value['stage'] == 'retry';
         update.value = {
+          if (paused) ...update.value,
           'version': version,
+          'busy': false,
+          'pausing': false,
           'message': _pauseRequested
               ? 'Update paused. Resume when the reader is idle.'
+              : update.value['stage'] == 'saving'
+              ? 'Could not save progress. Update stopped.'
               : e is PlatformException
               ? (e.message ?? 'Update failed').replaceFirst(
                   RegExp(r'^[\w.$]+Exception: '),
                   '',
                 )
               : 'Could not check GitHub',
-          'paused':
-              _pauseRequested ||
-              update.value['stage'] == 'download' ||
-              update.value['stage'] == 'retry',
+          'paused': paused,
         };
+      }
     }
   }
 
@@ -578,6 +710,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       soundState = {};
       audio.value = {};
       animate();
+      _checkWhenIdle();
     }
   }
 
@@ -872,6 +1005,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     clearDocument();
     reader = {};
     changed();
+    _checkWhenIdle();
   }
 
   String? markOn(int page) {

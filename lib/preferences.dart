@@ -633,8 +633,44 @@ const _translations = <String, String>{
   'Keep local copies of new folder books': 'Copia i nuovi libri dalle cartelle',
   'Clear temporary files': 'Elimina file temporanei',
   'Checkpoints': 'Punti di ripresa trascrizione',
-  'Check on launch and install when Android allows it':
-      'Controlla all’avvio e installa quando Android lo consente',
+  'Check daily and tell me when an update is available.':
+      'Controlla ogni giorno e avvisami se è disponibile un aggiornamento.',
+  'Update available': 'Aggiornamento disponibile',
+  'Alessandria {version} is ready to download.':
+      'Puoi scaricare Alessandria {version}.',
+  'Later': 'Più tardi',
+  'View updates': 'Vai agli aggiornamenti',
+  'Stop for an update?': 'Interrompere le attività per aggiornare?',
+  'We’ll check first. Only if an update is ready, Alessandria will take these steps.': 'Alessandria eseguirà queste operazioni solo se trova un aggiornamento pronto da scaricare.',
+  'Stop playback and save your position.':
+      'Fermare la riproduzione e salvare la posizione.',
+  'Pause transcription and keep its progress.':
+      'Sospendere la trascrizione e salvare i progressi.',
+  'Finish the current import item and keep completed books.':
+      'Terminare l’elemento in corso e conservare i libri già importati.',
+  'Save and close the open book.': 'Salvare e chiudere il libro aperto.',
+  'Stop and update': 'Interrompi e aggiorna',
+  'Saving progress…': 'Salvataggio in corso…',
+  'Active tasks changed. Check again.':
+      'Le attività sono cambiate. Controlla di nuovo.',
+  'Could not save progress. Update stopped.':
+      'Salvataggio non riuscito. Aggiornamento interrotto.',
+  'Checking GitHub…': 'Ricerca su GitHub…',
+  'Installed version': 'Versione installata',
+  'Download and install': 'Scarica e installa',
+  'Downloading': 'Download in corso',
+  'Allow updates in Android to continue.':
+      'Autorizza gli aggiornamenti in Android per continuare.',
+  'Verifying download…': 'Verifica del download…',
+  'Preparing installation…': 'Preparazione dell’installazione…',
+  'Reconnecting…': 'Riconnessione…',
+  'Pausing update…': 'Sospensione in corso…',
+  'Update paused. Resume when the reader is idle.':
+      'Aggiornamento sospeso. Riprendi quando il lettore è libero.',
+  'Could not check GitHub': 'Impossibile contattare GitHub',
+  'Up to date': 'App aggiornata',
+  'Sent to Android for installation.':
+      'Aggiornamento inviato ad Android per l’installazione.',
   'Allow updates': 'Consenti aggiornamenti',
   'Link individual files': 'Collega singoli file',
   'Review local copies and linked titles':
@@ -654,7 +690,7 @@ const _translations = <String, String>{
   'Search': 'Cerca|खोजें|Rechercher|Buscar|Поиск|Pesquisar|Suchen|Zoeken',
 };
 
-void _page(
+Future<void> _page(
   BuildContext context,
   Session s,
   String name,
@@ -673,7 +709,7 @@ void _page(
   footer: footer,
 );
 
-void _scrollPage(
+Future<void> _scrollPage(
   BuildContext context,
   Session s,
   String name,
@@ -682,7 +718,7 @@ void _scrollPage(
   WidgetBuilder? footer,
 }) {
   final scope = area ?? _ScreenStyle.of(context)?.area;
-  Navigator.of(context).push(
+  return Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => ListenableBuilder(
         listenable: Listenable.merge([s, s.update]),
