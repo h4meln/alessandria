@@ -10,24 +10,270 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryState extends State<LibraryScreen> {
   Session get s => widget.s;
   final search = TextEditingController();
+  final libraryScroll = ScrollController();
   String kind = 'All', query = '', field = '', filter = '';
   String? folder;
   bool searching = false;
-  final selectedFilter = GlobalKey();
-  void revealFilter({bool animate = true}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final item = selectedFilter.currentContext;
-      if (!mounted || item == null) return;
-      final horizontal = Scrollable.of(item, axis: Axis.horizontal);
-      horizontal.position.ensureVisible(
-        item.findRenderObject()!,
-        alignment: .5,
-        curve: Curves.easeOutCubic,
-        duration: animate && !MediaQuery.disableAnimationsOf(item)
-            ? const Duration(milliseconds: 220)
-            : Duration.zero,
-      );
+  int tab = 0;
+  static const filters = [
+    'All',
+    'Books',
+    'Audio',
+    'Manga',
+    'Favorites',
+    'Recent',
+    'Images',
+  ];
+  void selectKind(String value) => setState(() => kind = value);
+  void clearScope() {
+    setState(() {
+      tab = 0;
+      kind = 'All';
+      folder = null;
+      field = '';
+      filter = '';
+      query = '';
+      search.clear();
+      searching = false;
     });
+  }
+
+  void _navigate(BuildContext c, _LibraryAction action) {
+    switch (action) {
+      case _LibraryAction.library:
+        clearScope();
+        if (libraryScroll.hasClients) {
+          if (MediaQuery.disableAnimationsOf(c)) {
+            libraryScroll.jumpTo(0);
+          } else {
+            libraryScroll.animateTo(
+              0,
+              duration: _motion(c, 280),
+              curve: Curves.easeOutCubic,
+            );
+          }
+        }
+      case _LibraryAction.search:
+        setState(() {
+          tab = 0;
+          searching = true;
+          query = '';
+          search.clear();
+        });
+      case _LibraryAction.add:
+        importSheet(c, s);
+      case _LibraryAction.settings:
+        setState(() => tab = 2);
+      case _LibraryAction.activity:
+        setState(() => tab = 1);
+    }
+  }
+
+  void moreFilters(BuildContext context) => sheet(
+    context,
+    'Show in library',
+    (c) => [
+      Wrap(
+        spacing: 8,
+        children: [
+          for (final k in filters)
+            FilterChip(
+              visualDensity: VisualDensity.standard,
+              label: Text(tr(c, k)),
+              selected: k == kind,
+              onSelected: (_) {
+                Navigator.pop(c);
+                selectKind(k);
+              },
+            ),
+        ],
+      ),
+      tile(Icons.folder_outlined, tr(c, 'Browse by folder or tag'), () {
+        Navigator.pop(c);
+        browse();
+      }),
+    ],
+  );
+  Widget noMatches(BuildContext c) {
+    final scoped = folder != null || field.isNotEmpty;
+    final (title, hint) = query.isNotEmpty
+        ? (
+            '${tr(c, 'No results for')} “${search.text.trim()}”',
+            'Try a shorter title or a different author.',
+          )
+        : folder == '' && kind == 'All'
+        ? (
+            'No direct imports',
+            'Files added individually will appear here. Your connected folders are still available.',
+          )
+        : scoped
+        ? ('No matching titles', 'Try another folder or remove a filter.')
+        : switch (kind) {
+            'Manga' => (
+              'No manga yet',
+              'Add a CBZ or CBR file or check your comic formats in Settings.',
+            ),
+            'Favorites' => (
+              'No favorites yet',
+              'Select the star in a title’s details to find it here.',
+            ),
+            'Recent' => (
+              'No recent titles',
+              'Books you open will appear here.',
+            ),
+            'Images' => (
+              'No images yet',
+              'Import a picture or connect an image folder.',
+            ),
+            'Audio' => (
+              'No audiobooks yet',
+              'Add a recording or connect an audiobook folder.',
+            ),
+            _ => ('No matching books', 'Try a different filter or add a book.'),
+          };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: _emptyPanel(
+        c,
+        s,
+        icon: query.isNotEmpty
+            ? Icons.search_off_rounded
+            : switch (kind) {
+                'Audio' => Icons.headphones_rounded,
+                'Favorites' => Icons.star_border_rounded,
+                'Images' => Icons.image_outlined,
+                'Recent' => Icons.history_rounded,
+                _ => Icons.auto_stories_outlined,
+              },
+        title: tr(c, title),
+        hint: tr(c, hint),
+        actions: [
+          if (query.isNotEmpty)
+            FilledButton(
+              onPressed: () {
+                search.clear();
+                setState(() => query = '');
+              },
+              child: Text(tr(c, 'Clear search')),
+            )
+          else ...[
+            if (!['Favorites', 'Recent'].contains(kind))
+              FilledButton.icon(
+                onPressed: () => _handoff(c, s, 'files'),
+                icon: const Icon(Icons.add),
+                label: Text(tr(c, 'Choose files')),
+              ),
+            if (kind == 'Manga')
+              TextButton(
+                onPressed: () => _data(c, s),
+                child: Text(tr(c, 'Import settings')),
+              ),
+            TextButton(onPressed: clearScope, child: Text(tr(c, 'Show all'))),
+          ],
+        ],
+      ),
+    );
+  }
+
+  List<String> optionsFor(String key) => (<String>{
+    for (final b in s.books)
+      if (key == 'tags')
+        ...b.items('tags').cast<String>()
+      else if (b.str(key).isNotEmpty)
+        b.str(key),
+    if (key == 'tags')
+      for (final t in s.library.rows('tags')) t.str('name'),
+  }.toList()..sort());
+  Future<void> browseField(BuildContext c, String key, String title) async {
+    final options = optionsFor(key);
+    if (options.isEmpty) {
+      await _task<void>(
+        c,
+        title,
+        (ctx) => [
+          const SizedBox(height: 48),
+          Card.filled(
+            color: colors(ctx).surfaceContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  CircleAvatar(
+                    radius: 36,
+                    backgroundColor: colors(ctx).secondaryContainer,
+                    child: Icon(
+                      switch (key) {
+                        'author' => Icons.person_outline,
+                        'tags' => Icons.sell_outlined,
+                        'publisher' => Icons.business,
+                        'year' => Icons.calendar_month_outlined,
+                        _ => Icons.collections_bookmark_outlined,
+                      },
+                      size: 32,
+                      color: colors(ctx).onSecondaryContainer,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    tr(ctx, 'No ${title.toLowerCase()} yet'),
+                    style: Theme.of(ctx).textTheme.titleLarge,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    tr(ctx, switch (key) {
+                      'tags' =>
+                        'Create a tag and assign it to titles in Edit details.',
+                      'author' => 'Add an author in book details to group titles by writer.',
+                      'series' => 'Add a series in book details to group related volumes.',
+                      'year' => 'Add the publication year in book details. The import date is separate.',
+                      _ =>
+                        'Add the publisher in book details to start this list.',
+                    }),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 20),
+                  if (key == 'tags')
+                    FilledButton.icon(
+                      onPressed: () => editTag(ctx, s, ''),
+                      icon: const Icon(Icons.add),
+                      label: Text(tr(ctx, 'Create tag')),
+                    )
+                  else if (s.books.isNotEmpty)
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final books = s.books.toList();
+                        final index = await chooseFrom(ctx, 'Choose a title', [
+                          for (final b in books) b.str('title'),
+                        ], row: (cc, i, tap) => bookTile(cc, s, books[i], tap));
+                        if (index != null && ctx.mounted)
+                          editBook(ctx, s, books[int.parse(index)]);
+                      },
+                      icon: const Icon(Icons.edit_outlined),
+                      label: Text(tr(ctx, 'Edit book details')),
+                    ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: Text(tr(ctx, 'Back to Browse')),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+      return;
+    }
+    final selected = await chooseFrom(c, title, options);
+    if (selected != null && mounted && c.mounted) {
+      setState(() {
+        field = key;
+        filter = selected;
+        kind = 'All';
+      });
+      Navigator.pop(c);
+    }
   }
 
   @override
@@ -41,7 +287,6 @@ class _LibraryState extends State<LibraryScreen> {
     query = old.str('query');
     search.text = old.str('search');
     searching = query.isNotEmpty;
-    revealFilter(animate: false);
   }
 
   @override
@@ -54,6 +299,7 @@ class _LibraryState extends State<LibraryScreen> {
       'query': query,
       'search': search.text,
     };
+    libraryScroll.dispose();
     search.dispose();
     super.dispose();
   }
@@ -90,70 +336,115 @@ class _LibraryState extends State<LibraryScreen> {
     }).toList();
   }
 
-  void browse() => sheet(
-    context,
-    'Browse library',
-    (c) => [
-      group(c, [
-        for (final entry in {
-          'author': 'Authors',
-          'series': 'Series',
-          'publisher': 'Publishers',
-          'year': 'Publication years',
-          'tags': 'Tags',
-        }.entries)
-          tile(
-            switch (entry.key) {
-              'author' => Icons.person_outline,
-              'year' => Icons.calendar_today_outlined,
-              'series' => Icons.collections_bookmark_outlined,
-              'tags' => Icons.sell_outlined,
-              _ => Icons.business,
-            },
-            entry.value,
-            () async {
-              final options = <String>{
-                for (final b in s.books)
-                  if (entry.key == 'tags')
-                    ...b.items('tags').cast<String>()
-                  else if (b.str(entry.key).isNotEmpty)
-                    b.str(entry.key),
-              }.toList()..sort();
-              final selected = await chooseFrom(c, entry.value, options);
-              if (selected != null && c.mounted) {
-                setState(() {
-                  field = entry.key;
-                  filter = selected;
-                });
-                Navigator.pop(c);
-              }
-            },
-          ),
-      ]),
-      eyebrow('Folders'),
-      group(c, [
-        for (final f in s.library.rows('folders'))
-          SizedBox(
-            width: double.infinity,
-            child: _choice(
-              icon: Icons.folder_outlined,
-              label: Text(f.str('path')),
-              selected: folder == f['id'],
-              onSelected: (_) {
-                setState(() => folder = f.str('id'));
-                Navigator.pop(c);
-              },
+  void selectFolder(BuildContext c, Data f) {
+    setState(() {
+      folder = f.str('id');
+      kind = 'All';
+      field = '';
+      filter = '';
+    });
+    Navigator.popUntil(c, (r) => r.isFirst);
+  }
+
+  void browse() {
+    final pins = _Style(_Area.browse, s).pins;
+    void foldersPage(BuildContext c) => _task<void>(
+      c,
+      'Folders',
+      (ctx) => [
+        group(ctx, [
+          for (final f in s.library.rows('folders'))
+            tile(
+              Icons.folder_outlined,
+              _folderLabel(ctx, f),
+              () => selectFolder(ctx, f),
+              info: f.str('path') == _folderName(f) ? null : f.str('path'),
             ),
+          tile(
+            Icons.settings_outlined,
+            tr(ctx, 'Manage folders and tags'),
+            () => organize(ctx, s),
           ),
-      ]),
-      tile(
-        Icons.settings_outlined,
-        'Manage folders and tags',
-        () => organize(c, s),
-      ),
-    ],
-  );
-  void sort() => sheet(
+        ]),
+      ],
+      listen: s,
+    );
+    _task<void>(
+      context,
+      'Browse library',
+      (c) {
+        final folders = s.library.rows('folders');
+        final counts = <String, int>{};
+        for (final b in s.books) {
+          final id = b.str('folder');
+          counts[id] = (counts[id] ?? 0) + 1;
+        }
+        for (final f in folders.reversed) {
+          if (f['parentId'] != null)
+            counts[f.str('parentId')] =
+                (counts[f.str('parentId')] ?? 0) + (counts[f.str('id')] ?? 0);
+        }
+        Widget source(Data f) => tile(
+          Icons.folder_outlined,
+          _folderLabel(c, f),
+          () => selectFolder(c, f),
+          info: _folderInfo(c, f, counts[f.str('id')] ?? 0),
+          end: Icon(folder == f['id'] ? Icons.check : Icons.chevron_right),
+        );
+        return [
+          eyebrow('Browse by'),
+          _destinations(c, s, [
+            for (final (key, label, icon) in const [
+              ('author', 'Authors', Icons.person_outline),
+              ('series', 'Series', Icons.collections_bookmark_outlined),
+              ('publisher', 'Publishers', Icons.business),
+              ('year', 'Publication years', Icons.calendar_today_outlined),
+              ('tags', 'Tags', Icons.sell_outlined),
+            ])
+              if (!pins.any((p) => p.label == label))
+                (
+                  icon,
+                  label,
+                  () => browseField(c, key, label),
+                  optionsFor(key).length.toString(),
+                ),
+          ]),
+          eyebrow('Folders'),
+          group(c, [
+            for (final f in folders.where((f) => f['parentId'] == null))
+              source(f),
+            if (folders.isNotEmpty && !pins.contains(_Pin.folders))
+              tile(
+                Icons.folder_copy_outlined,
+                tr(c, 'All folders'),
+                () => _task<void>(
+                  c,
+                  'Folders',
+                  (ctx) => [
+                    group(ctx, [for (final f in folders) source(f)]),
+                  ],
+                ),
+              ),
+            tile(
+              Icons.settings_outlined,
+              tr(c, 'Manage folders and tags'),
+              () => organize(c, s),
+            ),
+          ]),
+        ];
+      },
+      listen: s,
+      area: _Area.browse,
+      footer: (c) => _pinBar(c, _Style(_Area.browse, s), {
+        _Pin.authors: () => browseField(c, 'author', 'Authors'),
+        _Pin.series: () => browseField(c, 'series', 'Series'),
+        _Pin.tags: () => browseField(c, 'tags', 'Tags'),
+        _Pin.folders: () => foldersPage(c),
+      }),
+    );
+  }
+
+  void sort(BuildContext context) => sheet(
     context,
     'Sort library',
     (c) => [
@@ -165,16 +456,48 @@ class _LibraryState extends State<LibraryScreen> {
         },
         child: group(c, [
           for (final row in s.library.items('sorts'))
-            RadioListTile<String>(value: row[0], title: Text(row[1])),
+            RadioListTile<String>(
+              value: row[0],
+              controlAffinity: ListTileControlAffinity.trailing,
+              title: Text(tr(c, row[1])),
+              subtitle: ['pages', 'pages-asc'].contains(row[0])
+                  ? Text(tr(c, 'Items without a page count appear last.'))
+                  : null,
+            ),
         ]),
       ),
     ],
   );
   @override
-  Widget build(BuildContext context) {
-    final recent = s.recent;
-    final filtered = results;
-    final mode = s.prefs.str('shelfMode', 'Shelves');
+  Widget build(BuildContext context) => _Surface(
+    s,
+    tab == 2
+        ? _Area.settings
+        : tab == 0 && s.prefs['shelfMode'] == 'Full 3D'
+        ? null
+        : _Area.library,
+    _body,
+  );
+  Widget _body(BuildContext context) {
+    final recent = tab == 0 ? s.recent : <Data>[];
+    final filtered = tab == 0 ? results : <Data>[];
+    final recentsOnly =
+        searching &&
+        query.isEmpty &&
+        recent.isNotEmpty &&
+        kind == 'All' &&
+        folder == null &&
+        field.isEmpty;
+    final visible = recentsOnly ? recent : filtered;
+    if (kind == 'Recent')
+      filtered.sort(
+        (a, b) => b.integer('opened').compareTo(a.integer('opened')),
+      );
+    final mode = s.prefs.str('shelfMode', switch (kind) {
+      'Images' => 'Covers',
+      'Recent' || 'Audio' => 'List',
+      _ => 'Shelves',
+    });
     final empty = s.books.isEmpty;
     final hero =
         !searching &&
@@ -182,7 +505,8 @@ class _LibraryState extends State<LibraryScreen> {
         recent.isNotEmpty &&
         kind == 'All' &&
         folder == null &&
-        field == '';
+        field == '' &&
+        mode != 'Full 3D';
     final cs = colors(context);
     const layouts = {
       'Shelves': Icons.view_week_outlined,
@@ -190,293 +514,584 @@ class _LibraryState extends State<LibraryScreen> {
       'List': Icons.view_list_outlined,
       'Full 3D': Icons.view_in_ar_outlined,
     };
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 20,
-        title: searching
-            ? SearchBar(
-                controller: search,
-                autoFocus: true,
-                leading: const Icon(Icons.search),
-                textInputAction: TextInputAction.search,
-                hintText: 'Search library',
-                onChanged: (v) =>
-                    setState(() => query = v.trim().toLowerCase()),
-              )
-            : Text('Alessandria', style: displayType(context, 34)),
-        actions: [
-          action(
-            searching ? 'Close search' : 'Search',
-            searching ? Icons.close : Icons.search,
-            () => setState(() {
-              searching = !searching;
-              query = '';
+    final activeSearch = tab == 0 && searching;
+    final narrow =
+        MediaQuery.sizeOf(context).width < 360 ||
+        MediaQuery.textScalerOf(context).scale(1) > 1.15;
+    return PopScope(
+      canPop: tab == 0 && !searching,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped)
+          setState(() {
+            if (tab != 0) {
+              tab = 0;
+            } else {
+              searching = false;
               search.clear();
-            }),
-          ),
-          if (!searching)
-            ValueListenableBuilder(
-              valueListenable: s.jobs,
-              builder: (c, jobs, _) => IconButton(
-                tooltip: 'Activity',
-                onPressed: () => activity(c, s),
-                icon: Badge(
-                  isLabelVisible: jobs.any((j) => j.flag('active')),
-                  child: const Icon(Icons.history_rounded),
+              query = '';
+            }
+          });
+      },
+      child: Scaffold(
+        appBar: tab != 0
+            ? AppBar(
+                leading: BackButton(onPressed: () => setState(() => tab = 0)),
+                title: Text(
+                  tr(context, tab == 1 ? 'Activity' : 'Settings'),
+                  style: tab == 1
+                      ? displayType(context, 34)
+                      : Theme.of(context).textTheme.headlineSmallEmphasized,
                 ),
-              ),
-            ),
-          if (!searching)
-            action(
-              tr(context, 'Settings'),
-              Icons.tune_rounded,
-              () => settings(context, s),
-            ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      floatingActionButton: empty
-          ? null
-          : FloatingActionButton(
-              tooltip: 'Import',
-              onPressed: () => importSheet(context, s),
-              child: const Icon(Icons.add),
-            ),
-      bottomNavigationBar: MiniPlayer(s),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1120),
-            child: CustomScrollView(
-              key: const PageStorageKey('library'),
-              slivers: [
-                if (empty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(28, 16, 28, 30),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const SizedBox(height: 150, child: BookArt()),
-                          Text(
-                            'Your library',
-                            style: displayType(context, 48),
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 14),
-                          const Text(
-                            'Bring your books, comics and audiobooks together. Choose files or connect a folder on this device.',
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 28),
-                          FilledButton.icon(
-                            onPressed: () => s.send('files'),
-                            icon: const Icon(Icons.add),
-                            label: Text(tr(context, 'Add books')),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () => s.send('folder'),
-                            icon: const Icon(Icons.folder_open),
-                            label: const Text('Connect folder'),
-                          ),
-                          TextButton(
-                            onPressed: () => organize(context, s),
-                            child: const Text('Manage library'),
-                          ),
+                flexibleSpace: tab == 1 && !_plain(context)
+                    ? CustomPaint(painter: _Landscape(cs.primary))
+                    : null,
+              )
+            : AppBar(
+                titleSpacing: 16,
+                toolbarHeight: searching ? 76 : null,
+                title: searching
+                    ? SearchBar(
+                        controller: search,
+                        autoFocus: true,
+                        leading: action(
+                          tr(context, 'Close search'),
+                          Icons.arrow_back,
+                          () => setState(() {
+                            search.clear();
+                            query = '';
+                            searching = false;
+                          }),
+                        ),
+                        trailing: [
+                          if (query.isNotEmpty)
+                            action(
+                              tr(context, 'Clear search'),
+                              Icons.clear,
+                              () {
+                                search.clear();
+                                setState(() => query = '');
+                              },
+                            ),
                         ],
+                        textInputAction: TextInputAction.search,
+                        hintText: tr(
+                          context,
+                          narrow ? 'Search' : 'Search library',
+                        ),
+                        onChanged: (v) =>
+                            setState(() => query = v.trim().toLowerCase()),
+                      )
+                    : FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'Alessandria',
+                          style: displayType(context, 34),
+                        ),
                       ),
-                    ),
-                  )
-                else ...[
-                  SliverToBoxAdapter(
+              ),
+        floatingActionButton: tab == 2
+            ? null
+            : _LibraryMenu(
+                s,
+                (action) => _navigate(context, action),
+                current: tab == 1
+                    ? _LibraryAction.activity
+                    : activeSearch
+                    ? _LibraryAction.search
+                    : _LibraryAction.library,
+              ),
+        bottomNavigationBar: tab != 2
+            ? null
+            : SafeArea(
+                top: false,
+                child: Center(
+                  heightFactor: 1,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 620),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+                      child: Row(
                         children: [
-                          if (hero) ContinueCard(s, recent.first),
-                          const SizedBox(height: 12),
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                for (final k in [
-                                  'All',
-                                  'Books',
-                                  'Audio',
-                                  'Manga',
-                                  'Favorites',
-                                  'Recent',
-                                  'Images',
-                                ])
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: FilterChip(
-                                      showCheckmark: false,
-                                      shape: kind == k
-                                          ? const RoundedRectangleBorder(
-                                              borderRadius: BorderRadius.all(
-                                                Radius.circular(12),
-                                              ),
-                                            )
-                                          : const StadiumBorder(),
-                                      key: kind == k ? selectedFilter : null,
-                                      label: Text(k),
-                                      selected: kind == k,
-                                      onSelected: (_) {
-                                        setState(() => kind = k);
-                                        revealFilter();
-                                      },
-                                    ),
-                                  ),
-                              ],
-                            ),
+                          Expanded(child: _settingsPins(context, s)),
+                          const SizedBox(width: 12),
+                          _LibraryMenu(
+                            s,
+                            (action) => _navigate(context, action),
+                            current: _LibraryAction.settings,
                           ),
-                          if (folder != null || field.isNotEmpty)
-                            Wrap(
-                              spacing: 6,
-                              children: [
-                                if (folder != null)
-                                  InputChip(
-                                    label: Text(
-                                      s.library
-                                              .rows('folders')
-                                              .where((f) => f['id'] == folder)
-                                              .firstOrNull
-                                              ?.str('name') ??
-                                          'Folder',
-                                    ),
-                                    onDeleted: () =>
-                                        setState(() => folder = null),
-                                  ),
-                                if (field.isNotEmpty)
-                                  InputChip(
-                                    label: Text(filter),
-                                    onDeleted: () => setState(() {
-                                      filter = '';
-                                      field = '';
-                                    }),
-                                  ),
-                              ],
-                            ),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextButton.icon(
-                                  style: TextButton.styleFrom(
-                                    alignment: Alignment.centerLeft,
-                                    padding: const EdgeInsets.only(left: 4),
-                                  ),
-                                  onPressed: browse,
-                                  icon: const Icon(Icons.folder_outlined),
-                                  label: Text(
-                                    'Browse · ' + filtered.length.toString(),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                              action('Sort', Icons.sort_rounded, sort),
-                              MenuAnchor(
-                                style: const MenuStyle(
-                                  alignment: AlignmentDirectional.bottomStart,
-                                ),
-                                alignmentOffset: const Offset(0, 4),
-                                menuChildren: [
-                                  for (final entry in layouts.entries)
-                                    Semantics(
-                                      selected: entry.key == mode,
-                                      child: MenuItemButton(
-                                        leadingIcon: Icon(entry.value),
-                                        style: entry.key == mode
-                                            ? MenuItemButton.styleFrom(
-                                                backgroundColor:
-                                                    cs.secondaryContainer,
-                                                foregroundColor:
-                                                    cs.onSecondaryContainer,
-                                              )
-                                            : null,
-                                        onPressed: () =>
-                                            s.setPref('shelfMode', entry.key),
-                                        child: Text(entry.key),
-                                      ),
-                                    ),
-                                ],
-                                builder: (_, menu, _) => action(
-                                  'Layout',
-                                  layouts[mode] ?? Icons.grid_view_rounded,
-                                  () =>
-                                      menu.isOpen ? menu.close() : menu.open(),
-                                ),
-                              ),
-                            ],
-                          ),
-                          Divider(height: 1, color: cs.outlineVariant),
                         ],
                       ),
                     ),
                   ),
-                  if (filtered.isEmpty)
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Center(child: Text('No matching books')),
+                ),
+              ),
+        body: _Enter(
+          key: ValueKey(tab),
+          child: SafeArea(
+            top: false,
+            bottom: activeSearch,
+            child: tab != 0
+                ? Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 620),
+                      child: ListenableBuilder(
+                        listenable: s.update,
+                        builder: (c, _) => ListView(
+                          key: PageStorageKey('destination-$tab'),
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+                          children: tab == 1
+                              ? _activityContent(c, s, embedded: true)
+                              : _settingsContent(c, s),
+                        ),
                       ),
-                    )
-                  else
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 112),
-                      sliver: mode == 'Shelves'
-                          ? Shelves(s, filtered)
-                          : mode == 'Full 3D'
-                          ? ModelShelves(s, filtered)
-                          : mode == 'Covers'
-                          ? SliverGrid.builder(
-                              gridDelegate:
-                                  const SliverGridDelegateWithMaxCrossAxisExtent(
-                                    maxCrossAxisExtent: 160,
-                                    childAspectRatio: .59,
-                                    crossAxisSpacing: 14,
-                                    mainAxisSpacing: 18,
-                                  ),
-                              itemCount: filtered.length,
-                              itemBuilder: (c, i) {
-                                final b = filtered[i];
-                                return InkWell(
-                                  onTap: () => details(c, s, b),
-                                  onLongPress: () =>
-                                      s.send('open', id: b.str('id')),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      Expanded(child: Cover(s, b)),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        b.str('title'),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
+                    ),
+                  )
+                : Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1120),
+                      child: CustomScrollView(
+                        controller: libraryScroll,
+                        key: PageStorageKey((
+                          mode,
+                          kind,
+                          field,
+                          filter,
+                          folder,
+                          searching,
+                        )),
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        slivers: [
+                          if (empty)
+                            SliverFillRemaining(
+                              hasScrollBody: false,
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  28,
+                                  16,
+                                  28,
+                                  92,
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (!_plain(context)) ...[
+                                      _WelcomeShelf(s),
+                                      const SizedBox(height: 18),
                                     ],
-                                  ),
-                                );
-                              },
+                                    Text(
+                                      tr(context, 'Your library'),
+                                      style: displayType(context, 44),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      tr(
+                                        context,
+                                        'Bring your books, comics and audiobooks together. Choose files or connect a folder on this device.',
+                                      ),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: 28),
+                                    FilledButton.icon(
+                                      onPressed: () =>
+                                          _handoff(context, s, 'files'),
+                                      icon: const Icon(Icons.add),
+                                      label: Text(tr(context, 'Add books')),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: () =>
+                                          _handoff(context, s, 'folder'),
+                                      icon: const Icon(Icons.folder_open),
+                                      label: Text(
+                                        tr(context, 'Connect folder'),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => organize(context, s),
+                                      child: Text(
+                                        tr(context, 'Manage library'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             )
-                          : SliverList.builder(
-                              itemCount: filtered.length,
-                              itemBuilder: (c, i) => bookTile(
-                                c,
-                                s,
-                                filtered[i],
-                                () => details(c, s, filtered[i]),
+                          else ...[
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (hero)
+                                      ValueListenableBuilder(
+                                        valueListenable: s.audio,
+                                        builder: (c, a, _) {
+                                          final active = s.byId[a['id']];
+                                          final title =
+                                              s.byId[active?['link']] ??
+                                              active ??
+                                              recent.first;
+                                          return ContinueCard(
+                                            s,
+                                            title,
+                                            playback: active == null
+                                                ? const {}
+                                                : a,
+                                          );
+                                        },
+                                      ),
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                      spacing: narrow ? 4 : 6,
+                                      runSpacing: 2,
+                                      children: [
+                                        for (final k
+                                            in (filters.take(3).contains(kind)
+                                                ? filters.take(3)
+                                                : ['All', kind]))
+                                          FilterChip(
+                                            visualDensity:
+                                                VisualDensity.standard,
+                                            shape: kind == k
+                                                ? RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          _corner(context, 13),
+                                                        ),
+                                                  )
+                                                : RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          _corner(context, 20),
+                                                        ),
+                                                  ),
+                                            padding: narrow
+                                                ? const EdgeInsets.symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 6,
+                                                  )
+                                                : null,
+                                            labelPadding: EdgeInsets.symmetric(
+                                              horizontal: narrow ? 3 : 6,
+                                            ),
+                                            label: Text(tr(context, k)),
+                                            selected: kind == k,
+                                            onSelected: (_) => selectKind(k),
+                                          ),
+                                        ActionChip(
+                                          visualDensity: VisualDensity.standard,
+                                          padding: narrow
+                                              ? const EdgeInsets.symmetric(
+                                                  horizontal: 4,
+                                                  vertical: 6,
+                                                )
+                                              : null,
+                                          labelPadding:
+                                              const EdgeInsets.symmetric(
+                                                horizontal: 3,
+                                              ),
+                                          avatar: const Icon(
+                                            Icons.tune,
+                                            size: 18,
+                                          ),
+                                          label: Text(tr(context, 'More')),
+                                          onPressed: () => moreFilters(context),
+                                        ),
+                                      ],
+                                    ),
+                                    if (folder != null || field.isNotEmpty)
+                                      Wrap(
+                                        spacing: 6,
+                                        children: [
+                                          if (folder != null)
+                                            InputChip(
+                                              visualDensity:
+                                                  VisualDensity.standard,
+                                              label: Text(
+                                                s.library
+                                                        .rows('folders')
+                                                        .where(
+                                                          (f) =>
+                                                              f['id'] == folder,
+                                                        )
+                                                        .firstOrNull
+                                                        ?.str('name') ??
+                                                    'Folder',
+                                              ),
+                                              onDeleted: () =>
+                                                  setState(() => folder = null),
+                                            ),
+                                          if (field.isNotEmpty)
+                                            InputChip(
+                                              visualDensity:
+                                                  VisualDensity.standard,
+                                              label: Text(filter),
+                                              onDeleted: () => setState(() {
+                                                filter = '';
+                                                field = '';
+                                              }),
+                                            ),
+                                        ],
+                                      ),
+                                    Row(
+                                      children: [
+                                        if (searching) ...[
+                                          Expanded(
+                                            child: Text(
+                                              recentsOnly
+                                                  ? tr(context, 'Recent')
+                                                  : '${visible.length} ${tr(context, visible.length == 1 ? 'result' : 'results')}',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .titleMediumEmphasized,
+                                            ),
+                                          ),
+                                          if (MediaQuery.viewInsetsOf(context)
+                                                  .bottom >
+                                              0)
+                                            action(
+                                              'Hide keyboard',
+                                              Icons.keyboard_hide_outlined,
+                                              () =>
+                                                  FocusScope.of(context)
+                                                      .unfocus(),
+                                            ),
+                                        ] else ...[
+                                          Expanded(
+                                            child: TextButton.icon(
+                                              style: TextButton.styleFrom(
+                                                alignment: Alignment.centerLeft,
+                                                padding: const EdgeInsets.only(
+                                                  left: 4,
+                                                ),
+                                              ),
+                                              onPressed: browse,
+                                              icon: const Icon(
+                                                Icons.folder_outlined,
+                                              ),
+                                              label: Text(
+                                                '${tr(context, 'Browse')} · ${filtered.length}',
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ),
+                                          if (kind != 'Recent')
+                                            IconButton.filledTonal(
+                                              tooltip: tr(context, 'Sort'),
+                                              onPressed: () => sort(context),
+                                              icon: const Icon(
+                                                Icons.sort_rounded,
+                                              ),
+                                            ),
+                                          IconButton.filledTonal(
+                                            tooltip: tr(context, 'Layout'),
+                                            icon: Icon(
+                                              layouts[mode] ??
+                                                  Icons.grid_view_rounded,
+                                            ),
+                                            onPressed: () => sheet(
+                                              context,
+                                              'Library layout',
+                                              (c) => [
+                                                group(c, [
+                                                  for (final entry
+                                                      in layouts.entries)
+                                                    ListTile(
+                                                      selected:
+                                                          entry.key == mode,
+                                                      selectedTileColor: colors(
+                                                        c,
+                                                      ).secondaryContainer,
+                                                      leading: Icon(
+                                                        entry.value,
+                                                      ),
+                                                      title: Text(
+                                                        tr(c, entry.key),
+                                                      ),
+                                                      trailing:
+                                                          entry.key == mode
+                                                          ? const Icon(
+                                                              Icons
+                                                                  .check_rounded,
+                                                            )
+                                                          : null,
+                                                      onTap: () {
+                                                        Navigator.pop(c);
+                                                        s.setPref(
+                                                          'shelfMode',
+                                                          entry.key,
+                                                        );
+                                                      },
+                                                    ),
+                                                ]),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
+                            if (visible.isEmpty)
+                              SliverToBoxAdapter(child: noMatches(context))
+                            else
+                              SliverPadding(
+                                padding: EdgeInsets.fromLTRB(
+                                  16,
+                                  10,
+                                  16,
+                                  mode == 'Full 3D' ? 112 : 24,
+                                ),
+                                sliver: searching || mode == 'List'
+                                    ? _bookList(
+                                        s,
+                                        visible,
+                                        recent: kind == 'Recent' || recentsOnly,
+                                        featureFirst:
+                                            !searching &&
+                                            (kind == 'Recent' ||
+                                                kind == 'Audio' ||
+                                                kind == 'All' && !hero),
+                                      )
+                                    : mode == 'Shelves'
+                                    ? Shelves(s, filtered)
+                                    : mode == 'Full 3D'
+                                    ? ModelShelves(s, filtered)
+                                    : mode == 'Covers'
+                                    ? SliverGrid.builder(
+                                        gridDelegate:
+                                            SliverGridDelegateWithMaxCrossAxisExtent(
+                                              maxCrossAxisExtent: 160,
+                                              mainAxisExtent:
+                                                  160 +
+                                                  MediaQuery.textScalerOf(
+                                                    context,
+                                                  ).scale(66),
+                                              crossAxisSpacing: 14,
+                                              mainAxisSpacing: 18,
+                                            ),
+                                        itemCount: filtered.length,
+                                        itemBuilder: (c, i) {
+                                          final b = filtered[i];
+                                          return InkWell(
+                                            onTap: () => details(c, s, b),
+                                            onLongPress: () =>
+                                                s.send('open', id: b.str('id')),
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.stretch,
+                                              children: [
+                                                SizedBox(
+                                                  height: 160,
+                                                  child: Stack(
+                                                    fit: StackFit.expand,
+                                                    children: [
+                                                      _LibraryArt(s, b),
+                                                      if (b.flag('favorite'))
+                                                        PositionedDirectional(
+                                                          top: 6,
+                                                          end: 6,
+                                                          child: CircleAvatar(
+                                                            radius: 13,
+                                                            backgroundColor:
+                                                                cs.surface,
+                                                            child: Icon(
+                                                              Icons
+                                                                  .star_rounded,
+                                                              size: 17,
+                                                              color: cs.primary,
+                                                              semanticLabel: tr(
+                                                                c,
+                                                                'Favorite',
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      if (_readFraction(b)
+                                                          case final double
+                                                              value
+                                                          when value > 0)
+                                                        Positioned(
+                                                          left: 4,
+                                                          right: 4,
+                                                          bottom: 3,
+                                                          child: Material(
+                                                            color: cs.surface,
+                                                            borderRadius:
+                                                                BorderRadius.circular(
+                                                                  _corner(
+                                                                    context,
+                                                                    6,
+                                                                  ),
+                                                                ),
+                                                            child: Padding(
+                                                              padding:
+                                                                  const EdgeInsets.all(
+                                                                    3,
+                                                                  ),
+                                                              child:
+                                                                  _ReadingProgress(
+                                                                    value,
+                                                                    small: true,
+                                                                  ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 6),
+                                                Flexible(
+                                                  child: Text(
+                                                    b.str('title'),
+                                                    maxLines: 2,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: Theme.of(c)
+                                                        .textTheme
+                                                        .titleSmall,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  [
+                                                    _formatOf(b),
+                                                    if (b['link'] != null)
+                                                      tr(c, 'Linked'),
+                                                  ].join(' · '),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: Theme.of(c)
+                                                      .textTheme
+                                                      .labelMedium
+                                                      ?.copyWith(
+                                                        color: cs.primary,
+                                                      ),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                        },
+                                      )
+                                    : _bookList(s, filtered),
+                              ),
+                          ],
+                          if (!empty && mode != 'Full 3D')
+                            const SliverToBoxAdapter(
+                              child: SizedBox(height: 74),
+                            ),
+                        ],
+                      ),
                     ),
-                ],
-              ],
-            ),
+                  ),
           ),
         ),
       ),
@@ -492,131 +1107,403 @@ Widget bookTile(
   Widget? trailing,
   String? subtitle,
 }) => ListTile(
-  contentPadding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
-  onTap: select,
-  leading: SizedBox(width: 40, height: 56, child: Cover(s, book)),
-  title: Text(book.str('title'), maxLines: 2, overflow: TextOverflow.ellipsis),
-  subtitle: Text(
-    subtitle ??
-        [
-          book['label'],
-          book['author'],
-        ].whereType<String>().where((t) => t.isNotEmpty).join(' · '),
-    maxLines: 2,
-    overflow: TextOverflow.ellipsis,
+  contentPadding: EdgeInsets.symmetric(
+    vertical: _dense(c) ? 3 : 7,
+    horizontal: 12,
   ),
-  trailing: trailing ?? (book.flag('favorite') ? const Icon(Icons.star) : null),
+  onTap: select,
+  leading: SizedBox(width: 40, height: 56, child: _LibraryArt(s, book)),
+  titleTextStyle: Theme.of(c).textTheme.titleMediumEmphasized
+      ?.copyWith(color: colors(c).onSurface),
+  subtitleTextStyle: Theme.of(c).textTheme.bodySmall
+      ?.copyWith(color: colors(c).onSurfaceVariant),
+  title: Text(book.str('title'), maxLines: 2, overflow: TextOverflow.ellipsis),
+  subtitle: Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        subtitle ?? _bookSummary(c, book),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      if (_readFraction(book) case final double value when value > 0) ...[
+        const SizedBox(height: 6),
+        _ReadingProgress(value, small: true),
+      ],
+    ],
+  ),
+  trailing:
+      trailing ??
+      (book.flag('favorite')
+          ? Icon(Icons.star_rounded, color: colors(c).primary)
+          : null),
 );
 
+Widget _bookList(
+  Session s,
+  List<Data> items, {
+  bool recent = false,
+  bool featureFirst = false,
+}) => SliverList.builder(
+  itemCount: items.length,
+  itemBuilder: (c, i) => Padding(
+    padding: const EdgeInsets.only(bottom: 2),
+    child: i == 0 && featureFirst && !_plain(c)
+        ? _feature(
+            c,
+            s,
+            bookTile(
+              c,
+              s,
+              items[i],
+              () => details(c, s, items[i]),
+              subtitle: recent
+                  ? _recentSummary(c, items[i])
+                  : _bookSummary(c, items[i]),
+              trailing: const Icon(Icons.chevron_right),
+            ),
+          )
+        : Material(
+            color: colors(c).surfaceContainer,
+            clipBehavior: Clip.antiAlias,
+            borderRadius: _corners(24, i, items.length),
+            child: bookTile(
+              c,
+              s,
+              items[i],
+              () => details(c, s, items[i]),
+              subtitle: recent ? _recentSummary(c, items[i]) : null,
+              trailing: Icon(
+                items[i].flag('favorite')
+                    ? Icons.star_rounded
+                    : Icons.chevron_right,
+              ),
+            ),
+          ),
+  ),
+);
+
+// A saved layout index is in reader pages. Printed page counts and
+// section numbers are different units and must never be mixed here.
+double? _readFraction(Data book) {
+  if (book['kind'] == 'audio') {
+    final duration = book.number('duration');
+    if (duration <= 0) return null;
+    return (book.number('time') / duration).clamp(0, 1).toDouble();
+  }
+  if (_isImage(book) || book.integer('opened') <= 0) return null;
+  final display = book['displayPosition'];
+  final pos = display is Data ? display : null;
+  final count = pos?.integer('count') ?? book.integer('pageCount');
+  final index = pos?.integer('index') ?? book.integer('page');
+  if (count < 2 || index < 0 || index >= count) return null;
+  return (index + 1) / count;
+}
+
+class _ReadingProgress extends StatelessWidget {
+  const _ReadingProgress(this.value, {this.small = false});
+  final double value;
+  final bool small;
+  @override
+  Widget build(BuildContext context) {
+    final scheme = colors(context);
+    return LinearProgressIndicator(
+      value: value,
+      stopIndicatorRadius: 0,
+      borderRadius: BorderRadius.circular(_corner(context, 4)),
+      minHeight: small ? 3 : 5,
+      color: scheme.primary,
+      backgroundColor: scheme.primary.withValues(alpha: .15),
+      semanticsLabel: tr(context, 'Progress'),
+    );
+  }
+}
+
 class ContinueCard extends StatelessWidget {
-  const ContinueCard(this.s, this.b, {super.key});
+  const ContinueCard(this.s, this.b, {super.key, this.playback = const {}});
+  final Data playback;
   final Session s;
   final Data b;
   @override
   Widget build(BuildContext context) {
-    final p = paletteFor(s.prefs, s.prefs.str('palette'));
-    final recording = b['kind'] == 'audio'
-        ? b
-        : recordingsFor(s, b).firstOrNull;
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Card.filled(
-        margin: EdgeInsets.zero,
-        color: p.$1,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-        child: InkWell(
-          onTap: () => s.send('open', id: b.str('id')),
-          onLongPress: () => details(context, s, b),
-          child: Stack(
+    final audio = b['kind'] == 'audio';
+    final recording =
+        s.byId[playback['id']] ?? (audio ? b : recordingsFor(s, b).firstOrNull);
+    final ink = _plain(context)
+        ? colors(context).onSurface
+        : colors(context).onPrimaryContainer;
+    final small = MediaQuery.sizeOf(context).width < 350;
+    void open() => s.send('open', id: b.str('id'));
+    final style = _Style(_Area.library, s);
+    final progress = _readFraction(b);
+    final live = playback.isNotEmpty;
+    final id = playback.str('id');
+    final outer = Radius.circular(_corner(context, 21));
+    final join = Radius.circular(_corner(context, 5));
+    RoundedRectangleBorder edge(bool start) => RoundedRectangleBorder(
+      borderRadius: BorderRadiusDirectional.horizontal(
+        start: start ? outer : join,
+        end: start ? join : outer,
+      ),
+    );
+    final actions = live
+        ? Row(
             children: [
-              Positioned(
-                right: -44,
-                top: -4,
-                bottom: -36,
-                width: 200,
-                child: BookArt(color: p.$3.withValues(alpha: .21)),
+              Expanded(
+                child: FilledButton.icon(
+                  key: const ValueKey('expand-recording'),
+                  onPressed: () => s.send(
+                    s.playerRecording == id ? 'player' : 'open',
+                    id: id,
+                  ),
+                  icon: Icon(
+                    audio || s.playerRecording == id
+                        ? Icons.headphones_rounded
+                        : Icons.menu_book_rounded,
+                  ),
+                  label: Text(
+                    tr(
+                      context,
+                      audio || s.playerRecording == id
+                          ? 'Expand audio'
+                          : 'Continue',
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 52),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(_corner(context, 21)),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 8,
+                    ),
+                  ),
+                ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 20, 20, 20),
+              const SizedBox(width: 8),
+              _playButton(
+                s,
+                id,
+                playback.flag('paused'),
+                diameter: 52,
+                shape: edge(true),
+              ),
+              const SizedBox(width: 3),
+              SizedBox.square(
+                dimension: 52,
+                child: IconButton.filledTonal(
+                  tooltip: tr(context, 'Stop playback'),
+                  style: IconButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    iconSize: 29,
+                    shape: edge(false),
+                    backgroundColor: colors(context).surface,
+                    foregroundColor: colors(context).primary,
+                  ),
+                  icon: const Icon(Icons.stop_rounded),
+                  onPressed: () async {
+                    if (await confirm(
+                          context,
+                          'Stop audiobook?',
+                          'Your listening position will be saved.',
+                          'Stop playback',
+                        ) &&
+                        s.audio.value['id'] == id)
+                      s.send('media', value: 'stop');
+                  },
+                ),
+              ),
+            ],
+          )
+        : _pinBar(
+            context,
+            style,
+            {
+              _Pin.read: open,
+              _Pin.bookmarks: () => _openTool(context, s, b, _Pin.bookmarks),
+              _Pin.details: () => details(context, s, b),
+              if (recording != null)
+                _Pin.listen: () {
+                  final id = recording.str('id');
+                  if (!MediaQuery.disableAnimationsOf(context))
+                    s.beginPlayFeedback(id);
+                  s.send('resumeAudio', id: id);
+                },
+            },
+            labels: {
+              _Pin.read: tr(
+                context,
+                !audio && !_isImage(b) && style.raw.isNotEmpty
+                    ? 'Read'
+                    : _openLabel(b),
+              ),
+              if (audio) _Pin.listen: tr(context, 'Resume'),
+            },
+            icons: {
+              _Pin.read: audio && b['link'] != null
+                  ? Icons.menu_book_outlined
+                  : _formatIcon(b),
+              if (audio) _Pin.listen: Icons.play_arrow_rounded,
+            },
+            primary: true,
+            fallback: _Pin.read,
+          );
+    if (style.compact && !live)
+      return _feature(
+        context,
+        s,
+        Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                key: const ValueKey('compact-resume-details'),
+                borderRadius: BorderRadius.circular(_corner(context, 14)),
+                onTap: () => details(context, s, b),
                 child: Row(
                   children: [
+                    SizedBox(width: 44, height: 66, child: _LibraryArt(s, b)),
+                    const SizedBox(width: 10),
                     Expanded(
-                      child: DefaultTextStyle(
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontFamily: s.prefs.str('bookFont', 'DM Sans'),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              b['kind'] == 'audio'
-                                  ? 'CONTINUE LISTENING'
-                                  : 'CONTINUE READING',
-                              style: TextStyle(
-                                color: p.$3,
-                                fontSize: 10,
-                                letterSpacing: 1.75,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              b.str('title'),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: displayType(context, 34, italic: true),
-                            ),
-                            const SizedBox(height: 14),
-                            Row(
-                              children: [
-                                if (recording != null)
-                                  ValueListenableBuilder(
-                                    valueListenable: s.audio,
-                                    builder: (c, a, _) {
-                                      final loaded = a['id'] == recording['id'];
-                                      return _playButton(
-                                        s,
-                                        recording.str('id'),
-                                        !loaded || a.flag('paused'),
-                                        resume: !loaded,
-                                        tonal: true,
-                                      );
-                                    },
-                                  )
-                                else
-                                  const Icon(
-                                    Icons.arrow_forward_rounded,
-                                    color: Colors.white,
-                                    size: 18,
-                                  ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    b.str('position'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Transform.rotate(
-                      angle: .065,
-                      child: SizedBox(
-                        width: 76,
-                        height: 106,
-                        child: Cover(s, b),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tr(context, 'Resume'),
+                            style: Theme.of(context).textTheme.labelSmall,
+                          ),
+                          Text(
+                            b.str('title'),
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 2,
+                            style: displayType(context, 24),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
+            ),
+            const SizedBox(width: 4),
+            SizedBox(width: style.pins.length == 2 ? 108 : 52, child: actions),
+          ],
+        ),
+      );
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620),
+        child: _feature(
+          context,
+          s,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${tr(context, 'Last opened').toUpperCase()}  /  ${_formatOf(b).toUpperCase()}',
+                          style: TextStyle(
+                            color: ink,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          b.str('title'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: displayType(
+                            context,
+                            b.str('title').length > 13
+                                ? 32
+                                : small
+                                ? 36
+                                : 46,
+                          ),
+                        ),
+                        if (b.str('author').isNotEmpty)
+                          Text(
+                            b.str('author'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        const SizedBox(height: 8),
+                        Text(
+                          [
+                            _positionOf(b, context),
+                            if (live)
+                              clock(playback.number('time'))
+                            else if (!audio &&
+                                recording != null &&
+                                recording.number('time') > 0)
+                              '${tr(context, 'Audio')} ${clock(recording.number('time'))}',
+                          ].where((v) => v.isNotEmpty).join(' · '),
+                          style: TextStyle(fontSize: 13, color: ink),
+                        ),
+                        if (progress != null && progress > 0) ...[
+                          const SizedBox(height: 9),
+                          Row(
+                            children: [
+                              Expanded(child: _ReadingProgress(progress)),
+                              const SizedBox(width: 10),
+                              Text(
+                                progress < .01
+                                    ? '<1%'
+                                    : '${(progress * 100).floor()}%',
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(color: ink),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Transform.rotate(
+                    angle: .09,
+                    child: Semantics(
+                      button: true,
+                      label: tr(context, 'Book details'),
+                      child: GestureDetector(
+                        onTap: () => details(context, s, b),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(
+                              _corner(context, 9),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: colors(context).shadow
+                                    .withValues(alpha: .21),
+                                blurRadius: 11,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: SizedBox(
+                            width: small ? 72 : 88,
+                            height: small ? 108 : 132,
+                            child: _LibraryArt(s, b),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              actions,
             ],
           ),
         ),
@@ -625,44 +1512,71 @@ class ContinueCard extends StatelessWidget {
   }
 }
 
-class BookArt extends StatelessWidget {
-  const BookArt({super.key, this.color});
-  final Color? color;
+// Untitled jackets on the empty shelf are illustrations, not sample books.
+class _WelcomeShelf extends StatelessWidget {
+  const _WelcomeShelf(this.s);
+  final Session s;
   @override
-  Widget build(BuildContext c) =>
-      CustomPaint(painter: _Branch(color ?? colors(c).primary));
-}
-
-class _Branch extends CustomPainter {
-  _Branch(this.color);
-  final Color color;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = color
-      ..strokeWidth = 1.5;
-    canvas.translate(size.width * .5, size.height * .52);
-    final scale = math.min(size.width, size.height) / 158;
-    canvas.scale(scale);
-    canvas.rotate(.6);
-    canvas.drawLine(const Offset(0, -54), const Offset(0, 68), p);
-    for (int i = 0; i < 8; i++) {
-      canvas.save();
-      canvas.translate(0, 51 - i * 14);
-      canvas.rotate((i.isEven ? -1 : 1) * (.94 - i * .047));
-      canvas.drawPath(
-        Path()
-          ..moveTo(0, 0)
-          ..quadraticBezierTo(22, -21, 0, -49)
-          ..quadraticBezierTo(-19, -20, 0, 0),
-        p,
+  Widget build(BuildContext context) {
+    final cs = colors(context);
+    final short = MediaQuery.sizeOf(context).height < 700;
+    final height = short ? 134.0 : 184.0;
+    Widget book(int seed, double x, double tilt, bool front) {
+      final h = height * (front ? .78 : .67);
+      return Transform.translate(
+        offset: Offset(x * height, front ? 0 : 8),
+        child: Transform.rotate(
+          angle: tilt,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(_corner(context, 5)),
+              boxShadow: [
+                BoxShadow(
+                  color: cs.shadow.withValues(alpha: .28),
+                  blurRadius: 9,
+                  offset: const Offset(2, 5),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(_corner(context, 5)),
+              child: CustomPaint(
+                size: Size(h * 2 / 3, h),
+                painter: _Bookplate(
+                  seed,
+                  front ? 'Alessandria' : '',
+                  '',
+                  false,
+                ),
+              ),
+            ),
+          ),
+        ),
       );
-      canvas.restore();
     }
-  }
 
-  @override
-  bool shouldRepaint(_Branch old) => old.color != color;
+    return ExcludeSemantics(
+      child: Material(
+        clipBehavior: Clip.antiAlias,
+        color: cs.primaryContainer,
+        borderRadius: BorderRadius.circular(_radius(s)),
+        child: CustomPaint(
+          painter: _Landscape(cs.primary),
+          child: SizedBox(
+            height: height,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                book(19, -.37, -.19, false),
+                book(40, .37, .18, false),
+                book(11, 0, 0, true),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class Shelves extends StatelessWidget {
@@ -670,82 +1584,174 @@ class Shelves extends StatelessWidget {
   final Session s;
   final List<Data> books;
   @override
-  Widget build(BuildContext c) => SliverLayoutBuilder(
+  Widget build(BuildContext context) => SliverLayoutBuilder(
     builder: (c, constraints) {
       final width = constraints.crossAxisExtent;
-      final rows = <List<Data>>[];
-      var x = width;
-      double weight(Data b) =>
-          (35 + b.integer('pages', 150) / 20).clamp(38, 70).toDouble();
-      for (final b in books) {
-        if (x + weight(b) > width || rows.isEmpty) {
-          rows.add([]);
-          x = 0;
-        }
-        rows.last.add(b);
-        x += weight(b);
-      }
+      // Large text also needs room along a printed spine. Grow the flat shelf
+      // with the type while keeping each row at a shared baseline.
+      final extra = (MediaQuery.textScalerOf(c).scale(18) - 18)
+          .clamp(0.0, 18.0)
+          .toDouble();
+      final height = 180 + extra * 4.5;
+      final count = math.max(1, (width / (54 + extra * .65)).floor());
+      final size = (width / count).clamp(0, 68).toDouble();
       return SliverList.builder(
-        itemCount: rows.length,
-        itemBuilder: (ctx, i) => Column(
-          children: [
-            SizedBox(
-              height: 178,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (final b in rows[i])
-                    Flexible(
-                      flex: weight(b).round(),
-                      fit: FlexFit.loose,
-                      child: Semantics(
-                        button: true,
-                        label: b.str('title'),
-                        child: InkWell(
-                          onTap: () => details(ctx, s, b),
-                          onLongPress: () => s.send('open', id: b.str('id')),
-                          child: Container(
-                            height: 174.0 - (b.str('title').length % 5) * 4,
-                            width: weight(b),
-                            clipBehavior: Clip.antiAlias,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: _Spine(b, weight(b), false),
-                          ),
+        itemCount: (books.length / count).ceil(),
+        itemBuilder: (c, i) {
+          final start = i * count, end = math.min(books.length, start + count);
+          return _Enter(
+            distance: 7,
+            child: Column(
+              children: [
+                SizedBox(
+                  height: height + 4,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (int k = start; k < end; k++)
+                        SizedBox(
+                          width: size,
+                          child: _Volume(s, books[k], height),
+                        ),
+                    ],
+                  ),
+                ),
+                Container(
+                  height: 10,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0xffa59076),
+                        Color(0xffc2aa8b),
+                        Color(0xff90795c),
+                        Color(0xff665242),
+                      ],
+                      stops: [0, .24, .42, 1],
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Colors.black26,
+                        offset: Offset(0, 4),
+                        blurRadius: 6,
+                      ),
+                    ],
+                    borderRadius: BorderRadius.circular(_corner(context, 4)),
+                  ),
+                ),
+                if (i == 0 && books.length > 1)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          books
+                                  .take(end)
+                                  .every(
+                                    (b) => b['author'] == books.first['author'],
+                                  )
+                              ? books.first.str('author')
+                              : '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(c).textTheme.bodySmall,
                         ),
                       ),
-                    ),
-                ],
-              ),
+                      TextButton.icon(
+                        onPressed: () => s.setPref('shelfMode', 'List'),
+                        icon: const Icon(Icons.list),
+                        label: Text(tr(c, 'See list')),
+                      ),
+                    ],
+                  )
+                else
+                  const SizedBox(height: 20),
+              ],
             ),
-            Container(
-              height: 9,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    colors(c).outline,
-                    colors(c).outlineVariant,
-                    colors(c).surfaceContainerHigh,
-                  ],
-                  stops: const [0, .32, 1],
-                ),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Colors.black26,
-                    offset: Offset(0, 3),
-                    blurRadius: 5,
-                  ),
-                ],
-                borderRadius: BorderRadius.circular(4),
-              ),
-            ),
-            const SizedBox(height: 18),
-          ],
-        ),
+          );
+        },
       );
     },
   );
+}
+
+// The flat shelf keeps its own layout and hit targets, independent of BookModel.
+class _Volume extends StatelessWidget {
+  const _Volume(this.s, this.book, this.height);
+  final double height;
+  final Session s;
+  final Data book;
+  @override
+  Widget build(BuildContext c) {
+    final base = book.str('color').isNotEmpty
+        ? binding(book)
+        : Color(_inks[_editionSeed(book) % _inks.length].$1);
+    final dark = Color.lerp(base, Colors.black, .34)!;
+    final ground = base.computeLuminance() > .16 ? dark : base;
+    final ink = ground.computeLuminance() > .175 ? Colors.black : Colors.white;
+    void inspect() => details(c, s, book);
+    void open() => s.send('open', id: book.str('id'));
+    return Semantics(
+      onTap: inspect,
+      onLongPress: open,
+      button: true,
+      label: '${book.str('title')}, ${_formatOf(book)}',
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 1.5),
+        child: Material(
+          borderRadius: BorderRadius.circular(_corner(c, 6)),
+          clipBehavior: Clip.antiAlias,
+          child: Ink(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  dark,
+                  Color.lerp(ground, Colors.white, .13)!,
+                  ground,
+                  ground,
+                  dark,
+                ],
+                stops: const [0, .16, .34, .85, 1],
+              ),
+            ),
+            height: height,
+            child: InkWell(
+              onTap: inspect,
+              onLongPress: open,
+              child: Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Divider(height: 3, color: ink.withValues(alpha: .7)),
+                  Expanded(
+                    child: RotatedBox(
+                      quarterTurns: 3,
+                      child: Center(
+                        child: Text(
+                          book.str('title'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: displayType(c, 18).copyWith(color: ink),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    book.flag('favorite')
+                        ? Icons.star_rounded
+                        : _formatIcon(book),
+                    color: ink,
+                    size: 16,
+                  ),
+                  const SizedBox(height: 7),
+                  Divider(height: 3, color: ink.withValues(alpha: .7)),
+                  const SizedBox(height: 9),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

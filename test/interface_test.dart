@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'menu_utils.dart';
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('alessandria/reader');
@@ -114,13 +116,15 @@ void main() {
         for (final other in ['pencil', 'pen', 'eraser', 'marker']) {
           final image = find.byKey(ValueKey('tool-$other'));
           final top = t.getTopLeft(image).dy;
-          expect(top, other == tool ? lessThan(rim - 20) : greaterThan(rim));
+          final activeTop = t.getTopLeft(find.byKey(ValueKey('tool-$tool'))).dy;
           expect(
-            t.getBottomLeft(image).dy,
-            lessThan(t.getTopLeft(find.byType(Slider)).dy - 12),
+            top,
+            other == tool ? equals(activeTop) : greaterThan(activeTop + 15),
           );
+          expect(t.getSize(image).height, greaterThanOrEqualTo(48));
+          expect(t.getBottomLeft(image).dy, closeTo(rim, 1));
         }
-        expect(find.byType(ImageFiltered), findsOneWidget);
+        expect(find.byType(Slider), findsNothing);
         expect(t.takeException(), isNull);
       }
     },
@@ -166,12 +170,14 @@ void main() {
     await load(t);
     reducedMotion(t);
     await t.pump();
+    await t.ensureVisible(find.text('Canti').last);
+    await t.pumpAndSettle();
     await t.tap(find.text('Canti').last);
     await t.pumpAndSettle();
     expect(find.text('Book details'), findsOneWidget);
     await t.drag(find.byType(BookInspection), const Offset(50, 0));
     await t.pumpAndSettle();
-    await t.tap(find.byTooltip('Edit details'));
+    await t.tap(find.text('Edit'));
     await t.pumpAndSettle();
     expect(find.text('Publisher'), findsOneWidget);
   });
@@ -231,6 +237,8 @@ void main() {
     'inspection keeps rotating after its first revolution and a drag',
     (t) async {
       await load(t);
+      await t.ensureVisible(find.text('Canti').last);
+      await t.pumpAndSettle();
       await t.tap(find.text('Canti').last);
       await t.pump();
       await t.pump(const Duration(seconds: 4));
@@ -250,7 +258,7 @@ void main() {
       await t.pumpWidget(const SizedBox());
     },
   );
-  testWidgets('home resume uses the stock scallop and contained loader', (
+  testWidgets('reading card separates reading from immediate audio resume', (
     t,
   ) async {
     await load(t);
@@ -258,26 +266,59 @@ void main() {
     await t.pumpAndSettle();
     expect(
       t.widget<Text>(find.text('Alessandria')).style?.fontFamily,
-      'monospace',
+      'Instrument Serif',
     );
-    final button = find.descendant(
+    final read = find.descendant(
       of: find.byType(ContinueCard),
-      matching: find.byType(IconButton),
+      matching: find.text('Continue reading'),
     );
-    final style = t.widget<IconButton>(button).style!;
-    final shape = style.shape!.resolve({}) as MaterialShapeBorder;
-    expect(shape.shape, same(MaterialShapes.cookie9Sided));
-    expect(style.fixedSize, isNull);
-    expect(style.iconSize, isNull);
-    final before = t.getSize(button);
-    await t.tap(button);
+    final listen = find.descendant(
+      of: find.byType(ContinueCard),
+      matching: find.text('Listen'),
+    );
+    expect(read, findsOneWidget);
+    expect(listen, findsOneWidget);
+    await t.tap(read);
+    await t.pump();
+    expect(sent.last, {'op': 'open', 'id': 'b', 'value': null});
+    await t.tap(listen);
     await t.pump();
     expect(sent.last['op'], 'resumeAudio');
     expect(sent.last['id'], 'a');
-    expect(find.byType(LoadingIndicator), findsOneWidget);
-    expect(t.getSize(find.byType(LoadingIndicator)), before);
     await t.pump(const Duration(milliseconds: 810));
-    expect(find.byType(LoadingIndicator), findsNothing);
+  });
+  testWidgets('short and wrapping titles have equal covers and spines', (
+    t,
+  ) async {
+    await load(t);
+    await event('library', {
+      ...s.library,
+      'settings': {...s.prefs, 'shelfMode': 'Covers'},
+      'books': [
+        {'id': '1', 'title': 'A', 'kind': 'epub'},
+        {'id': '2', 'title': 'A long title with a second line', 'kind': 'epub'},
+      ],
+    });
+    await t.pumpAndSettle();
+    void aligned(Finder items) {
+      expect(items, findsNWidgets(2));
+      final a = t.getRect(items.first), b = t.getRect(items.last);
+      expect(a.height, greaterThan(100));
+      expect(a.top, b.top);
+      expect(a.bottom, b.bottom);
+    }
+
+    aligned(
+      find.descendant(
+        of: find.byType(SliverGrid),
+        matching: find.byType(Cover),
+      ),
+    );
+    s.setPref('shelfMode', 'Shelves');
+    await t.pumpAndSettle();
+    aligned(
+      find.descendant(of: find.byType(Shelves), matching: find.byType(Ink)),
+    );
   });
   testWidgets('sort and layout use Material selection controls', (t) async {
     await load(t);
@@ -288,7 +329,10 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('Layout'));
     await t.pumpAndSettle();
-    expect(find.byType(MenuItemButton), findsNWidgets(4));
+    expect(find.text('Library layout'), findsOneWidget);
+    for (final label in ['Shelves', 'Covers', 'List', 'Full 3D']) {
+      expect(find.widgetWithText(ListTile, label), findsOneWidget);
+    }
   });
   testWidgets(
     'Material Expressive is enabled for every supported button family',
@@ -318,7 +362,7 @@ void main() {
         0xffc7ac87,
       ]);
       await t.pumpAndSettle();
-      await t.tap(find.byTooltip('Settings'));
+      await useMainMenu(t, 'settings');
       await t.pumpAndSettle();
       await t.tap(find.text('Customize'));
       await t.pumpAndSettle();
@@ -345,6 +389,8 @@ void main() {
       reducedMotion(t);
       await load(t);
       s.byId['a']!.remove('link');
+      await t.ensureVisible(find.text('Canti').last);
+      await t.pumpAndSettle();
       await t.tap(find.text('Canti').last);
       await t.pumpAndSettle();
       expect(find.text('Link an audiobook'), findsOneWidget);
@@ -355,14 +401,22 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Recording').last);
       await t.pumpAndSettle();
+      expect(sent.where((e) => e['op'] == 'link'), isEmpty);
+      await t.tap(find.text('Confirm link'));
+      await t.pumpAndSettle();
       expect(sent.last, {'op': 'link', 'id': 'a', 'value': 'b'});
     },
   );
 
   testWidgets('empty library opens Android picker', (t) async {
     await load(t, empty: true);
+    await t.ensureVisible(find.text('Add books'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Add books'));
-    await t.pump();
+    await t.pumpAndSettle();
+    expect(sent.where((e) => e['op'] == 'files'), isEmpty);
+    await t.tap(find.text('Choose files').last);
+    await t.pumpAndSettle();
     expect(sent.last['op'], 'files');
   });
   testWidgets('restored filter scrolls into view and layout shows icons', (
@@ -382,10 +436,16 @@ void main() {
     await load(t);
     reducedMotion(t);
     await t.pump();
+    await t.ensureVisible(find.text('Canti').last);
+    await t.pumpAndSettle();
     await t.tap(find.text('Canti').last);
     await t.pumpAndSettle();
     expect(find.text('Linked audiobook'), findsOneWidget);
     expect(find.text('Recording'), findsWidgets);
+    final more = find.widgetWithText(TextButton, 'More actions');
+    await t.ensureVisible(more);
+    await t.tap(more);
+    await t.pumpAndSettle();
     final remove = find.widgetWithText(TextButton, 'Remove from library');
     expect(
       t.widget<TextButton>(remove).style!.foregroundColor!.resolve({}),
@@ -406,17 +466,14 @@ void main() {
     };
     expect(themeFor(p, false).colorScheme.primary, const Color(0xff773311));
     expect(themeFor(p, true).colorScheme.primary, const Color(0xffddbbaa));
-    expect(
-      themeFor(p, false).textTheme.bodyMedium!.fontFamily,
-      'Instrument Serif',
-    );
+    expect(themeFor(p, false).textTheme.bodyMedium!.fontFamily, 'DM Sans');
     p['brightness'] = 'OLED';
     expect(themeFor(p, true).colorScheme.surface, Colors.black);
   });
   testWidgets('library, settings and theme stay usable at 320 dp', (t) async {
     await load(t);
     expect(find.text('Canti'), findsWidgets);
-    await t.tap(find.byTooltip('Settings'));
+    await useMainMenu(t, 'settings');
     await t.pumpAndSettle();
     await t.tap(find.text('Customize'));
     await t.pumpAndSettle();
@@ -451,7 +508,7 @@ void main() {
         await t.pumpAndSettle();
       }
 
-      await tap(find.byTooltip('Settings'));
+      await useMainMenu(t, 'settings');
       await tap(find.text('Language'));
       await tap(find.text('Italiano'));
       expect(s.prefs['locale'], 'it');
@@ -524,10 +581,24 @@ void main() {
     await t.pumpAndSettle();
     expect(sent.last['value'], 1.25);
     sent.clear();
+    final playerButton = find.descendant(
+      of: find.byType(Transport),
+      matching: find.byTooltip('Play'),
+    );
+    final button = find
+        .ancestor(of: playerButton, matching: find.byType(IconButton))
+        .first;
+    final style = t.widget<IconButton>(button).style!;
+    expect(style.shape!.resolve({}), isA<RoundedRectangleBorder>());
+    expect(style.fixedSize, isNull);
+    final before = t.getSize(button);
+    expect(style.iconSize!.resolve({}), closeTo(before.width * .51, .01));
+    expect(style.padding!.resolve({}), EdgeInsets.zero);
     await t.tap(find.byTooltip('Play'));
     await t.pump();
     expect(sent.single['value'], 'toggle');
     expect(find.byType(LoadingIndicator), findsOneWidget);
+    expect(t.getSize(find.byType(LoadingIndicator)), before);
     // When the native clock arrives quickly the loader must never eat Pause.
     await event('audio', {...s.audio.value, 'paused': false});
     await t.pump(const Duration(milliseconds: 80));
@@ -546,7 +617,7 @@ void main() {
     await t.pumpAndSettle();
     expect(sent.last['value'], 'sans');
   });
-  testWidgets('mini player supports reduced motion without delaying play', (
+  testWidgets('the resume card supports reduced motion without delaying play', (
     t,
   ) async {
     reducedMotion(t);
@@ -559,13 +630,71 @@ void main() {
     });
     await t.pumpAndSettle();
     final mini = find.descendant(
-      of: find.byType(MiniPlayer),
+      of: find.byType(ContinueCard),
       matching: find.byTooltip('Play'),
     );
+    final glyph = find.descendant(
+      of: mini,
+      matching: find.byType(AnimatedIcon),
+    );
+    // The full icon box must fit. A clipped animated icon paints off center.
+    final box = t.getRect(glyph);
+    expect(box.height, closeTo(52 * .51, .01));
+    expect(box.width, closeTo(box.height, .01));
+    expect(box.center.dy, closeTo(t.getCenter(mini).dy, .01));
+    expect(box.center.dx, closeTo(t.getCenter(mini).dx, 1.2));
     await t.tap(mini);
     await t.pump();
     expect(sent.last['value'], 'toggle');
     expect(find.byType(LoadingIndicator), findsNothing);
+  });
+  testWidgets('080 and 127 keep the selected transport and toolbar order', (
+    t,
+  ) async {
+    await load(t);
+    await event('reader', {
+      'id': 'a',
+      'kind': 'audio',
+      'ready': true,
+      'title': 'Recording',
+    });
+    await event('audio', {
+      'id': 'a',
+      'time': 30,
+      'duration': 190,
+      'paused': true,
+      'rate': 1,
+      'preview': 'A passage',
+    });
+    await t.pumpAndSettle();
+    final play = find.byTooltip('Play');
+    final speed = find.byKey(const ValueKey('pin-player-speed'));
+    final fine = find.byKey(const ValueKey('pin-player-fine'));
+    final bookmarks = find.byKey(const ValueKey('pin-player-bookmarks'));
+    final track = find.descendant(
+      of: find.byType(Transport),
+      matching: find.byType(Slider),
+    );
+    for (final transcript in [false, true]) {
+      if (transcript) {
+        await t.tap(find.byTooltip('Show transcript'));
+        await t.pumpAndSettle();
+      }
+      expect(t.getCenter(speed).dx, lessThan(t.getCenter(fine).dx));
+      expect(t.getCenter(fine).dx, lessThan(t.getCenter(bookmarks).dx));
+      expect(
+        t.getCenter(play).dx,
+        closeTo(t.getCenter(find.byType(Transport)).dx, 1),
+      );
+      expect(t.getCenter(track).dy, lessThan(t.getCenter(play).dy));
+      expect(
+        t.getCenter(fine).dy,
+        transcript
+            ? lessThan(t.getCenter(track).dy)
+            : greaterThan(t.getCenter(play).dy),
+      );
+    }
+    expect(sent.where((e) => e['op'] == 'seek'), isEmpty);
   });
   testWidgets('activity and standalone audio player render', (t) async {
     await load(t);
@@ -600,9 +729,434 @@ void main() {
     expect(find.byType(LoadingIndicator), findsNothing);
     await event('reader', null);
     await t.pumpAndSettle();
-    await t.tap(find.byTooltip('Activity'));
+    await useMainMenu(t, 'activity');
     await t.pumpAndSettle();
-    expect(find.text('READING HISTORY'), findsOneWidget);
+    expect(find.text('Reading history'), findsOneWidget);
+  });
+  testWidgets(
+    'scoped library search keeps the query after keyboard dismissal',
+    (t) async {
+      await load(t);
+      await useMainMenu(t, 'search');
+      await t.pumpAndSettle();
+      expect(find.text('Recent'), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      t.view.viewInsets = const FakeViewPadding(bottom: 230);
+      addTearDown(t.view.resetViewInsets);
+      await t.enterText(find.byType(EditableText), 'Poet');
+      await t.pumpAndSettle();
+      expect(find.text('1 result'), findsOneWidget);
+      await t.tap(find.byTooltip('Hide keyboard'));
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
+      expect(find.text('Poet'), findsOneWidget);
+      await t.enterText(find.byType(EditableText), 'missing title');
+      await t.pumpAndSettle();
+      expect(
+        find.textContaining('No results for “missing title”'),
+        findsOneWidget,
+      );
+      await t.tap(find.byTooltip('Clear search'));
+      await t.pumpAndSettle();
+      expect(find.text('Recent'), findsOneWidget);
+      await t.tap(find.byTooltip('Close search'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('More'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Favorites'));
+      await t.pumpAndSettle();
+      expect(find.text('No favorites yet'), findsOneWidget);
+      await t.tap(find.text('Show all'));
+      await t.pumpAndSettle();
+      expect(find.byType(ContinueCard), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'page entry validates before dispatch and the last page cannot advance',
+    (t) async {
+      await load(t);
+      await event('reader', {
+        'id': 'b',
+        'title': 'Canti',
+        'kind': 'epub',
+        'page': 89,
+        'count': 90,
+        'text': true,
+        'ready': true,
+        'chrome': true,
+      });
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Next page'));
+      await t.pump();
+      expect(sent.where((e) => e['op'] == 'turnPage'), isEmpty);
+      await t.tap(find.text('90 / 90'));
+      await t.pumpAndSettle();
+      final go = find.text('Go to page').last;
+      await t.enterText(find.byType(EditableText), '91');
+      await t.tap(go);
+      await t.pumpAndSettle();
+      expect(find.text('Choose a whole number from 1 to 90.'), findsOneWidget);
+      expect(sent.where((e) => e['op'] == 'page'), isEmpty);
+      await t.enterText(find.byType(EditableText), '7');
+      await t.tap(go);
+      await t.pumpAndSettle();
+      expect(sent.last, containsPair('op', 'page'));
+      expect(sent.last, containsPair('value', 6));
+    },
+  );
+
+  testWidgets('single-image tools offer only relevant fits and one bookmark', (
+    t,
+  ) async {
+    await load(t);
+    await event('reader', {
+      'id': 'i',
+      'title': 'Map',
+      'imageOnly': true,
+      'kind': 'manga',
+      'ready': true,
+      'chrome': true,
+      'count': 1,
+    });
+    await t.pumpAndSettle();
+    expect(find.byTooltip('Next page'), findsNothing);
+    expect(find.byTooltip('Find in book'), findsNothing);
+    await t.tap(find.text('Fit'));
+    await t.pumpAndSettle();
+    expect(find.text('Two pages'), findsNothing);
+    await t.tap(find.text('Fit page'));
+    await t.pumpAndSettle();
+    expect(sent.last, containsPair('value', 'page'));
+    await t.tap(find.byTooltip('Image tools'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Image bookmark'));
+    await t.pumpAndSettle();
+    expect(find.byType(EditableText), findsNothing);
+    await t.tap(find.text('Bookmark image'));
+    await t.pumpAndSettle();
+    expect(sent.last, containsPair('op', 'bookmark'));
+  });
+
+  testWidgets('ink changes validate typed colors and apply swatches on tap', (
+    t,
+  ) async {
+    await load(t);
+    final image = {
+      'id': 'i',
+      'title': 'Map',
+      'imageOnly': true,
+      'ready': true,
+      'chrome': true,
+      'count': 1,
+      'color': '#ffcd42',
+      'tool': 'eraser',
+    };
+    await event('reader', image);
+    await t.pumpAndSettle();
+    expect(find.byTooltip('Ink color'), findsNothing);
+    expect(find.byTooltip('Eraser · Ink only'), findsOneWidget);
+    await event('reader', {...image, 'tool': 'pen'});
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Stroke width'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Ink color'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(EditableText), 'g12');
+    await t.pumpAndSettle();
+    expect(find.text('Enter six hexadecimal digits.'), findsOneWidget);
+    expect(sent.where((e) => e['op'] == 'ink'), isEmpty);
+    await t.tap(find.byTooltip('Purple').hitTestable());
+    await t.pumpAndSettle();
+    expect(find.text('Apply'), findsNothing);
+    expect(sent.last['value'], {'color': '#944f95'});
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Finish drawing'));
+    await t.pumpAndSettle();
+    expect(sent.last, containsPair('value', 'read'));
+  });
+
+  testWidgets(
+    'linked dock expands, seeks by fractions and collapses without turning pages',
+    (t) async {
+      await load(t);
+      s.prefs['readerDockFolded'] = true;
+      await event('reader', {
+        'id': 'b',
+        'title': 'Canti',
+        'text': true,
+        'count': 90,
+        'page': 3,
+        'ready': true,
+        'linked': 'a',
+        'chrome': true,
+      });
+      await event('audio', {
+        'id': 'a',
+        'time': 2,
+        'duration': 190,
+        'paused': true,
+      });
+      await t.pumpAndSettle();
+      expect(find.byType(Slider), findsNothing);
+      await t.tap(find.byTooltip('Expand audio'));
+      await t.pumpAndSettle();
+      expect(find.byType(Slider), findsOneWidget);
+      await t.tap(find.byTooltip('Fine seek'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('+0.25 s'));
+      await t.pumpAndSettle();
+      expect(sent.last, containsPair('op', 'seek'));
+      expect(sent.last, containsPair('value', 2.25));
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Collapse audio'));
+      await t.pumpAndSettle();
+      expect(find.text('4 / 90'), findsOneWidget);
+      expect(find.byType(Slider), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'unknown duration has no seek range and the transcript is optional',
+    (t) async {
+      await load(t);
+      await event('reader', {'id': 'a', 'kind': 'audio', 'ready': true});
+      await event('audio', {
+        'id': 'a',
+        'time': 12,
+        'duration': 0,
+        'paused': true,
+        'preview': 'Along the shore',
+      });
+      await t.pumpAndSettle();
+      expect(find.text('Duration pending'), findsOneWidget);
+      expect(find.byType(Slider), findsNothing);
+      expect(find.text('Along the shore'), findsNothing);
+      await t.tap(find.byTooltip('Show transcript'));
+      await t.pumpAndSettle();
+      expect(find.text('Along the shore'), findsOneWidget);
+      await t.tap(find.byTooltip('Show cover'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Audiobook tools'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Fine seek'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Seeking is unavailable'), findsOneWidget);
+      expect(find.byType(EditableText), findsNothing);
+      await t.tap(find.text('Cancel'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Playback speed'));
+      await t.pumpAndSettle();
+      expect(find.text('1× · Normal'), findsOneWidget);
+      await t.tap(find.text('1.25×'));
+      await t.pumpAndSettle();
+      expect(sent.last, containsPair('value', 1.25));
+      expect(sent.where((e) => e['op'] == 'seek'), isEmpty);
+    },
+  );
+  testWidgets('a section draft survives back until discard is confirmed', (
+    t,
+  ) async {
+    await load(t);
+    s.onPrompt!('edit', {'value': 'Original text'});
+    await t.pumpAndSettle();
+    expect(find.text('Edit section'), findsOneWidget);
+    await t.enterText(find.byType(EditableText), 'My local draft');
+    await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('Discard draft?'), findsOneWidget);
+    await t.tap(find.text('Cancel').last);
+    await t.pumpAndSettle();
+    expect(find.text('My local draft'), findsOneWidget);
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(sent.last, containsPair('op', 'edit'));
+    expect(sent.last, containsPair('value', 'My local draft'));
+  });
+  testWidgets('reader search stays in place through keyboard animation', (
+    t,
+  ) async {
+    t.view.padding = const FakeViewPadding(top: 32);
+    addTearDown(t.view.resetPadding);
+    await load(t);
+    await event('reader', {
+      'id': 'b',
+      'title': 'Canti',
+      'kind': 'epub',
+      'page': 4,
+      'count': 90,
+      'text': true,
+      'ready': true,
+      'chrome': true,
+    });
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Find in book'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    final page = find.byKey(const ValueKey('book-search'));
+    final field = find.byType(SearchBar);
+    final heading = find.byKey(const ValueKey('sheet-masthead'));
+    expect(t.getTopLeft(heading).dy, 0);
+    expect(
+      t.getTopLeft(find.text('Find in book')).dy,
+      greaterThanOrEqualTo(32),
+    );
+    final anchor = t.getTopLeft(field);
+    // Measure the toolbar below the simulated display cutout.
+    expect(
+      anchor.dy - t.view.padding.top / t.view.devicePixelRatio,
+      lessThan(180),
+    );
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(EditableText), 'passage');
+    addTearDown(t.view.resetViewInsets);
+    for (final inset in [64.0, 180.0, 286.0, 130.0, 0.0]) {
+      t.view.viewInsets = FakeViewPadding(bottom: inset);
+      await t.pumpAndSettle();
+      expect(t.getRect(page), const Rect.fromLTWH(0, 0, 320, 640));
+      expect(t.getTopLeft(field), anchor);
+      expect(find.text('passage'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    }
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('5 / 90'), findsOneWidget);
+  });
+  testWidgets('landscape search keeps page position with the keyboard open', (
+    t,
+  ) async {
+    await load(t);
+    t.view.physicalSize = const Size(640, 320);
+    await event('reader', {
+      'id': 'b',
+      'title': 'Canti',
+      'kind': 'epub',
+      'page': 4,
+      'count': 90,
+      'text': true,
+      'ready': true,
+      'chrome': true,
+    });
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Find in book'));
+    await t.pumpAndSettle();
+    t.view.viewInsets = const FakeViewPadding(bottom: 195);
+    addTearDown(t.view.resetViewInsets);
+    await t.enterText(find.byType(EditableText), 'passage');
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Search'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Hide keyboard'));
+    t.view.resetViewInsets();
+    await t.pumpAndSettle();
+    expect(find.text('No matches for “passage”'), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('5 / 90'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+  testWidgets(
+    'large type fits on a narrow phone across library, image and player',
+    (t) async {
+      t.binding.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(t.binding.platformDispatcher.clearTextScaleFactorTestValue);
+      await load(t);
+      expect(t.takeException(), isNull);
+      await useMainMenu(t, 'settings');
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      await event('reader', {
+        'id': 'i',
+        'title': 'An image with a long title',
+        'imageOnly': true,
+        'ready': true,
+        'chrome': true,
+        'count': 1,
+      });
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      await event('reader', {'id': 'a', 'kind': 'audio', 'ready': true});
+      await event('audio', {
+        'id': 'a',
+        'time': 112,
+        'duration': 190,
+        'paused': true,
+      });
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets('a paired recording offers both entry points without relinking', (
+    t,
+  ) async {
+    reducedMotion(t);
+    await load(t);
+    final recording = s.byId['a']!;
+    for (final (label, operation) in [
+      ('Open player', 'player'),
+      ('Open linked reader', 'open'),
+    ]) {
+      details(t.element(find.byType(LibraryScreen)), s, recording);
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text(label));
+      await t.pumpAndSettle();
+      await t.tap(find.text(label));
+      await t.pumpAndSettle();
+      expect(sent.last, {'op': operation, 'id': 'a', 'value': null});
+      expect(recording['link'], 'b');
+    }
+    expect(sent.where((e) => e['op'] == 'link'), isEmpty);
+  });
+  testWidgets('folder removal and Android handoffs can all be cancelled', (
+    t,
+  ) async {
+    await load(t);
+    s.library['folders'] = [
+      {'id': 'f', 'sourceId': 'f', 'path': 'Books/Stories'},
+    ];
+    final c = t.element(find.byType(LibraryScreen));
+    Future<void> tap(Finder item) async {
+      await t.ensureVisible(item);
+      await t.pumpAndSettle();
+      await t.tap(item);
+      await t.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+    }
+
+    organize(c, s);
+    await t.pumpAndSettle();
+    await tap(find.text('Remove folder'));
+    expect(find.textContaining('Books/Stories'), findsWidgets);
+    await tap(find.text('Cancel').last);
+    await tap(find.text('Add folder'));
+    expect(find.text('Choose folder'), findsOneWidget);
+    await back();
+    await back();
+    await useMainMenu(t, 'settings');
+    await t.scrollUntilVisible(
+      find.text('About'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tap(find.text('About'));
+    await tap(find.text('Privacy'));
+    expect(find.text('On this device'), findsOneWidget);
+    await back();
+    await tap(find.text('Share'));
+    expect(find.text('Share link'), findsOneWidget);
+    await back();
+    expect(
+      sent.where((e) => ['folder', 'forget', 'share'].contains(e['op'])),
+      isEmpty,
+    );
   });
 }
 

@@ -25,7 +25,7 @@ class _CheckingAudio extends StatelessWidget {
     return Material(
       color: colors(context).surfaceContainerHigh,
       elevation: 3,
-      borderRadius: BorderRadius.circular(24),
+      borderRadius: BorderRadius.circular(_corner(context, 24)),
       child: Padding(
         padding: const EdgeInsetsDirectional.only(
           start: 14,
@@ -89,16 +89,82 @@ class ReaderOverlay extends StatelessWidget {
   const ReaderOverlay(this.s, {super.key});
   final Session s;
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _Surface(
+    s,
+    s.reader.str('tool', 'read') == 'read' ? _readerArea(s) : _Area.drawing,
+    _body,
+  );
+  Widget _body(BuildContext context) {
     final r = s.reader;
-    final ready = r.flag('ready');
+
     final doc = s is NativeSession ? (s as NativeSession).doc : null;
+    final ready = r.flag('ready') && (doc == null || doc.pages.isNotEmpty);
+    if (ready) _showRequestedTool(context, s);
+    final style = _ScreenStyle.of(context)!;
     final pageLabel = readerPageLabel(r, doc);
     final showing = r.flag('chrome');
     final drawing = r.str('tool', 'read') != 'read';
+    if (drawing && ready && showing) return _DrawingWorkspace(s);
     final linked = r['linked'] != null;
-    final bar = colors(context).surfaceContainer;
+    final paper = r.flag('text') ? _paper(context, s) : colors(context).surface;
+    final onPaper =
+        ThemeData.estimateBrightnessForColor(paper) == Brightness.dark
+        ? const Color(0xfff6f1e6)
+        : const Color(0xff242823);
+    final bar = Color.alphaBlend(onPaper.withValues(alpha: .06), paper);
     final height = MediaQuery.sizeOf(context).height;
+    final image = _isImage(r);
+    final tools = <_Pin, VoidCallback>{
+      _Pin.draw: () => _startDrawing(s),
+      _Pin.bookmarks: () => pages(context, s),
+      if (r.flag('text')) ...{
+        _Pin.find: () => findInBook(context, s),
+        _Pin.highlights: () => findInBook(context, s, highlights: true),
+      },
+    };
+    final imageTools = <_Pin, VoidCallback>{
+      _Pin.draw: tools[_Pin.draw]!,
+      _Pin.pages: () => pages(context, s),
+      _Pin.fit: () => _imageTools(context, s),
+      _Pin.full: () => s.send('chrome', value: false),
+    };
+    Widget imageAction(_Pin pin) {
+      final label = tr(context, pin.label);
+      final key = ValueKey('pin-images-${pin.name}');
+      if (style.compact)
+        return Center(
+          child: IconButton(
+            key: key,
+            tooltip: label,
+            onPressed: imageTools[pin],
+            icon: Icon(pin.icon),
+          ),
+        );
+      return TextButton.icon(
+        key: key,
+        icon: Icon(pin.icon),
+        label: Text(label, textAlign: TextAlign.center),
+        onPressed: imageTools[pin],
+      );
+    }
+
+    final pins = style.pins.where(tools.containsKey).toList();
+    if (pins.isEmpty) pins.add(_Pin.draw);
+    final rtl = r.flag('rtl');
+    final page = r.integer('page'),
+        count = r.integer('count', doc?.pages.length ?? 0);
+    final next = page + (r['layout'] == 'spread' ? 2 : 1) < count;
+    Widget turn(bool right) {
+      final forward = right != rtl;
+      return action(
+        tr(context, forward ? 'Next page' : 'Previous page'),
+        right ? Icons.chevron_right : Icons.chevron_left,
+        (forward ? !next : page == 0)
+            ? null
+            : () => s.send('turnPage', value: right),
+      );
+    }
+
     return Stack(
       children: [
         if (ready &&
@@ -130,14 +196,49 @@ class ReaderOverlay extends StatelessWidget {
             ),
           ),
         if (drawing && !showing)
-          PositionedDirectional(
-            top: 4,
-            end: 4,
+          Positioned(
+            left: 14,
+            right: 14,
+            bottom: 10,
             child: SafeArea(
-              child: IconButton.filledTonal(
-                tooltip: tr(context, 'Show drawing tools'),
-                icon: const Icon(Icons.keyboard_arrow_up_rounded),
-                onPressed: () => s.send('chrome', value: true),
+              top: false,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Tooltip(
+                      message: tr(context, 'Show drawing tools'),
+                      child: FilledButton.tonalIcon(
+                        onPressed: () => s.send('chrome', value: true),
+                        icon: const Icon(Icons.expand_less),
+                        label: Text(tr(context, _toolName(r.str('tool')))),
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  FilledButton.icon(
+                    onPressed: () => s.send('tool', value: 'read'),
+                    icon: const Icon(Icons.check),
+                    label: Text(tr(context, 'Done')),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (ready && !drawing && !showing && image)
+          PositionedDirectional(
+            bottom: 12,
+            start: 12,
+            end: 12,
+            child: SafeArea(
+              child: Center(
+                child: TextButton.icon(
+                  onPressed: () => s.send('chrome', value: true),
+                  style: TextButton.styleFrom(
+                    backgroundColor: colors(context).surface,
+                  ),
+                  icon: const Icon(Icons.fullscreen_exit_rounded),
+                  label: Text(tr(context, 'Exit full screen')),
+                ),
               ),
             ),
           ),
@@ -161,42 +262,57 @@ class ReaderOverlay extends StatelessWidget {
             left: 0,
             right: 0,
             top: 0,
-            child: SizedBox(
-              height: kToolbarHeight + MediaQuery.paddingOf(context).top,
-              child: AppBar(
-                backgroundColor: bar,
-                leading: action(
-                  'Library',
-                  Icons.arrow_back,
-                  () => s.send('close'),
-                ),
-                titleSpacing: 0,
-                title: Text(
-                  r.str('title'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                actions: [
-                  if (ready && r.flag('text'))
-                    action(
-                      'Appearance',
-                      Icons.text_fields_rounded,
-                      () => appearance(context, s),
-                    ),
-                  if (ready)
-                    action(
-                      r.flag('marked') ? 'Remove bookmark' : 'Add bookmark',
-                      r.flag('marked')
-                          ? Icons.bookmark
-                          : Icons.bookmark_outline,
-                      () => s.send('bookmark'),
-                    ),
-                  action(
-                    'Hide controls',
-                    Icons.keyboard_arrow_down_rounded,
-                    () => s.send('chrome', value: false),
+            child: _Enter(
+              distance: -8,
+              child: SizedBox(
+                height: kToolbarHeight + MediaQuery.paddingOf(context).top,
+                child: AppBar(
+                  backgroundColor: paper,
+                  foregroundColor: onPaper,
+                  leading: action(
+                    tr(context, 'Library'),
+                    Icons.arrow_back,
+                    () => s.send('close'),
                   ),
-                ],
+                  titleSpacing: 0,
+                  title: Text(
+                    r.str('title'),
+                    style: r.flag('text')
+                        ? TextStyle(
+                            fontFamily: 'Instrument Serif',
+                            fontSize: 28,
+                            color: onPaper,
+                          )
+                        : null,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  actions: [
+                    if (ready && r.flag('text'))
+                      action(
+                        tr(context, 'Appearance'),
+                        Icons.text_fields_rounded,
+                        () => appearance(context, s),
+                      ),
+                    if (ready)
+                      action(
+                        tr(
+                          context,
+                          r.flag('marked') ? 'Remove bookmark' : 'Add bookmark',
+                        ),
+                        r.flag('marked')
+                            ? Icons.bookmark
+                            : Icons.bookmark_outline,
+                        () => s.send('bookmark'),
+                      ),
+                    if (!image || !style.pins.contains(_Pin.full))
+                      action(
+                        tr(context, 'Hide controls'),
+                        Icons.fullscreen_rounded,
+                        () => s.send('chrome', value: false),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -205,93 +321,139 @@ class ReaderOverlay extends StatelessWidget {
               left: 0,
               right: 0,
               bottom: 0,
-              child: BottomSheet(
-                backgroundColor: drawing ? Colors.transparent : bar,
-                elevation: drawing ? 0 : null,
-                clipBehavior: drawing ? Clip.none : null,
-                enableDrag: false,
-                showDragHandle: false,
-                onClosing: () => s.send('chrome', value: false),
-                builder: (_) => SafeArea(
-                  top: false,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: height * .66),
-                    child: SingleChildScrollView(
-                      clipBehavior: drawing && height > 360
-                          ? Clip.none
-                          : Clip.hardEdge,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 3,
-                      ),
-                      child: drawing
-                          ? inkControls(context, s)
-                          : Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (linked && s is NativeSession)
-                                  ValueListenableBuilder(
-                                    valueListenable: s.audio,
-                                    builder: (context, a, _) =>
-                                        a.flag('checkingWord')
-                                        ? _CheckingAudio(s as NativeSession, a)
-                                        : const SizedBox.shrink(),
+              child: _Enter(
+                distance: 8,
+                key: ValueKey(drawing),
+                child: _MeasurePanel(
+                  session: s,
+                  child: BottomSheet(
+                    backgroundColor: paper,
+                    enableDrag: false,
+                    showDragHandle: false,
+                    onClosing: () => s.send('chrome', value: false),
+                    builder: (_) => SafeArea(
+                      top: false,
+                      bottom: true,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: height * .66),
+                        child: SingleChildScrollView(
+                          clipBehavior: Clip.hardEdge,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 3,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (linked && s is NativeSession)
+                                ValueListenableBuilder(
+                                  valueListenable: s.audio,
+                                  builder: (context, a, _) =>
+                                      a.flag('checkingWord')
+                                      ? _CheckingAudio(s as NativeSession, a)
+                                      : const SizedBox.shrink(),
+                                ),
+                              if (linked)
+                                ValueListenableBuilder(
+                                  valueListenable: s.audio,
+                                  builder: (c, a, _) => a['id'] == r['linked']
+                                      ? Transport(s, a, linked: true)
+                                      : const SizedBox.shrink(),
+                                ),
+                              if (doc?.measuring == true)
+                                Text(tr(context, 'Calculating pages')),
+                              if (image)
+                                Material(
+                                  color: bar,
+                                  borderRadius: BorderRadius.circular(
+                                    _corner(context, 17),
                                   ),
-                                if (linked)
-                                  ValueListenableBuilder(
-                                    valueListenable: s.audio,
-                                    builder: (c, a, _) => a['id'] == r['linked']
-                                        ? Transport(s, a, linked: true)
-                                        : const SizedBox.shrink(),
+                                  child: Row(
+                                    children: [
+                                      for (final pin in style.pins)
+                                        Expanded(child: imageAction(pin)),
+                                      action(
+                                        'Image tools',
+                                        Icons.more_horiz,
+                                        () => readerMenu(context, s),
+                                      ),
+                                    ],
                                   ),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceEvenly,
-                                  children: [
-                                    action(
-                                      'Previous page',
-                                      Icons.chevron_left,
-                                      () => s.send('turnPage', value: false),
+                                )
+                              else
+                                IconButtonTheme(
+                                  data: IconButtonThemeData(
+                                    style: IconButton.styleFrom(
+                                      foregroundColor: onPaper,
+                                      disabledForegroundColor: onPaper
+                                          .withValues(alpha: .38),
                                     ),
-                                    Flexible(
-                                      child: TextButton(
-                                        onPressed: () => pages(context, s),
-                                        style: TextButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 4,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Align(
+                                          alignment:
+                                              AlignmentDirectional.centerStart,
+                                          child: Material(
+                                            color: bar,
+                                            borderRadius: BorderRadius.circular(
+                                              _corner(context, 16),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                turn(false),
+                                                Flexible(
+                                                  child: TextButton(
+                                                    onPressed: () =>
+                                                        pages(context, s),
+                                                    style: TextButton.styleFrom(
+                                                      foregroundColor: onPaper,
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 6,
+                                                          ),
+                                                    ),
+                                                    child: FittedBox(
+                                                      fit: BoxFit.scaleDown,
+                                                      child: Text(
+                                                        pageLabel,
+                                                        maxLines: 1,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                turn(true),
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                        child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          child: Text(pageLabel, maxLines: 1),
+                                      ),
+                                      for (final pin in pins)
+                                        action(
+                                          tr(context, switch (pin) {
+                                            _Pin.draw => 'Drawing tools',
+                                            _Pin.find => 'Find in book',
+                                            _Pin.highlights =>
+                                              'Highlighted phrases',
+                                            _ => 'Pages and bookmarks',
+                                          }),
+                                          pin.icon,
+                                          tools[pin],
                                         ),
-                                      ),
-                                    ),
-                                    action(
-                                      'Next page',
-                                      Icons.chevron_right,
-                                      () => s.send('turnPage', value: true),
-                                    ),
-                                    if (r.flag('text'))
                                       action(
-                                        'Find in book',
-                                        Icons.search,
-                                        () => findInBook(context, s),
+                                        tr(context, 'Reading tools'),
+                                        Icons.more_horiz,
+                                        () => readerMenu(context, s),
                                       ),
-                                    action(
-                                      'Drawing tools',
-                                      Icons.draw_outlined,
-                                      () => s.send('tool', value: 'pen'),
-                                    ),
-                                    action(
-                                      'Reading tools',
-                                      Icons.more_horiz,
-                                      () => readerMenu(context, s),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                              ],
-                            ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -303,167 +465,244 @@ class ReaderOverlay extends StatelessWidget {
   }
 }
 
-void readerMenu(BuildContext c, Session s) {
+Widget _fitOptions(BuildContext c, Session s, {bool close = false}) {
   final r = s.reader;
-  sheet(
+  return _options<String>(
     c,
-    'Reading tools',
-    (ctx) => [
-      Wrap(
-        spacing: 6,
-        runSpacing: 4,
-        children: [
-          for (final (id, title) in const [
-            ('width', 'Fit width'),
-            ('page', 'Fit page'),
-            ('spread', 'Two pages'),
-          ])
-            _choice(
-              label: Text(title),
-              selected: r.str('layout', 'width') == id,
-              onSelected: (_) {
-                s.send('layout', value: id);
-                Navigator.pop(ctx);
-              },
-            ),
-        ],
-      ),
-      const SizedBox(height: 12),
-      group(ctx, [
-        tile(
-          Icons.bookmarks_outlined,
-          'Bookmarks and pages',
-          () => pages(ctx, s),
-        ),
-        if (r.flag('text')) ...[
-          tile(
-            Icons.format_color_fill_outlined,
-            tr(ctx, 'Highlighted phrases'),
-            () => findInBook(ctx, s, highlights: true),
-          ),
-          tile(Icons.edit_note, 'Edit page text', () {
-            Navigator.pop(ctx);
-            s.send('editPage');
-          }),
-        ],
-        if (canNarrate(r))
-          tile(
-            Icons.headphones_rounded,
-            r['linked'] == null ? 'Link an audiobook' : 'Linked audiobook',
-            () => linkRecording(ctx, s, s.byId[r['id']] ?? r),
-            info: s.byId[r['linked']]?.str('title'),
-          ),
-        if (r['linked'] != null) ...[
-          tile(Icons.file_open_outlined, 'Import word timings', () {
-            Navigator.pop(ctx);
-            s.send('alignment');
-          }),
-          if (!s.audio.value.flag('busy'))
-            tile(Icons.graphic_eq, 'Transcribe on device', () {
-              Navigator.pop(ctx);
-              s.send('transcribe');
-            }),
-          const Padding(
-            padding: EdgeInsets.all(14),
-            child: Text(
-              'Double-tap a word to play from there. Tap once to show or hide controls.',
-            ),
-          ),
-        ],
-        tile(Icons.tune, 'Settings', () => settings(ctx, s)),
-      ]),
-    ],
+    {
+      'width': 'Fit width',
+      'page': 'Fit page',
+      if (!_isImage(r)) 'spread': 'Two pages',
+    },
+    r.str('layout', 'width'),
+    (value) {
+      s.send('layout', value: value);
+      if (close) Navigator.pop(c);
+    },
   );
 }
 
-void appearance(BuildContext context, Session s) {
-  sheet(context, 'Page appearance', (c) {
-    final r = s.reader;
-    final font = r.str('readingFont', 'default');
-    final size = r.integer('readingSize', 100);
-    return [
-      Wrap(
-        spacing: 6,
-        runSpacing: 4,
-        children: [
-          for (final (id, title) in const [
-            ('default', 'Auto'),
-            ('serif', 'Serif'),
-            ('sans', 'Sans'),
-          ])
-            _choice(
-              label: Text(title),
-              selected: font == id,
-              onSelected: (_) => s.send('appearance', value: id),
+void _imageTools(BuildContext c, Session s) =>
+    sheet(c, 'Image fit', (ctx) => [_fitOptions(ctx, s, close: true)]);
+void readerMenu(BuildContext c, Session s) {
+  final r = s.reader, image = _isImage(r);
+  void after(BuildContext ctx, VoidCallback action) {
+    Navigator.pop(ctx);
+    action();
+  }
+
+  List<Widget> tools(BuildContext ctx) => [
+    _fitOptions(ctx, s, close: image),
+    eyebrow('Read and annotate'),
+    group(ctx, [
+      tile(
+        Icons.bookmarks_outlined,
+        tr(ctx, image ? 'Image bookmark' : 'Pages and bookmarks'),
+        () => after(ctx, () => pages(c, s)),
+      ),
+      if (image || !_Style(_Area.reader, s).pins.contains(_Pin.draw))
+        tile(
+          Icons.draw_outlined,
+          tr(ctx, 'Annotate'),
+          () => after(ctx, () => _startDrawing(s)),
+        ),
+      if (r.flag('text')) ...[
+        if (!_Style(_Area.reader, s).pins.contains(_Pin.find))
+          tile(
+            Icons.search,
+            tr(ctx, 'Find in book'),
+            () => after(ctx, () => findInBook(c, s)),
+          ),
+        tile(
+          Icons.format_color_fill_outlined,
+          tr(ctx, 'Highlighted phrases'),
+          () => after(ctx, () => findInBook(c, s, highlights: true)),
+        ),
+        tile(
+          Icons.edit_note,
+          tr(ctx, 'Edit section text'),
+          () => after(ctx, () => s.send('editPage')),
+          info: tr(ctx, 'Changes this section locally'),
+        ),
+      ],
+    ]),
+    if (canNarrate(r)) ...[
+      eyebrow('Read along'),
+      group(ctx, [
+        tile(
+          Icons.headphones_rounded,
+          tr(
+            ctx,
+            r['linked'] == null ? 'Link an audiobook' : 'Linked audiobook',
+          ),
+          () => after(ctx, () => linkRecording(c, s, s.byId[r['id']] ?? r)),
+          info: s.byId[r['linked']]?.str('title'),
+        ),
+        if (r['linked'] != null) ...[
+          tile(
+            Icons.tune_rounded,
+            tr(ctx, 'Customize jumps'),
+            () => after(ctx, () => _jumpPicker(c, s)),
+          ),
+          tile(
+            Icons.file_open_outlined,
+            tr(ctx, 'Import word timings'),
+            s.audio.value.flag('busy')
+                ? null
+                : () => after(
+                    ctx,
+                    () =>
+                        _handoff(c, s, 'alignment', book: s.byId[r['linked']]),
+                  ),
+          ),
+          if (!s.audio.value.flag('busy'))
+            tile(
+              Icons.graphic_eq,
+              tr(ctx, 'Transcribe on device'),
+              () => after(ctx, () => s.send('transcribe')),
             ),
         ],
-      ),
-      const SizedBox(height: 12),
-      group(c, [
-        ListTile(
-          title: const Text('Text size'),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              action(
-                'Smaller',
-                Icons.remove,
-                size <= 80
-                    ? null
-                    : () => s.send('appearance', value: 'text-smaller'),
-              ),
-              Text('$size%'),
-              action(
-                'Larger',
-                Icons.add,
-                size >= 150
-                    ? null
-                    : () => s.send('appearance', value: 'text-larger'),
-              ),
-            ],
+      ]),
+      if (r['linked'] != null)
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Text(
+            tr(
+              ctx,
+              'Hold a word to repeat or highlight its phrase. Double-tap to play from there.',
+            ),
           ),
         ),
-        toggle(s, 'whitePage', 'White reading pages'),
-        toggle(s, 'night', 'Warm night colors'),
-      ]),
-      eyebrow('Line spacing'),
-      Wrap(
-        spacing: 6,
-        runSpacing: 4,
-        children: [
-          for (final (value, title) in const [
-            (1.4, 'Tight'),
-            (1.65, 'Normal'),
-            (1.9, 'Wide'),
-          ])
-            _choice(
-              label: Text(title),
-              selected: r.number('readingLeading', 1.65) == value,
-              onSelected: (_) =>
-                  s.send('appearance', id: 'line-spacing', value: value),
+    ],
+    tile(Icons.tune, tr(ctx, 'Settings'), () => settings(ctx, s)),
+  ];
+  if (image) {
+    sheet(c, 'Image tools', tools);
+  } else {
+    _task<void>(c, 'Reading tools', tools, listen: s, overlay: true);
+  }
+}
+
+void appearance(BuildContext context, Session s) {
+  _task<void>(
+    context,
+    'Page appearance',
+    (c) {
+      final r = s.reader;
+      final font = r.str('readingFont', 'default'),
+          size = r.integer('readingSize', 100);
+      final leading = r.number('readingLeading', 1.65);
+      return [
+        _feature(
+          c,
+          s,
+          Text(
+            tr(c, 'A small light appeared beyond the dunes.'),
+            style: TextStyle(
+              height: leading,
+              fontSize: size * .195,
+              fontFamily: switch (font) {
+                'serif' => 'serif',
+                'sans' => 'DM Sans',
+                _ => s.prefs.str('bookFont', 'serif'),
+              },
             ),
-        ],
-      ),
-      eyebrow('Side margins'),
-      Scrub(
-        r.number('readingMarginX', 20),
-        0,
-        64,
-        16,
-        (v) => s.send('appearance', id: 'reading-margin-x', value: v),
-        preview: (v) => s.send('previewMargin', id: 'readingMarginX', value: v),
-      ),
-      eyebrow('Top and bottom margins'),
-      Scrub(
-        r.number('readingMarginY', 36),
-        0,
-        80,
-        20,
-        (v) => s.send('appearance', id: 'reading-margin-y', value: v),
-        preview: (v) => s.send('previewMargin', id: 'readingMarginY', value: v),
-      ),
-    ];
-  }, listen: s);
+          ),
+        ),
+        const SizedBox(height: 10),
+        _options<String>(
+          c,
+          const {'default': 'Auto', 'serif': 'Serif', 'sans': 'Sans'},
+          font,
+          (id) => s.send('appearance', value: id),
+        ),
+        const SizedBox(height: 12),
+        group(c, [
+          ListTile(
+            title: Text(tr(c, 'Text size')),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                action(
+                  tr(c, 'Smaller'),
+                  Icons.remove,
+                  size <= 80
+                      ? null
+                      : () => s.send('appearance', value: 'text-smaller'),
+                ),
+                Text('$size%'),
+                action(
+                  tr(c, 'Larger'),
+                  Icons.add,
+                  size >= 180
+                      ? null
+                      : () => s.send('appearance', value: 'text-larger'),
+                ),
+              ],
+            ),
+          ),
+        ]),
+        eyebrow('Line spacing'),
+        _options<double>(
+          c,
+          {1.4: 'Tight', 1.65: 'Normal', 1.9: 'Wide'},
+          leading,
+          (value) => s.send('appearance', id: 'line-spacing', value: value),
+        ),
+        eyebrow(
+          '${tr(c, 'Side margins')} · ${r.integer('readingMarginX', 20)} dp',
+        ),
+        Scrub(
+          r.number('readingMarginX', 20),
+          0,
+          64,
+          16,
+          (v) => s.send('appearance', id: 'reading-margin-x', value: v),
+          preview: (v) =>
+              s.send('previewMargin', id: 'readingMarginX', value: v),
+        ),
+        eyebrow(
+          '${tr(c, 'Top and bottom margins')} · ${r.integer('readingMarginY', 36)} dp',
+        ),
+        Scrub(
+          r.number('readingMarginY', 36),
+          0,
+          80,
+          20,
+          (v) => s.send('appearance', id: 'reading-margin-y', value: v),
+          preview: (v) =>
+              s.send('previewMargin', id: 'readingMarginY', value: v),
+        ),
+        group(c, [
+          tile(
+            Icons.landscape_outlined,
+            tr(c, 'Reader illustrations'),
+            () => _illustrationPicker(c, s),
+            info: _showDunes(s) ? 'Dune' : tr(c, 'Plain paper'),
+          ),
+          toggle(s, 'whitePage', tr(c, 'White reading pages')),
+          toggle(s, 'night', tr(c, 'Warm night colors')),
+        ]),
+      ];
+    },
+    listen: s,
+    overlay: true,
+    footer: (c) => OverflowBar(
+      alignment: MainAxisAlignment.end,
+      spacing: 10,
+      children: [
+        TextButton(
+          onPressed: () => s.send('resetAppearance'),
+          child: Text(tr(c, 'Defaults')),
+        ),
+        FilledButton.icon(
+          onPressed: () => Navigator.pop(c),
+          icon: const Icon(Icons.check),
+          label: Text(tr(c, 'Done')),
+        ),
+      ],
+    ),
+  );
 }
 
 class Scrub extends StatefulWidget {
@@ -519,199 +758,127 @@ class _ScrubState extends State<Scrub> {
   }
 }
 
-class _InkTool extends StatelessWidget {
-  const _InkTool(this.tool, this.selected, this.choose);
-  final String tool;
-  final bool selected;
-  final VoidCallback choose;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = colors(context);
-    final height = selected ? 82.0 : 60.0;
-    Widget image({Color? color}) => Image.asset(
-      'assets/tools/$tool.png',
-      width: 34,
-      height: height,
-      cacheHeight: 246,
-      color: color,
-      excludeFromSemantics: true,
-    );
-    return IconButton(
-      tooltip: tool,
-      isSelected: selected,
-      style: IconButton.styleFrom(
-        padding: EdgeInsets.zero,
-        minimumSize: const Size(48, 120),
-        overlayColor: Colors.transparent,
-        splashFactory: NoSplash.splashFactory,
-      ),
-      onPressed: choose,
-      icon: SizedBox(
-        width: 48,
-        height: 120,
-        child: Stack(
-          alignment: Alignment.topCenter,
-          children: [
-            // The mask extends the same material above the rim, following
-            // the actual transparent tool silhouette. No animated fill.
-            if (selected)
-              Positioned(
-                top: 8,
-                child: ImageFiltered(
-                  imageFilter: ui.ImageFilter.dilate(radiusX: 6, radiusY: 6),
-                  child: image(color: scheme.surfaceContainer),
-                ),
-              ),
-            Positioned(
-              top: selected ? 8 : 46,
-              child: KeyedSubtree(key: ValueKey('tool-$tool'), child: image()),
-            ),
-            if (selected)
-              Positioned(
-                bottom: 8,
-                child: Container(
-                  width: 28,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: scheme.primary,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
+String _toolName(String tool) => switch (tool) {
+  'marker' => 'Marker',
+  'pen' => 'Pen',
+  'eraser' => 'Eraser',
+  _ => 'Pencil',
+};
+void _inkPalette(BuildContext c, Session s) {
+  final id = s.reader['id'];
+  sheet<void>(
+    c,
+    'Ink color',
+    (ctx) => [
+      _InkSwatches(markerHex(s.reader.str('color')), (hex) {
+        if (c.mounted && s.reader['id'] == id)
+          s.send('ink', value: {'color': hex});
+      }),
+    ],
+  );
 }
 
-Widget inkControls(BuildContext c, Session s) {
-  final r = s.reader;
-  return Stack(
-    children: [
-      Positioned.fill(
-        top: 36,
-        child: Material(
-          key: const ValueKey('ink-case'),
-          color: colors(c).surfaceContainer,
-          borderRadius: BorderRadius.circular(28),
-        ),
-      ),
-      Column(
-        mainAxisSize: MainAxisSize.min,
+class _InkSwatches extends StatefulWidget {
+  const _InkSwatches(this.initial, this.choose);
+  final String initial;
+  final ValueChanged<String> choose;
+  @override
+  State<_InkSwatches> createState() => _InkSwatchesState();
+}
+
+class _InkSwatchesState extends State<_InkSwatches> {
+  late final text = TextEditingController(text: widget.initial.substring(1));
+  @override
+  void dispose() {
+    text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: text,
+    builder: (c, value, _) {
+      final hex = value.text.trim().toLowerCase().replaceFirst(
+        RegExp(r'^#'),
+        '',
+      );
+      final valid = RegExp(r'^[0-9a-f]{6}$').hasMatch(hex);
+      final ink = valid
+          ? Color(int.parse('ff$hex', radix: 16))
+          : colors(c).outline;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
             children: [
-              for (final tool in const ['pen', 'pencil', 'marker', 'eraser'])
-                Expanded(
-                  child: _InkTool(
-                    tool,
-                    r['tool'] == tool,
-                    () => s.send('tool', value: tool),
-                  ),
+              for (final color in _markerNames.keys)
+                Builder(
+                  builder: (c) {
+                    final paint = Color(
+                      int.parse('ff${color.substring(1)}', radix: 16),
+                    );
+                    final chosen = color == '#$hex';
+                    return IconButton.filled(
+                      tooltip: tr(c, markerName(color)),
+                      isSelected: chosen,
+                      style: IconButton.styleFrom(
+                        backgroundColor: paint,
+                        side: BorderSide(
+                          color: colors(c).outline,
+                          width: chosen ? 2 : 1,
+                        ),
+                      ),
+                      onPressed: () {
+                        widget.choose(color);
+                        Navigator.pop(c);
+                      },
+                      icon: chosen
+                          ? Icon(
+                              Icons.check,
+                              color: paint.computeLuminance() > .18
+                                  ? Colors.black
+                                  : Colors.white,
+                            )
+                          : const SizedBox.square(dimension: 24),
+                    );
+                  },
                 ),
-              Padding(
-                padding: const EdgeInsets.only(top: 36),
-                child: action('Undo stroke', Icons.undo, () => s.send('undo')),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(top: 36),
-                child: action(
-                  'Finish drawing',
-                  Icons.check,
-                  () => s.send('tool', value: 'read'),
-                ),
-              ),
             ],
           ),
-          const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.only(left: 6, bottom: 8),
-            child: Row(
-              children: [
-                action(
-                  'Ink color',
-                  Icons.palette_outlined,
-                  () => sheet(
-                    c,
-                    'Ink color',
-                    (ctx) => [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final color in [
-                            'b64f34',
-                            'ecbc40',
-                            '89b35d',
-                            '3d8969',
-                            '4874ad',
-                            '944f95',
-                            'e6799a',
-                            '181818',
-                            'eeeeee',
-                          ])
-                            IconButton.filled(
-                              isSelected: r['color'] == '#' + color,
-                              tooltip: tr(ctx, markerName('#' + color)),
-                              style: IconButton.styleFrom(
-                                shapeVariant: ButtonShapeVariant.round,
-                                side: BorderSide(
-                                  color: colors(ctx).outline,
-                                  width: 1.5,
-                                ),
-                                backgroundColor: Color(
-                                  int.parse('ff' + color, radix: 16),
-                                ),
-                              ),
-                              onPressed: () {
-                                s.send('ink', value: {'color': '#' + color});
-                                Navigator.pop(ctx);
-                              },
-                              icon: const SizedBox.square(dimension: 24),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        initialValue: r.str('color').replaceAll('#', ''),
-                        decoration: const InputDecoration(
-                          labelText: 'Custom color',
-                          prefixText: '#',
-                        ),
-                        onFieldSubmitted: (v) {
-                          if (RegExp(r'^[a-fA-F0-9]{6}$').hasMatch(v)) {
-                            s.send('ink', value: {'color': '#' + v});
-                            Navigator.pop(ctx);
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Scrub(
-                    r.number('width', 4),
-                    2,
-                    32,
-                    30,
-                    (v) => s.send('ink', value: {'width': v}),
-                  ),
-                ),
-                Text(r.integer('width').toString() + ' px'),
-                action(
-                  tr(c, 'Hide drawing tools'),
-                  Icons.keyboard_arrow_down_rounded,
-                  () => s.send('chrome', value: false),
-                ),
-              ],
+          const SizedBox(height: 14),
+          if (valid)
+            ListTile(
+              leading: Icon(Icons.gesture, color: ink, size: 36),
+              title: Text(tr(c, markerName('#$hex'))),
+            ),
+          TextField(
+            controller: text,
+            autocorrect: false,
+            enableSuggestions: false,
+            textInputAction: TextInputAction.done,
+            onChanged: (v) {
+              final code = v.trim().toLowerCase().replaceFirst(
+                RegExp(r'^#'),
+                '',
+              );
+              if (RegExp(r'^[0-9a-f]{6}$').hasMatch(code))
+                widget.choose('#$code');
+            },
+            onSubmitted: (_) {
+              if (valid) Navigator.pop(c);
+            },
+            decoration: InputDecoration(
+              labelText: tr(c, 'Custom hex color'),
+              prefixText: '#',
+              helperText: tr(c, 'Six digits, for example B64F34'),
+              errorText: valid ? null : tr(c, 'Enter six hexadecimal digits.'),
             ),
           ),
         ],
-      ),
-    ],
+      );
+    },
   );
 }
 
@@ -721,73 +888,159 @@ String readerPageLabel(Data r, ReaderDocument? doc) {
   if (count < 1) return '—';
   if (doc?.measuring == true) {
     final number = doc!.pageNumber(i);
+    final saved = r['displayPosition'];
+    if (number == null &&
+        saved is Data &&
+        saved.integer('count') > 0 &&
+        saved.integer('index', -1) >= 0) {
+      return (saved.integer('index') + 1).toString() +
+          ' / ' +
+          saved.integer('count').toString();
+    }
     return number == null ? '≈${i + 1}' : '$number';
   }
   return '${i + 1} / $count';
 }
 
 Future<void> pages(BuildContext c, Session s) async {
+  final r = s.reader;
+  final audio = r['kind'] == 'audio', image = _isImage(r);
+  if (!r.flag('ready')) return;
   final marks = await s.list('marks');
-  if (!c.mounted) return;
-  final audio = s.reader['kind'] == 'audio';
+  if (!c.mounted || r['id'] != s.reader['id']) return;
   final native = s is NativeSession ? s : null;
   final doc = native?.doc;
-  if (doc != null && doc.measuring) doc.prioritizeCount = true;
+  if (doc?.measuring == true) doc!.prioritizeCount = true;
+  final form = GlobalKey<FormState>();
+  String value = '';
   try {
-    await sheet(c, audio ? 'Audio bookmarks' : 'Go to page', (ctx) {
-      final count = s.reader.integer('count', doc?.pages.length ?? 0);
-      void jump(int p) {
-        if (audio) {
-          s.send('seek', value: p);
-        } else {
-          s.send('page', value: p);
+    await sheet(
+      c,
+      audio
+          ? 'Audio bookmarks'
+          : image
+          ? 'Image bookmark'
+          : 'Go to page',
+      (ctx) {
+        // A dismissing sheet can rebuild after the book was closed or replaced.
+        if (s.reader['id'] != r['id'] ||
+            !s.reader.flag('ready') ||
+            (native != null && native.doc != doc))
+          return const <Widget>[];
+        final count = s.reader.integer('count', doc?.pages.length ?? 0);
+        final pending = doc?.measuring == true;
+        final current = native == null
+            ? marks
+            : ((native.state['marks'] as Data? ?? const <String, dynamic>{})
+                  .keys
+                  .map(native.markPage)
+                  .toList()
+                ..sort());
+        void jump(int p) {
+          if (pending && !audio) {
+            doc!.requestedPage = p;
+          } else {
+            s.send(audio ? 'seek' : 'page', value: p);
+          }
+          Navigator.popUntil(ctx, (route) => route.isFirst);
         }
-        Navigator.popUntil(ctx, (route) => route.isFirst);
-      }
 
-      final pending = doc?.measuring == true;
-      final currentMarks = native != null && !audio
-          ? ((native.state['marks'] as Data).keys.map(native.markPage).toList()
-              ..sort())
-          : marks;
-      return [
-        if (!audio) ...[
-          Text(
-            readerPageLabel(s.reader, doc),
-            style: Theme.of(ctx).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 12),
-          TextFormField(
-            keyboardType: TextInputType.number,
-            textInputAction: TextInputAction.go,
-            decoration: InputDecoration(
-              labelText: tr(ctx, 'Page'),
-              floatingLabelBehavior: FloatingLabelBehavior.always,
-              hintText: tr(ctx, 'Enter page number'),
+        void submit() {
+          if (form.currentState?.validate() == true) jump(int.parse(value) - 1);
+        }
+
+        final position = audio
+            ? s.audio.value.number('time').floor()
+            : s.reader.integer('page');
+        final marked = current.contains(position);
+        return [
+          if (!audio && !image) ...[
+            Text(
+              '${tr(ctx, 'Current page')} · ${readerPageLabel(s.reader, doc)}',
+              style: Theme.of(ctx).textTheme.titleMedium,
             ),
-            onFieldSubmitted: (v) {
-              final p = int.tryParse(v);
-              if (p == null || p < 1) return;
-              if (doc?.measuring == true) {
-                doc!.requestedPage = p - 1;
-                Navigator.pop(ctx);
-              } else if (p <= count) {
-                jump(p - 1);
-              }
-            },
-          ),
-          eyebrow('Bookmarks'),
-        ],
-        if (currentMarks.isEmpty) const Text('No bookmarks yet.'),
-        if (!pending)
-          for (final m in currentMarks)
-            tile(
-              Icons.bookmark_border,
-              audio ? clock(m) : 'Page ' + (m + 1).toString(),
-              () => jump(m),
+            const SizedBox(height: 12),
+            Form(
+              key: form,
+              child: TextFormField(
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.go,
+                decoration: InputDecoration(
+                  labelText: tr(ctx, 'Page'),
+                  helperMaxLines: 3,
+                  errorMaxLines: 3,
+                  helperText: pending
+                      ? tr(ctx, 'Calculating page count…')
+                      : tr(
+                          ctx,
+                          'Enter a page from 1 to {count}.',
+                        ).replaceFirst('{count}', '$count'),
+                ),
+                onChanged: (v) => value = v.trim(),
+                onFieldSubmitted: (_) => submit(),
+                validator: (_) {
+                  final i = int.tryParse(value);
+                  return i == null || i < 1 || (!pending && i > count)
+                      ? (pending
+                            ? tr(ctx, 'Enter a positive page number.')
+                            : tr(
+                                ctx,
+                                'Choose a whole number from 1 to {count}.',
+                              ).replaceFirst('{count}', '$count'))
+                      : null;
+                },
+              ),
             ),
-      ];
-    }, listen: s);
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: submit,
+              icon: const Icon(Icons.arrow_forward),
+              label: Text(tr(ctx, 'Go to page')),
+            ),
+            eyebrow('Bookmarks'),
+          ],
+          if (image)
+            bookTile(
+              ctx,
+              s,
+              s.byId[r['id']] ?? r,
+              () => Navigator.pop(ctx),
+              subtitle: tr(ctx, 'Single image'),
+            ),
+          if (!image && current.isEmpty) Text(tr(ctx, 'No bookmarks yet.')),
+          FilledButton.tonalIcon(
+            icon: Icon(
+              marked
+                  ? Icons.bookmark_remove_outlined
+                  : Icons.bookmark_add_outlined,
+            ),
+            label: Text(
+              marked
+                  ? tr(ctx, 'Remove bookmark')
+                  : audio
+                  ? '${tr(ctx, 'Bookmark')} ${clock(position)}'
+                  : image
+                  ? tr(ctx, 'Bookmark image')
+                  : tr(ctx, 'Save this page'),
+            ),
+            onPressed: !audio && count < 1
+                ? null
+                : () {
+                    s.send('bookmark');
+                    Navigator.pop(ctx);
+                  },
+          ),
+          if (!image && !pending)
+            for (final m in current)
+              tile(
+                Icons.bookmark_border,
+                audio ? clock(m) : '${tr(ctx, 'Page')} ${m + 1}',
+                () => jump(m),
+              ),
+        ];
+      },
+      listen: audio ? Listenable.merge([s, s.audio]) : s,
+    );
   } finally {
     doc?.prioritizeCount = false;
   }
@@ -830,156 +1083,352 @@ void findInBook(BuildContext c, Session s, {bool highlights = false}) {
   String? selected;
   final counts = <String, int>{};
   int serial = 0;
-  showModalBottomSheet(
-    context: c,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (ctx) => StatefulBuilder(
-      builder: (c, set) {
-        void search(String value) async {
-          final request = ++serial;
-          final result = await s.list(
-            highlights ? 'highlights' : 'search',
-            value,
-          );
-          if (!c.mounted || request != serial) return;
-          if (highlights) {
-            counts.clear();
-            for (final m in result.cast<Data>()) {
-              final color = markerHex(m['color'] as String?);
-              counts[color] = (counts[color] ?? 0) + 1;
-            }
-          }
-          set(() => hits = result.cast<Data>());
+  Widget panel(BuildContext ctx) => StatefulBuilder(
+    builder: (c, set) {
+      void search(String value) async {
+        final request = ++serial;
+        if (!highlights && value.trim().isEmpty) {
+          set(() => hits = null);
+          return;
         }
+        final result = await s.list(
+          highlights ? 'highlights' : 'search',
+          value,
+        );
+        if (!c.mounted || request != serial) return;
+        if (highlights) {
+          counts.clear();
+          for (final m in result.cast<Data>()) {
+            final color = markerHex(m['color'] as String?);
+            counts[color] = (counts[color] ?? 0) + 1;
+          }
+        }
+        set(() => hits = result.cast<Data>());
+      }
 
-        if (highlights && serial == 0) search('');
-        final visible = selected == null
-            ? hits
-            : hits
-                  ?.where((m) => markerHex(m['color'] as String?) == selected)
-                  .toList();
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            0,
-            18,
-            MediaQuery.viewInsetsOf(c).bottom,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                tr(c, highlights ? 'Highlighted phrases' : 'Find in book'),
-                style: displayType(c, 32),
+      if (highlights && serial == 0) search('');
+      final visible = selected == null
+          ? hits
+          : hits
+                ?.where((m) => markerHex(m['color'] as String?) == selected)
+                .toList();
+      final doc = s is NativeSession ? s.doc : null;
+      String location(Data m) {
+        final index = m.integer('displayPage');
+        final number = doc == null ? index + 1 : doc.pageNumber(index);
+        return number == null
+            ? 'Section ${m.integer('page') + 1}'
+            : '${tr(c, 'Page')} $number';
+      }
+
+      final keyboard = MediaQuery.viewInsetsOf(c).bottom;
+      // Keep the search field anchored while the IME animates. Only the
+      // results area shrinks. Short windows use the field as the toolbar.
+      final height = MediaQuery.sizeOf(c).height;
+      final landscapeInput = !highlights && height < 420;
+      final compactResults = !highlights && height - keyboard < 320;
+      return Padding(
+        padding: EdgeInsets.only(bottom: keyboard),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!landscapeInput)
+              _sheetHeading(
+                c,
+                highlights ? 'Highlighted phrases' : 'Find in book',
+                fullPage: !highlights,
+                short:
+                    height < 520 || MediaQuery.textScalerOf(c).scale(20) > 32,
               ),
-              const SizedBox(height: 12),
-              if (!highlights)
-                SearchBar(
-                  autoFocus: true,
-                  textInputAction: TextInputAction.search,
-                  onChanged: (v) => term = v,
-                  onSubmitted: search,
-                  hintText: 'Word or phrase',
-                  trailing: [
-                    action('Search', Icons.search, () => search(term)),
-                  ],
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  landscapeInput ? 4 + MediaQuery.paddingOf(c).top : 12,
+                  16,
+                  MediaQuery.paddingOf(c).bottom,
                 ),
-              if (highlights && counts.isNotEmpty)
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final color in <String?>[null, ...counts.keys])
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(end: 8),
-                          child: FilterChip(
-                            showCheckmark: false,
-                            selected: selected == color,
-                            avatar: color == null ? null : _markerDot(c, color),
-                            label: Text(
-                              color == null
-                                  ? tr(c, 'All')
-                                  : '${tr(c, markerName(color))} · ${counts[color]}',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!highlights)
+                      SearchBar(
+                        autoFocus: true,
+                        leading: landscapeInput
+                            ? BackButton(onPressed: () => Navigator.pop(ctx))
+                            : null,
+                        textInputAction: TextInputAction.search,
+                        onChanged: (v) {
+                          term = v;
+                          serial++;
+                          if (hits != null) set(() => hits = null);
+                        },
+                        onSubmitted: search,
+                        hintText: tr(c, 'Word or phrase'),
+                        trailing: [
+                          if (keyboard > 0)
+                            action(
+                              tr(c, 'Hide keyboard'),
+                              Icons.keyboard_hide,
+                              () => FocusScope.of(c).unfocus(),
                             ),
-                            onSelected: (on) =>
-                                set(() => selected = on ? color : null),
+                          action(
+                            tr(c, 'Search'),
+                            Icons.search,
+                            () => search(term),
+                          ),
+                        ],
+                      ),
+                    if (highlights && counts.isNotEmpty)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: MediaQuery.sizeOf(c).height * .29,
+                        ),
+                        child: SingleChildScrollView(
+                          child: Wrap(
+                            children: [
+                              for (final color in <String?>[
+                                null,
+                                ...counts.keys,
+                              ])
+                                Padding(
+                                  padding: const EdgeInsetsDirectional.only(
+                                    end: 8,
+                                  ),
+                                  child: FilterChip(
+                                    visualDensity: VisualDensity.standard,
+                                    showCheckmark: true,
+                                    selected: selected == color,
+                                    avatar: color == null
+                                        ? null
+                                        : _markerDot(c, color),
+                                    label: Text(
+                                      color == null
+                                          ? tr(c, 'All')
+                                          : '${tr(c, markerName(color))} · ${counts[color]}',
+                                    ),
+                                    onSelected: (on) =>
+                                        set(() => selected = on ? color : null),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                    ],
-                  ),
-                ),
-              if (visible != null)
-                eyebrow('${visible.length} ${tr(c, 'results')}'),
-              Expanded(
-                child: ListView.builder(
-                  key: ValueKey(selected),
-                  itemCount: visible?.length ?? 0,
-                  itemBuilder: (context, i) {
-                    final m = visible![i];
-                    final color = markerHex(m['color'] as String?);
-                    return ListTile(
-                      title: Wrap(
-                        spacing: 10,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                      ),
+                    if (!compactResults && visible != null)
+                      Row(
                         children: [
-                          Text(
-                            "${tr(c, 'Page')} ${m.integer('displayPage') + 1}",
+                          Expanded(
+                            child: eyebrow(
+                              '${visible.length} ${tr(c, visible.length == 1 ? 'result' : 'results')}',
+                            ),
                           ),
-                          if (highlights)
-                            DecoratedBox(
-                              decoration: ShapeDecoration(
-                                color: colors(c).surfaceContainerHighest,
-                                shape: const StadiumBorder(),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    _markerDot(c, color),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      tr(c, markerName(color)),
-                                      style: Theme.of(c).textTheme.labelMedium,
-                                    ),
-                                  ],
-                                ),
-                              ),
+                          if (selected != null)
+                            TextButton(
+                              onPressed: () => set(() => selected = null),
+                              child: Text(tr(c, 'Show all')),
                             ),
                         ],
                       ),
-                      subtitle: Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(text: m.str('before')),
-                            TextSpan(
-                              text: m.str('match'),
-                              style: TextStyle(
-                                color: colors(c).primary,
-                                fontWeight: FontWeight.bold,
+                    if (!compactResults &&
+                        (visible?.isEmpty == true ||
+                            visible == null && !highlights))
+                      Expanded(
+                        child: Center(
+                          child: SingleChildScrollView(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: _emptyPanel(
+                                c,
+                                s,
+                                icon: highlights
+                                    ? Icons.format_color_text_rounded
+                                    : visible == null
+                                    ? Icons.search_rounded
+                                    : Icons.search_off_rounded,
+                                title: highlights
+                                    ? tr(c, 'No highlighted passages yet.')
+                                    : visible == null
+                                    ? null
+                                    : '${tr(c, 'No matches for')} “$term”',
+                                hint: tr(
+                                  c,
+                                  highlights
+                                      ? 'Select text on a page to highlight it.'
+                                      : visible == null
+                                      ? 'Enter a word or phrase to find a passage.'
+                                      : 'Try a shorter phrase.',
+                                ),
                               ),
                             ),
-                            TextSpan(text: m.str('after')),
-                          ],
+                          ),
+                        ),
+                      )
+                    else
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (c, box) {
+                            final columns =
+                                highlights &&
+                                    selected == null &&
+                                    box.maxWidth >=
+                                        320 *
+                                            MediaQuery.textScalerOf(c).scale(1)
+                                ? 2
+                                : 1;
+                            Widget result(int i) {
+                              final m = visible![i];
+                              final color = markerHex(m['color'] as String?);
+                              return Card.filled(
+                                margin: const EdgeInsets.only(bottom: 3),
+                                clipBehavior: Clip.antiAlias,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(
+                                    _corner(c, columns == 2 ? 16 : 10),
+                                  ),
+                                ),
+                                child: InkWell(
+                                  onTap: () {
+                                    s.send('match', value: m);
+                                    Navigator.popUntil(
+                                      ctx,
+                                      (route) => route.isFirst,
+                                    );
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 12,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            if (highlights) ...[
+                                              _markerDot(c, color),
+                                              const SizedBox(width: 6),
+                                            ],
+                                            Expanded(
+                                              child: Text(
+                                                "${location(m)} · ${highlights ? tr(c, markerName(color)) : 'Match ${i + 1}'}",
+                                                style: Theme.of(c)
+                                                    .textTheme
+                                                    .labelMedium
+                                                    ?.copyWith(
+                                                      color: colors(c).primary,
+                                                    ),
+                                              ),
+                                            ),
+                                            const Icon(
+                                              Icons.chevron_right,
+                                              size: 18,
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 5),
+                                        Text.rich(
+                                          TextSpan(
+                                            children: [
+                                              TextSpan(text: m.str('before')),
+                                              TextSpan(
+                                                text: m.str('match'),
+                                                style: TextStyle(
+                                                  color: colors(c).primary,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                              TextSpan(text: m.str('after')),
+                                            ],
+                                          ),
+                                          style: highlights
+                                              ? Theme.of(c).textTheme.bodyMedium
+                                              : Theme.of(c).textTheme.bodyLarge
+                                                    ?.copyWith(
+                                                      fontFamily:
+                                                          'Instrument Serif',
+                                                    ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+
+                            return ListView.builder(
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              key: ValueKey((selected, term)),
+                              itemCount:
+                                  ((visible?.length ?? 0) + columns - 1) ~/
+                                  columns,
+                              itemBuilder: (context, i) => columns == 1
+                                  ? result(i)
+                                  : IntrinsicHeight(
+                                      child: Row(
+                                        spacing: 6,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          Expanded(child: result(i * 2)),
+                                          Expanded(
+                                            child: i * 2 + 1 < visible!.length
+                                                ? result(i * 2 + 1)
+                                                : const SizedBox.shrink(),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                            );
+                          },
                         ),
                       ),
-                      onTap: () {
-                        s.send('match', value: m);
-                        Navigator.popUntil(ctx, (route) => route.isFirst);
-                      },
-                    );
-                  },
+                  ],
                 ),
               ),
-            ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
+
+  if (highlights) {
+    showModalBottomSheet<void>(
+      context: c,
+      showDragHandle: false,
+      clipBehavior: Clip.antiAlias,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: panel,
+    );
+    return;
+  }
+
+  // A full-height bottom sheet would sweep a light surface up behind the
+  // keyboard. Fade a stationary page, retaining the reader's local theme.
+  final nav = Navigator.of(c);
+  final themes = InheritedTheme.capture(from: c, to: nav.context);
+  final surface = colors(c).surface;
+  nav.push<void>(
+    PageRouteBuilder<void>(
+      transitionDuration: _motion(c, 160),
+      reverseTransitionDuration: _motion(c, 120),
+      pageBuilder: (_, _, _) => themes.wrap(
+        Material(
+          key: const ValueKey('book-search'),
+          color: surface,
+          child: SafeArea(
+            top: false,
+            bottom: false,
+            child: Builder(builder: panel),
           ),
-        );
-      },
+        ),
+      ),
+      transitionsBuilder: (_, animation, _, child) =>
+          FadeTransition(opacity: animation, child: child),
     ),
   );
 }

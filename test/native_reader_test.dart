@@ -56,14 +56,14 @@ void main() {
     );
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    expect(find.text('Red'), findsOneWidget);
-    expect(find.text('Green'), findsOneWidget);
-    expect(find.text('Yellow'), findsOneWidget);
+    expect(find.text('Page 1 · Red'), findsOneWidget);
+    expect(find.text('Page 1 · Green'), findsOneWidget);
+    expect(find.text('Page 1 · Yellow'), findsOneWidget);
     await tester.tap(find.text('Green · 1'));
     await tester.pumpAndSettle();
-    expect(find.text('Green'), findsOneWidget);
-    expect(find.text('Red'), findsNothing);
-    expect(find.text('Yellow'), findsNothing);
+    expect(find.text('Page 1 · Green'), findsOneWidget);
+    expect(find.text('Page 1 · Red'), findsNothing);
+    expect(find.text('Page 1 · Yellow'), findsNothing);
     expect(strokes.first['color'], '#3D8969');
     expect(strokes.last.containsKey('color'), isFalse);
     strokes.addAll(

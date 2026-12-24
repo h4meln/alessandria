@@ -1,0 +1,221 @@
+import 'dart:convert';
+
+import 'package:alessandria/documents.dart';
+import 'package:alessandria/main.dart';
+import 'package:archive/archive.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:html/parser.dart' as html;
+import 'package:material_ui/material_ui.dart';
+
+Section parse(String markup) =>
+    chapter(html.parse(markup), '', (_) => null, (_) => null).first;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('separate a printed number only when the boundary is known', () {
+    for (final (text, number, title) in [
+      (
+        'PARTE PRIMA\n\nIL PIANETA DELLE DUNE',
+        'PARTE I',
+        'IL PIANETA DELLE DUNE',
+      ),
+      ('Parte seconda — Nel deserto', 'PARTE II', 'Nel deserto'),
+      ('CHAPTER 12: The Crossing', 'CHAPTER 12', 'The Crossing'),
+      ('Sezione IV\nLa notte', 'SEZIONE IV', 'La notte'),
+      ('IX. Solstice', 'IX', 'Solstice'),
+      ('3\nThe view', '3', 'The view'),
+      ('A day: a night', '', 'A day: a night'),
+      ('Capitolo 12 Fuori dal tempo', 'CAPITOLO 12', 'Fuori dal tempo'),
+      ('Chapter 7', '', 'CHAPTER 7'),
+      ('The sound of rain', '', 'The sound of rain'),
+    ]) {
+      final v = chapterCaption(text);
+      expect(v.label, number, reason: text);
+      expect(v.title, title, reason: text);
+      if (number.isNotEmpty) expect(text.substring(v.titleStart), title);
+    }
+  });
+  test(
+    'caption shares the top right margin and preserves book and ink offsets',
+    () {
+      final s = parse(
+        '<p align="center">PARTE PRIMA</p><p align="center">IL PIANETA DELLE DUNE</p><p>First line.</p>',
+      );
+      final l = layoutText(s, const TextStyle(fontSize: 18), 316);
+      addTearDown(l.dispose);
+      final start = s.text.indexOf('IL PIANETA'), end = s.text.indexOf('First');
+      List<Rect> bounds(int a, int b) => l
+          .getBoxesForSelection(TextSelection(baseOffset: a, extentOffset: b))
+          .map((box) => box.toRect())
+          .toList();
+      final initial = bounds(0, s.text.length);
+      l.placeChapterHeading(110, 316, page: Leaf(0, 0, s.text.length));
+      final number = bounds(0, 11),
+          title = bounds(start, s.openings.single.end);
+      expect(number.first.top, lessThan(16));
+      expect(number.last.right, closeTo(316, 2));
+      expect(title.first.top, greaterThan(number.last.bottom));
+      expect(title.first.height, greaterThan(number.first.height));
+      expect(title.first.left, greaterThan(116));
+      expect(title.last.right, closeTo(316, 2));
+      expect(
+        bounds(end, s.text.length).first.top,
+        greaterThan(title.last.bottom),
+      );
+      expect(bounds(6, 11), isNotEmpty);
+      expect(
+        l.getPositionForOffset(title.first.center).offset,
+        inInclusiveRange(start, end - 1),
+      );
+      for (final y in [0.0, 12.0, 51.2, 100.0, 224.5]) {
+        final drawn = l.inkY(y, toSource: false);
+        expect(l.inkY(drawn, toSource: true), closeTo(y, 1e-6));
+      }
+      l.placeChapterHeading(0, 316);
+      expect(bounds(0, s.text.length), initial);
+      expect(s.text, startsWith('PARTE PRIMA'));
+    },
+  );
+  test('long titles wrap without covering body text and adjacent chapters stay separate', () {
+    final s = parse(
+      '<h2>CAPITOLO 1</h2><h2>CAPITOLO 2 — Una storia tanto lunga da dover occupare molte righe anche su uno schermo stretto</h2><p>Body</p>',
+    );
+    expect(s.openings, hasLength(2));
+    final l = layoutText(s, const TextStyle(fontSize: 24), 240);
+    addTearDown(l.dispose);
+    l.placeChapterHeading(92, 240);
+    final title = l.getBoxesForSelection(
+      TextSelection(
+        baseOffset: s.openings.last.start,
+        extentOffset: s.openings.last.end,
+      ),
+    );
+    final body = l.getBoxesForSelection(
+      TextSelection(
+        baseOffset: s.text.indexOf('Body'),
+        extentOffset: s.text.length,
+      ),
+    );
+    expect(title.last.bottom, lessThan(body.first.top));
+    expect(l.illustrationTops.last + 92, lessThan(body.first.top));
+  });
+  test('SVG cover, NCX and EPUB 3 fragment targets', () {
+    final zip = Archive();
+    void add(String name, String text) {
+      final data = utf8.encode(text);
+      zip.addFile(ArchiveFile(name, data.length, data));
+    }
+
+    add(
+      'META-INF/container.xml',
+      '<container><rootfile full-path="Book/package.opf"/></container>',
+    );
+    add(
+      'Book/package.opf',
+      '''<package><manifest>
+       <item id="cover" href="titlepage.xhtml"/>
+       <item id="one" href="one.xhtml"/>
+       <item id="nav" href="nav.xhtml" properties="nav"/>
+       <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+       </manifest><spine><itemref idref="cover"/><itemref idref="one"/></spine></package>''',
+    );
+    add('Book/cover.jpeg', 'image bytes');
+    add(
+      'Book/titlepage.xhtml',
+      '''<div><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+       <image width="480" height="751" xlink:href="cover.jpeg"/></svg></div>''',
+    );
+    add(
+      'Book/one.xhtml',
+      '''<p><b>PARTE PRIMA</b><br/><b>ORIZZONTE</b></p><p>Some prose.</p>
+         <p id="later" style="text-align:center">Brezza</p><p>Following body text.</p>''',
+    );
+    add(
+      'Book/nav.xhtml',
+      '<nav epub:type="toc"><a href="one.xhtml#later">Brezza</a></nav>',
+    );
+    add(
+      'Book/toc.ncx',
+      '<ncx><navMap><navPoint><content src="one.xhtml"/></navPoint></navMap></ncx>',
+    );
+    final result = EpubPackage(zip).chapters();
+    expect(result.first.image, 'Book/cover.jpeg');
+    final page = result.last;
+    expect(page.openings.map((o) => page.text.substring(o.start, o.end)), [
+      'PARTE PRIMA\nORIZZONTE',
+      'Brezza',
+    ]);
+    expect(page.openings.every((e) => e.confirmed), isTrue);
+  });
+  test('two-part titles within a resource use actual offsets', () {
+    final section = parse(
+      '<p>Before.</p><p>SEZIONE&nbsp;IV</p><p align="center">Cielo</p><p>Body text.</p><h2>Second</h2><p>More.</p>',
+    );
+    final range = section.openings.first;
+    expect(section.openings.length, 2);
+    expect(section.hasOpeningHeading, isFalse);
+    expect(
+      section.text.substring(range.start, range.end),
+      'SEZIONE\u00a0IV\n\nCielo',
+    );
+    final layout = layoutText(section, const TextStyle(fontSize: 15), 320);
+    addTearDown(layout.dispose);
+    final full = Leaf(1, 0, section.text.length);
+    layout.placeChapterHeading(110, 320, page: full);
+    expect(layout.illustrationTops.length, 2);
+    expect(layout.illustrationTops.first, greaterThan(0));
+    expect(
+      layout.illustrationTops.last,
+      greaterThan(layout.illustrationTops.first + 110),
+    );
+    layout.placeChapterHeading(110, 320, page: full, confirmedOnly: true);
+    expect(layout.illustrationTops, hasLength(1));
+    layout.placeChapterHeading(
+      110,
+      320,
+      page: full,
+      skipped: {'1:' + range.start.toString()},
+    );
+    expect(layout.illustrationTops, hasLength(1));
+    layout.placeChapterHeading(
+      110,
+      320,
+      page: Leaf(1, range.end, section.openings.last.start),
+    );
+    expect(layout.illustrationTops, isEmpty);
+    expect(layout.chapterInset, 0);
+  });
+  test('excludes navigation, quotes, inline mentions and endnotes', () {
+    for (final input in [
+      '<p>La sezione quadrata.</p>',
+      '<p align="center"><a href="go">PARTE PRIMA</a></p>',
+      '<aside><h2>Notes</h2><p>Something.</p></aside>',
+      '<blockquote><h1>Poem</h1></blockquote>',
+      '<p class="verse">SEZIONE I</p>',
+      '<h1>Indice</h1>',
+      '<h1>APPENDICI</h1>',
+      '<p>SEZIONE I</p><p>ordinary text.</p>',
+    ]) {
+      expect(parse('$input<p>Last.</p>').openings, isEmpty, reason: input);
+    }
+  });
+  test('pagination keeps title with following lines', () {
+    final section = parse(
+      '<p>' +
+          ('Body. ' * 24) +
+          '</p><h2>New</h2><p>First line.<br>Second line.</p>',
+    );
+    final leaves = paginate(
+      section,
+      4,
+      const Size(214, 221),
+      const TextStyle(fontSize: 18, height: 1.35),
+    );
+    expect(leaves.length, greaterThan(1));
+    expect(leaves.last.start, lessThanOrEqualTo(section.openings.single.start));
+    expect(leaves.last.end, section.text.length);
+    for (var i = 1; i < leaves.length; i++) {
+      expect(leaves[i].start, leaves[i - 1].end);
+    }
+  });
+}

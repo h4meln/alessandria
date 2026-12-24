@@ -1,7 +1,7 @@
 part of 'main.dart';
 
 const palettes = <String, (Color, Color, Color)>{
-  'Salvia': (Color(0xff244d40), Color(0xfff5f4ec), Color(0xffb6c693)),
+  'Salvia': (Color(0xff10654e), Color(0xfff7faf6), Color(0xffcdeedf)),
   'Carta': (Color(0xff604631), Color(0xfffaf3e6), Color(0xffdac699)),
   'Lavanda': (Color(0xff564567), Color(0xfff5f0f7), Color(0xffd5bddf)),
   'Laguna': (Color(0xff066d6c), Color(0xffeff8f6), Color(0xffa8ccc6)),
@@ -72,19 +72,60 @@ ThemeData themeFor(Data prefs, bool dark) {
         ? scheme.surface
         : p.$2,
   );
+  final sage = prefs.str('palette', 'Salvia') == 'Salvia' && contrast == 0;
+  final radius = prefs.number('radius', 30).clamp(0, 48).toDouble();
+  final palette = sage
+      ? colors.copyWith(
+          primary: dark ? const Color(0xffa1e4c3) : const Color(0xff10654e),
+          onPrimary: dark ? const Color(0xff07382a) : Colors.white,
+          primaryContainer: dark
+              ? const Color(0xff214a3b)
+              : const Color(0xffcdeedf),
+          onPrimaryContainer: dark
+              ? const Color(0xffd7ffee)
+              : const Color(0xff123e30),
+          secondaryContainer: dark
+              ? const Color(0xff214a3b)
+              : const Color(0xffcdeedf),
+          onSecondaryContainer: dark
+              ? const Color(0xffd7ffee)
+              : const Color(0xff123e30),
+          surface: dark && prefs['brightness'] != 'OLED'
+              ? const Color(0xff0f1714)
+              : colors.surface,
+          surfaceContainerLow: dark
+              ? const Color(0xff17231e)
+              : const Color(0xffeff5f0),
+          surfaceContainer: dark
+              ? const Color(0xff1b2822)
+              : const Color(0xffeaf2eb),
+          surfaceContainerHigh: dark
+              ? const Color(0xff263830)
+              : const Color(0xffdceae0),
+        )
+      : colors;
+  // Scale geometry from the same setting as sheets and list groups. Preserve
+  // a smaller corner on press even on a very rounded theme.
+  RoundedRectangleBorder surface(double size) => RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(radius * size / 30),
+  );
+  final buttons = ButtonStyle(
+    shapeVariant: ButtonShapeVariant.square,
+    shape: WidgetStateProperty.resolveWith(
+      (states) => surface(states.contains(WidgetState.pressed) ? 9 : 15),
+    ),
+  );
   return ThemeData(
     useMaterial3: true,
     visualDensity: prefs.flag('compact')
         ? VisualDensity.compact
         : VisualDensity.standard,
-    colorScheme: colors,
-    typography: Typography.material2025(colorScheme: colors),
-    scaffoldBackgroundColor: colors.surface,
-    fontFamily: prefs.str('bookFont', 'DM Sans'),
-    textTheme: TextTheme(
-      displaySmall: TextStyle(
-        fontFamily: prefs.str('bookFont', 'Instrument Serif'),
-      ),
+    colorScheme: palette,
+    typography: Typography.material2025(colorScheme: palette),
+    scaffoldBackgroundColor: palette.surface,
+    fontFamily: 'DM Sans',
+    textTheme: const TextTheme(
+      displaySmall: TextStyle(fontFamily: 'Instrument Serif'),
     ),
     switchTheme: SwitchThemeData(
       thumbIcon: WidgetStateProperty.resolveWith(
@@ -99,31 +140,75 @@ ThemeData themeFor(Data prefs, bool dark) {
     sliderTheme: const SliderThemeData(year2023: false),
     // ignore: deprecated_member_use
     progressIndicatorTheme: const ProgressIndicatorThemeData(year2023: false),
-    textButtonTheme: const TextButtonThemeData(
+    textButtonTheme: TextButtonThemeData(
+      style: buttons,
       variant: StyleVariant.material3Expressive,
     ),
-    elevatedButtonTheme: const ElevatedButtonThemeData(
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: buttons,
       variant: StyleVariant.material3Expressive,
     ),
-    outlinedButtonTheme: const OutlinedButtonThemeData(
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: buttons,
       variant: StyleVariant.material3Expressive,
     ),
     floatingActionButtonTheme: const FloatingActionButtonThemeData(
       variant: StyleVariant.material3Expressive,
     ),
-    filledButtonTheme: const FilledButtonThemeData(
+    filledButtonTheme: FilledButtonThemeData(
+      style: buttons,
       variant: StyleVariant.material3Expressive,
     ),
-    iconButtonTheme: const IconButtonThemeData(
+    iconButtonTheme: IconButtonThemeData(
+      style: buttons,
       variant: StyleVariant.material3Expressive,
     ),
-    inputDecorationTheme: const InputDecorationThemeData(filled: true),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: palette.surfaceContainer,
+      indicatorColor: palette.secondaryContainer,
+      elevation: 0,
+      height: 76,
+    ),
+    cardTheme: CardThemeData(
+      color: palette.surfaceContainer,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(radius),
+      ),
+    ),
+    chipTheme: ChipThemeData(shape: surface(14)),
+    dialogTheme: DialogThemeData(shape: surface(28)),
+    listTileTheme: ListTileThemeData(shape: surface(16)),
+    searchBarTheme: SearchBarThemeData(
+      shape: WidgetStatePropertyAll(surface(22)),
+      elevation: const WidgetStatePropertyAll(0),
+      backgroundColor: WidgetStatePropertyAll(palette.surfaceContainerHigh),
+      side: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? BorderSide(color: palette.primary, width: 2)
+            : BorderSide.none,
+      ),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: surface(18),
+    ),
+    inputDecorationTheme: InputDecorationThemeData(
+      filled: true,
+      fillColor: palette.surfaceContainerHigh,
+      border: UnderlineInputBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(radius * .4)),
+      ),
+    ),
     appBarTheme: AppBarThemeData(
-      backgroundColor: colors.surface,
+      centerTitle: false,
+      backgroundColor: palette.surface,
       scrolledUnderElevation: 0,
     ),
     bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: colors.surface,
+      backgroundColor: palette.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(radius)),
+      ),
       showDragHandle: true,
     ),
   );
@@ -204,13 +289,15 @@ TextStyle displayType(BuildContext c, double size, {bool italic = false}) =>
       fontStyle: italic ? FontStyle.italic : FontStyle.normal,
     );
 Widget eyebrow(String title) => Padding(
-  padding: const EdgeInsets.only(top: 18, bottom: 9, left: 4),
-  child: Text(
-    title.toUpperCase(),
-    style: const TextStyle(
-      fontWeight: FontWeight.w700,
-      letterSpacing: 1.8,
-      fontSize: 11,
+  padding: const EdgeInsetsDirectional.fromSTEB(4, 14, 4, 9),
+  child: Builder(
+    builder: (c) => Semantics(
+      header: true,
+      child: Text(
+        tr(c, title),
+        style: Theme.of(c).textTheme.labelLargeEmphasized
+            ?.copyWith(color: colors(c).primary),
+      ),
     ),
   ),
 );
@@ -226,25 +313,32 @@ Widget tile(
   subtitle: info == null || info.isEmpty ? null : Text(info),
   trailing: end,
   onTap: onTap,
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
 );
 Widget action(String label, IconData icon, VoidCallback? call) =>
     IconButton(tooltip: label, onPressed: call, icon: Icon(icon));
-Widget group(BuildContext context, List<Widget> children) => Column(
+Widget group(
+  BuildContext context,
+  List<Widget> children, {
+  bool divided = false,
+}) => Column(
   children: [
     for (int i = 0; i < children.length; i++)
-      Padding(
-        padding: const EdgeInsets.only(bottom: 2),
-        child: Card.filled(
-          margin: EdgeInsets.zero,
-          color: colors(context).surfaceContainer,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: _corners(24, i, children.length),
+      if (divided || _plain(context)) ...[
+        children[i],
+        if (i < children.length - 1) const Divider(height: 1),
+      ] else
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Card.filled(
+            margin: EdgeInsets.zero,
+            color: colors(context).surfaceContainer,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: _corners(_corner(context, 24), i, children.length),
+            ),
+            child: children[i],
           ),
-          child: children[i],
         ),
-      ),
   ],
 );
 Future<T?> sheet<T>(
@@ -252,58 +346,126 @@ Future<T?> sheet<T>(
   String title,
   List<Widget> Function(BuildContext) contents, {
   Listenable? listen,
-}) => showModalBottomSheet<T>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  builder: (ctx) {
-    Widget body(BuildContext c) => SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        0,
-        20,
-        24 + MediaQuery.viewInsetsOf(c).bottom + MediaQuery.paddingOf(c).bottom,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(title, style: displayType(c, 37)),
-          const SizedBox(height: 16),
-          ...contents(c),
-        ],
-      ),
-    );
-    return listen == null
-        ? body(ctx)
-        : ListenableBuilder(listenable: listen, builder: (c, _) => body(c));
-  },
-);
+  _Area? area,
+  Widget Function(WidgetBuilder body)? liveSurface,
+}) {
+  // Retain fields and unsaved controls if the keyboard changes the layout.
+  final contentKey = GlobalKey();
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: false,
+    // A live corner preview owns its material. Avoid clipping it with the
+    // bottom sheet shape captured at route creation.
+    backgroundColor: liveSurface == null ? null : Colors.transparent,
+    elevation: liveSurface == null ? null : 0,
+    clipBehavior: liveSurface == null ? Clip.antiAlias : Clip.none,
+    builder: (ctx) {
+      Widget body(BuildContext c) {
+        final bottom = MediaQuery.viewInsetsOf(c).bottom;
+        return Padding(
+          padding: EdgeInsets.only(bottom: bottom),
+          child: LayoutBuilder(
+            builder: (c, box) {
+              // Keep the header draggable even over long lists. When the IME
+              // consumes most of the window, let the entire sheet scroll.
+              final short =
+                  box.maxHeight < 320 ||
+                  MediaQuery.textScalerOf(c).scale(20) > 32;
+              final header = _sheetHeading(c, title, short: short);
+              final list = SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.zero,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (short) header,
+                    Padding(
+                      key: contentKey,
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        14,
+                        16,
+                        20 + MediaQuery.paddingOf(c).bottom,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: contents(c),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+              if (short) return list;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  header,
+                  Flexible(child: list),
+                ],
+              );
+            },
+          ),
+        );
+      }
+
+      if (liveSurface != null) return liveSurface(body);
+      return listen == null
+          ? body(ctx)
+          : ListenableBuilder(
+              listenable: listen,
+              builder: (c, _) => area != null && listen is Session
+                  ? _Surface(listen, area, body)
+                  : body(c),
+            );
+    },
+  );
+}
+
 Future<bool> confirm(
   BuildContext c,
   String title,
   String message,
   String action,
-) async =>
-    await showDialog<bool>(
-      context: c,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: Text(message),
-        scrollable: true,
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+) async {
+  final danger = RegExp(r'^(Remove|Clear|Discard|Reset|Unlink|Delete)')
+      .hasMatch(action);
+  return await showDialog<bool>(
+        context: c,
+        builder: (ctx) => AlertDialog(
+          icon: Icon(
+            danger ? Icons.warning_amber_rounded : Icons.info_outline,
+            color: danger ? colors(ctx).error : colors(ctx).primary,
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(action),
-          ),
-        ],
-      ),
-    ) ??
-    false;
+          title: Text(tr(ctx, title)),
+          content: Text(tr(ctx, message)),
+          scrollable: true,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+            ),
+            FilledButton(
+              style: danger
+                  ? FilledButton.styleFrom(
+                      backgroundColor: colors(ctx).errorContainer,
+                      foregroundColor: colors(ctx).onErrorContainer,
+                    )
+                  : null,
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr(ctx, action)),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
 String clock(num seconds) {
   final t = Duration(seconds: seconds.floor().clamp(0, 99999999));
   String two(int value) => value.toString().padLeft(2, '0');
@@ -320,52 +482,81 @@ class Cover extends StatelessWidget {
   final double radius;
   @override
   Widget build(BuildContext context) {
-    final b = book;
-    final fallback = ColoredBox(
-      color: binding(b),
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(7),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: SizedBox(
-              width: 90,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    symbols[b['kind']] ?? Icons.menu_book,
-                    color: Colors.white70,
+    // Leave Full 3D textures alone. The 2D details preview follows the shelf.
+    final inspection = radius == 0 && s.prefs['shelfMode'] == 'Full 3D';
+    final companion =
+        !inspection && book['kind'] == 'audio' && book['cover'] == null
+        ? s.byId[book['link']]
+        : null;
+    final b = companion ?? book;
+    final file = inspection
+        ? (b['cover'] == null ? null : '${b.str('id')}.cover')
+        : jacketFile(b, s.prefs.str('jacketSource', 'folder'));
+    final fallback = !inspection && !_isImage(b) && !_plain(context)
+        ? _Jacket(b)
+        : ColoredBox(
+            color: binding(b),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(7),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(
+                    width: 90,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          symbols[b['kind']] ?? Icons.menu_book,
+                          color: Colors.white70,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          b.str('title'),
+                          style: displayType(
+                            context,
+                            20,
+                          ).copyWith(color: Colors.white),
+                          maxLines: 5,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 10),
-                  Text(
-                    b.str('title'),
-                    style: displayType(
-                      context,
-                      20,
-                    ).copyWith(color: Colors.white),
-                    maxLines: 5,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
-      ),
-    );
+          );
+    final session = s;
+    final cached = file != null && s is NativeSession
+        ? Image.file(
+            (s as NativeSession).store.file(file),
+            key: ValueKey((file, b['cover'])),
+            cacheWidth: 216,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => fallback,
+          )
+        : fallback;
+    final picture =
+        session is NativeSession &&
+            !inspection &&
+            s.prefs.str('jacketSource', 'folder') == 'folder' &&
+            (b['cover'] == null ||
+                b['coverSource'] == 'book' && !b.flag('hasFolderCover'))
+        ? session.matchedJackets[b['id']]
+        : null;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: b['cover'] != null && s is NativeSession
-          ? Image.file(
-              (s as NativeSession).store.file(b.str('id') + '.cover'),
-              key: ValueKey((b['id'], b['cover'])),
-              cacheWidth: 216,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => fallback,
-            )
-          : fallback,
+      borderRadius: BorderRadius.circular(_corner(context, radius)),
+      child: picture == null
+          ? cached
+          : _ImageThumbnail(
+              session as NativeSession,
+              picture,
+              BoxFit.cover,
+              key: ValueKey(('jacket', picture['id'])),
+              fallback: cached,
+            ),
     );
   }
 }

@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 
 import 'package:alessandria/main.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,17 +14,251 @@ Data entry(String relative) => {
 
 class FolderSession extends NativeSession {
   List<Data> selectedFiles = [];
+  Uint8List? pdf;
+  bool badImage = false;
+  List<int>? epub;
   @override
   Future<dynamic> platform(String op, [Data args = const {}]) async {
     if (op == 'scan' || op == 'pick') return selectedFiles;
+    if (op == 'pdfThumbnail') return pdf;
+    if (op == 'imageThumbnail') {
+      if (badImage) throw RangeError('Corrupt image');
+      return Uint8List.fromList(args.str('src').codeUnits);
+    }
+    if (op == 'cacheJacketSource' && epub != null) {
+      final tmp = store.file('reader-jacket-test.cache');
+      await tmp.writeAsBytes(epub!);
+      return tmp.path;
+    }
     if (op == 'copy')
       await store.file(args.str('id')).writeAsString(args.str('src'));
     return null;
   }
 }
 
+Future<FolderSession> testFolder() async {
+  final dir = await Directory.systemTemp.createTemp('reader-folder-cases');
+  final s = FolderSession()..store = Store(dir.path);
+  addTearDown(() async {
+    await s.store.queue;
+    await dir.delete(recursive: true);
+  });
+  addTearDown(s.dispose);
+  await s.store.load();
+  s.prefs = {
+    'formats': ['pdf', 'epub', 'manga', 'audio'],
+  };
+  s.store.index.items('folders').add(<String, dynamic>{
+    'id': 'tree',
+    'path': 'Library',
+    'tree': 'content://fixture',
+  });
+  return s;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'an old library pairs sibling images at startup without a rescan',
+    () async {
+      final s = await testFolder();
+      final book = <String, dynamic>{
+        'sourceId': 'tree',
+        'id': 'book',
+        'kind': 'epub',
+        'filename': 'Novel.epub',
+        'relative': 'N/Novel.epub',
+        'opened': 9,
+      };
+      final pic = <String, dynamic>{
+        'sourceId': 'tree',
+        'id': 'art',
+        'imageOnly': true,
+        'kind': 'manga',
+        'filename': 'Novel.jpg',
+        'relative': 'N',
+        'opened': 12,
+        'favorite': true,
+        'tags': ['red'],
+      };
+      final other = <String, dynamic>{
+        ...pic,
+        'sourceId': 'other',
+        'id': 'other-art',
+      };
+      s.store.index.items('books').addAll([book, pic, other]);
+      s.rebuildLibrary();
+      expect(s.matchedJackets['book'], same(pic));
+      expect(s.books, containsAll([book, other]));
+      expect(s.books, hasLength(2));
+      expect(s.byId['art'], same(pic));
+      expect(s.recent, contains(book));
+      s.setPref('showCoverImages', true);
+      expect(s.books, hasLength(3));
+      expect(pic['tags'], ['red']);
+      expect(pic['opened'], 12);
+      expect(pic.flag('favorite'), isTrue);
+    },
+  );
+  test(
+    'Dune volumes, Italian sidecars, multi-format siblings and ambiguous art',
+    () {
+      final rows = folderContents([
+        for (final name in [
+          'Dune/01 - Dune.epub',
+          'Dune/01 - Dune.m4b',
+          'Dune/02. Messiah.pdf',
+          'Dune/Copertine/Dune (cover).jpg',
+          'Dune/Copertine/Copertina_Messiah.webp',
+          'Dune/cover.jpg',
+          'Dune/map.jpg',
+          'Other/01 - Dune.epub',
+          'Other/02 - Dune.epub',
+          'Other/Dune.jpg',
+          'Other/Dune/map.webp',
+          'Art/Book.pdf',
+          'Art/Book.jpg',
+          'Art/Book.png',
+          'Art/Comic/001.png',
+          'Art/Comic/002.png',
+          'Art/Comic/cover.jpg',
+          'Last/Libro.epub',
+          'Last/Libro.epub.png',
+          'Last/001.jpg',
+        ])
+          entry(name),
+      ]);
+      final map = {for (final row in rows) row['relative']: row};
+      for (final key in ['Dune/01 - Dune.epub', 'Dune/01 - Dune.m4b']) {
+        expect(map[key]!['folderCover']['name'], 'Dune (cover).jpg');
+      }
+      expect(
+        map['Dune/02. Messiah.pdf']!['folderCover']['name'],
+        'Copertina_Messiah.webp',
+      );
+      expect(map['Last/Libro.epub']!['folderCover']['name'], 'Libro.epub.png');
+      expect(
+        map.keys,
+        containsAll([
+          'Dune/cover.jpg',
+          'Dune/map.jpg',
+          'Other/Dune.jpg',
+          'Other/Dune/map.webp',
+          'Art/Book.jpg',
+          'Art/Book.png',
+          'Art/Comic/001.png',
+          'Art/Comic/002.png',
+          'Art/Comic/cover.jpg',
+          'Last/001.jpg',
+        ]),
+      );
+    },
+  );
+
+  test(
+    'opened jackets collapse without losing history or access to the original',
+    () async {
+      final s = await testFolder();
+      s.selectedFiles = [entry('Dune/Dune.jpg')];
+      await s.importItems('refresh', 'tree');
+      final original = s.books.single;
+      expect(original.flag('imageOnly'), isTrue);
+      s.selectedFiles.add(entry('Dune/01 - Dune.pdf'));
+      await s.importItems('refresh', 'tree');
+      expect(s.library.integer('matchedImages'), 1);
+      expect(s.books.single['kind'], 'pdf');
+      expect(s.store.index.items('books'), hasLength(2));
+      s.setPref('showCoverImages', true);
+      expect(s.byId[original['id']], same(original));
+      original['opened'] = 33;
+      s.store.index['last'] = original['id'];
+      s.setPref('showCoverImages', false);
+      expect(s.books.single['kind'], 'pdf');
+      expect(s.matchedJackets[s.books.single['id']], same(original));
+      expect(original['opened'], 33);
+      expect(s.byId[original['id']], same(original));
+      expect(s.store.index.rows('folders').single['tree'], 'content://fixture');
+    },
+  );
+
+  test('folder and embedded jacket switch without overwriting existing files or reading progress', () async {
+    final s = await testFolder();
+    s.pdf = Uint8List.fromList([11, 12, 13]);
+    s.selectedFiles = [entry('Dune.pdf'), entry('Dune - Cover.png')];
+    await s.importItems('refresh', 'tree');
+    final b = s.books.single;
+    b['page'] = 8;
+    b['opened'] = 45;
+    final id = b['id'];
+    expect(jacketFile(b, 'book'), '$id.book.cover');
+    expect(jacketFile(b, 'folder'), '$id.cover');
+    expect(jacketFile(b, 'illustrated'), isNull);
+    expect(
+      await s.store.file('$id.cover').readAsString(),
+      'content://fixture/Dune - Cover.png',
+    );
+    expect(await s.store.file('$id.book.cover').readAsBytes(), [11, 12, 13]);
+    b['coverSource'] = 'manual';
+    for (final source in ['folder', 'book', 'illustrated']) {
+      s.setPref('jacketSource', source);
+      expect(jacketFile(b, source), '$id.cover');
+    }
+    await s.importItems('refresh', 'tree');
+    expect(b['page'], 8);
+    expect(b['opened'], 45);
+    expect(b['uri'], 'content://fixture/Dune.pdf');
+    expect(jacketFile({'id': 'old', 'cover': 1}, 'illustrated'), 'old.cover');
+  });
+
+  test(
+    'unreadable sidecar falls back to the book page and can be retried',
+    () async {
+      final s = await testFolder();
+      s.badImage = true;
+      s.pdf = Uint8List.fromList([21, 22, 23]);
+      s.selectedFiles = [entry('Moon.pdf'), entry('Moon.png')];
+      await s.importItems('refresh', 'tree');
+      final b = s.books.single;
+      final id = b['id'];
+      expect(b['coverSource'], 'book');
+      expect(jacketFile(b, 'folder'), '$id.cover');
+      expect(await s.store.file('$id.cover').readAsBytes(), [21, 22, 23]);
+      s.badImage = false;
+      await s.importItems('refresh', 'tree');
+      expect(jacketFile(b, 'folder'), '$id.folder.cover');
+      expect(jacketFile(b, 'book'), '$id.cover');
+      expect(s.books.single['id'], id);
+    },
+  );
+
+  test('linked EPUB discovers first-page artwork without renaming an existing title', () async {
+    final s = await testFolder();
+    s.selectedFiles = [entry('First.epub')];
+    final volume = Archive();
+    void add(String file, String value) =>
+        volume.addFile(ArchiveFile.string(file, value));
+    add(
+      'META-INF/container.xml',
+      '<container><rootfile full-path="package.opf"/></container>',
+    );
+    add(
+      'package.opf',
+      '<package><metadata><title>First title</title></metadata><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
+    );
+    add('a.xhtml', '<html><body><img src="first.png"></body></html>');
+    add('first.png', 'art');
+    s.epub = ZipEncoder().encode(volume);
+    await s.importItems('refresh', 'tree');
+    final b = s.books.single;
+    expect(b['title'], 'First title');
+    expect(b['uri'], 'content://fixture/First.epub');
+    expect(await s.store.file(jacketFile(b, 'book')!).readAsString(), 'art');
+    expect(await s.store.file('reader-jacket-test.cache').exists(), false);
+    b['title'] = 'My title';
+    await s.importItems('refresh', 'tree');
+    expect(s.books.single['title'], 'My title');
+  });
+
   test(
     'folder covers stay with the correct title and never consume comic pages',
     () {

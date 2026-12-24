@@ -37,12 +37,16 @@ abstract class Session extends ChangeNotifier {
     playFeedback.value = null;
   }
 
+  // Presentation state is tied to a recording, independent of stored book progress.
+  String? playerRecording, transcriptRecording;
   final update = ValueNotifier<Data>({});
   final jobs = ValueNotifier<List<Data>>([]);
   bool ready = false;
   bool get reading => reader.isNotEmpty;
   Data library = {}, reader = {}, prefs = {};
   Data shelfPosition = {};
+  // Consumed by the matching reader only when its controls are ready.
+  ({String id, _Pin pin})? _pendingTool;
   List<Data> get books => library.rows('books');
   List<Data> get recent =>
       books

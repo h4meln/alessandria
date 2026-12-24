@@ -15,13 +15,21 @@ const kinds = {
   'pdf': 'PDF',
   'manga': 'Manga',
 };
+int _comparePages(int a, int b, bool ascending) {
+  if (a <= 0 || b <= 0) return a <= 0 ? (b <= 0 ? 0 : 1) : -1;
+  return ascending ? a.compareTo(b) : b.compareTo(a);
+}
+
 const sorts = [
   ['recent', 'Recent activity'],
   ['title-asc', 'Title A–Z'],
   ['title-desc', 'Title Z–A'],
   ['author', 'Author A–Z'],
+  ['author-desc', 'Author Z–A'],
   ['added', 'Newest added'],
+  ['added-asc', 'Oldest added'],
   ['pages', 'Most pages'],
+  ['pages-asc', 'Fewest pages'],
 ];
 final formats = [
   'pdf',
@@ -33,57 +41,91 @@ final formats = [
   'audio',
 ];
 
-// A document picker can return files from unrelated folders. Only a tree
-// scan supplies trustworthy sibling relationships. Keep image-only folders
-// intact so that a comic's cover is still its first page.
+// Match only within a scanned tree. Multi-file pickers can contain unrelated
+// paths, and an image-only directory may be a comic rather than cover art.
 List<Data> folderContents(List<Data> entries) {
   final folders = <String, List<Data>>{};
   for (final entry in entries) {
-    folders
-        .putIfAbsent(path.posix.dirname(entry.str('relative')), () => [])
-        .add(entry);
+    final parent = path.posix.dirname(entry.str('relative'));
+    folders.putIfAbsent(parent, () => []).add(entry);
   }
   final covers = <Data, Data>{};
   final used = <Data>{};
+  const jacketDirs = {'covers', 'copertine', 'cover', 'artwork'};
+  const names = {'cover', 'folder', 'front', 'copertina', 'front cover'};
   String stem(Data row) =>
       path.posix.basenameWithoutExtension(row.str('name')).trim().toLowerCase();
-  for (final rows in folders.values) {
-    final books = rows
+  String normalized(String name) =>
+      name.toLowerCase().replaceAll(RegExp(r'[\s_.,\-–—()\[\]]+'), ' ').trim();
+  String unnumber(String name) =>
+      name.replaceFirst(RegExp(r'^\d{1,3} +(?=\D)'), '');
+  String jacketTitle(String name) =>
+      normalized(name)
+          .replaceFirst(RegExp(r'^(cover|front|copertina) '), '')
+          .replaceFirst(RegExp(r' (cover|front|copertina)$'), '');
+  bool image(Data row) => images.contains(ext(row.str('name')));
+  final subfolders = <String, List<Data>>{};
+  for (final f in folders.entries) {
+    if (jacketDirs.contains(path.posix.basename(f.key).toLowerCase()) &&
+        f.value.every(image)) {
+      subfolders
+          .putIfAbsent(path.posix.dirname(f.key), () => [])
+          .addAll(f.value);
+    }
+  }
+  for (final f in folders.entries) {
+    final books = f.value
         .where(
-          (b) =>
-              !images.contains(ext(b.str('name'))) &&
+          (v) =>
+              !image(v) &&
               const {
                 'audio',
                 'epub',
                 'pdf',
                 'text',
                 'manga',
-              }.contains(fileKind(b.str('name'))),
+              }.contains(fileKind(v.str('name'))),
         )
         .toList();
     if (books.isEmpty) continue;
-    final pictures = <String, Data>{};
-    for (final item in rows) {
-      if (images.contains(ext(item.str('name')))) {
-        pictures.putIfAbsent(stem(item), () => item);
-      }
-    }
+    final titles = books.map((v) => normalized(stem(v))).toSet();
+    final pictures = [...f.value.where(image), ...?subfolders[f.key]];
     if (pictures.isEmpty) continue;
-    final singleTitle = books.map(stem).toSet().length == 1;
+    final match = <String, List<Data>>{};
+    final byFilename = <String, List<Data>>{};
+    final simple = <String, Set<String>>{};
+    for (final title in titles) {
+      simple.putIfAbsent(unnumber(title), () => {}).add(title);
+    }
+    for (final picture in pictures) {
+      final name = stem(picture);
+      byFilename.putIfAbsent(name, () => []).add(picture);
+      // A numbered comic page must never become part of the title matching.
+      if (RegExp(r'^\d+$').hasMatch(name)) continue;
+      final key = jacketTitle(name);
+      final candidates = simple[unnumber(key)];
+      final title = titles.contains(key)
+          ? key
+          : candidates?.length == 1
+          ? candidates!.single
+          : titles.length == 1 && names.contains(normalized(name))
+          ? titles.single
+          : null;
+      if (title != null) match.putIfAbsent(title, () => []).add(picture);
+    }
     for (final book in books) {
-      final name = stem(book);
-      final match = [
-        book.str('name').toLowerCase(),
-        name,
-        '$name.cover',
-        '$name-cover',
-        '$name cover',
-        '${name}_cover',
-        if (singleTitle) ...['cover', 'folder', 'front', 'copertina'],
-      ].map((key) => pictures[key]).nonNulls.firstOrNull;
-      if (match == null) continue;
-      covers[book] = match;
-      used.add(match);
+      final candidates =
+          byFilename[book.str('name').toLowerCase()] ??
+          match[normalized(stem(book))];
+      if (candidates == null) continue;
+      final specific = candidates
+          .where((p) => !names.contains(normalized(stem(p))))
+          .toList();
+      final best = specific.isNotEmpty ? specific : candidates;
+      // Ambiguous images remain accessible. Never guess which is the cover.
+      if (best.length != 1) continue;
+      covers[book] = best.single;
+      used.add(best.single);
     }
   }
   return [
@@ -95,6 +137,61 @@ List<Data> folderContents(List<Data> entries) {
           row,
   ];
 }
+
+// Reuse the scanner's ambiguity rules on pre-existing imports. Image
+// groups store a directory in 'relative', whereas books store a filename.
+Map<String, Data> existingJackets(List<Data> books) {
+  final trees = <String, List<Data>>{};
+  for (final book in books) {
+    final source = book.str('sourceId');
+    final name = book.str('filename');
+    if (source.isEmpty || name.isEmpty) continue;
+    if (images.contains(ext(name)) && !book.flag('imageOnly')) continue;
+    var relative = book.str('relative');
+    if (relative.isEmpty && book['sourceKey'] != null) {
+      try {
+        relative = jsonDecode(book.str('sourceKey'))[1] as String;
+      } catch (_) {}
+    }
+    if (relative.isEmpty) continue;
+    if (book.flag('imageOnly') && path.posix.basename(relative) != name) {
+      relative = path.posix.join(relative, name);
+    }
+    trees.putIfAbsent(source, () => []).add({
+      'name': name,
+      'relative': path.posix.normalize(relative),
+      'record': book,
+    });
+  }
+  final result = <String, Data>{};
+  for (final tree in trees.values) {
+    if (!tree.any((e) => e['record']['imageOnly'] == true)) continue;
+    for (final row in folderContents(tree)) {
+      final image = row['folderCover']?['record'];
+      if (image is Data && image.flag('imageOnly')) {
+        result[row['record']['id'] as String] = image;
+      }
+    }
+  }
+  return result;
+}
+
+// Previously saved jackets have no provenance. Treat them as user choices.
+String? jacketFile(Data book, String preference) {
+  if (book['cover'] == null) return null;
+  final main = book.str('coverSource'), id = book.str('id');
+  if (main != 'book' && main != 'folder') return '$id.cover';
+  if (preference == 'illustrated') return null;
+  if (main != preference &&
+      book.flag(preference == 'book' ? 'hasBookCover' : 'hasFolderCover')) {
+    return preference == 'book' ? '$id.book.cover' : '$id.folder.cover';
+  }
+  return '$id.cover';
+}
+
+Future<Data> _epubMetadata(String file, String target) => Isolate.run(
+  () => withZip(file, (archive) => EpubPackage(archive).metadata(target)),
+);
 
 class Store {
   Store(this.root);
@@ -169,6 +266,7 @@ extension Catalog on NativeSession {
           await platform('getAlignmentPack') != true) {
         prefs.remove('compactAlignment');
       }
+      await syncScreenAwake();
       await refreshPalette();
       for (final entry in <String, dynamic>{
         'formats': formats.toList(),
@@ -214,6 +312,9 @@ extension Catalog on NativeSession {
         .rows('books')
         .where((b) => !hidden.contains(b['sourceId']))
         .toList();
+    matchedJackets = existingJackets(entries);
+    final matched = matchedJackets.values.toSet();
+    if (!prefs.flag('showCoverImages')) entries.removeWhere(matched.contains);
     final tree = <String, Data>{};
     for (final f in store.index.rows('folders')) {
       tree[f.str('id')] = {...f, 'sourceId': f['id'], 'name': f['path']};
@@ -267,16 +368,26 @@ extension Catalog on NativeSession {
               .integer('opened', b.integer('created'))
               .compareTo(a.integer('opened', a.integer('created'))),
         'added' => b.integer('created').compareTo(a.integer('created')),
+        'added-asc' => a.integer('created').compareTo(b.integer('created')),
         'author' => natural(a.str('author'), b.str('author')),
-        'pages' => b.integer('pages').compareTo(a.integer('pages')),
+        'author-desc' => natural(b.str('author'), a.str('author')),
+        'pages' || 'pages-asc' => _comparePages(
+          a.integer('pages'),
+          b.integer('pages'),
+          prefs['sort'] == 'pages-asc',
+        ),
         'title-desc' => natural(b.str('title'), a.str('title')),
         _ => 0,
       };
       return order != 0 ? order : natural(a.str('title'), b.str('title'));
     });
-    byId = {for (final b in entries) b.str('id'): b};
+    byId = {
+      for (final b in matched) b.str('id'): b,
+      for (final b in entries) b.str('id'): b,
+    };
     library = {
       'books': entries,
+      'matchedImages': matched.length,
       'folders': tree.values.toList(),
       'sorts': sorts,
       'tags': store.index['tags'],
@@ -320,25 +431,105 @@ extension Catalog on NativeSession {
     return [for (final item in items ?? []) Map<String, dynamic>.from(item)];
   }
 
-  Future<void> _addFolderCover(Data book, Data row) async {
-    final art = row['folderCover'];
-    if (art is! Data || book['cover'] != null) return;
-    final id = book.str('id');
-    final target = store.file('$id.cover');
-    final stage = store.file('$id.folderCover');
+  // Originals stay in their source folders. Cache the two possible jackets
+  // separately so switching presentation never rewrites a book or its data.
+  Future<void> _addArtwork(Data book, Data row, {bool fresh = false}) async {
+    final sidecar = row['folderCover'];
+    if (sidecar is Data) book['jacketRelative'] = sidecar['relative'];
+    bool locked() =>
+        book['cover'] != null &&
+        !const ['folder', 'book'].contains(book['coverSource']);
+    if (locked()) return;
+    if (sidecar is Data) {
+      await _saveJacket(book, 'folder', (stage) async {
+        // Decode at shelf resolution. A failed decode leaves the book's own
+        // artwork eligible, even if the provider reported a bogus file size.
+        final bytes = await platform('imageThumbnail', {'src': sidecar['uri']});
+        if (bytes is Uint8List && bytes.isNotEmpty)
+          await stage.writeAsBytes(bytes);
+      });
+    }
+    if (book.flag('imageOnly') ||
+        !const ['pdf', 'epub', 'manga'].contains(book['kind']))
+      return;
+    await _saveJacket(book, 'book', (stage) async {
+      final src = await source(book);
+      if (book['kind'] == 'pdf' || book.flag('loose')) {
+        final data = await platform(
+          book.flag('loose') ? 'imageThumbnail' : 'pdfThumbnail',
+          {'src': src},
+        );
+        if (data is Uint8List && data.isNotEmpty)
+          await stage.writeAsBytes(data);
+        return;
+      }
+      final linked = src.startsWith('content://');
+      if (linked && row.integer('size') > 64 << 20) return;
+      File? temporary;
+      try {
+        if (linked) {
+          final tmp = await platform('cacheJacketSource', {'src': src});
+          if (tmp is! String ||
+              !path.basename(tmp).startsWith('reader-jacket-'))
+            return;
+          temporary = File(tmp);
+        }
+        final file = temporary?.path ?? store.file(src).path;
+        if (book['kind'] == 'epub') {
+          final metadata = await _epubMetadata(file, stage.path);
+          if (fresh) {
+            metadata.remove('cover');
+            book.addAll(metadata);
+          }
+        } else {
+          final page = (await archivePages(file)).firstOrNull?.image;
+          if (page != null) {
+            final bytes = await archiveImage(file, page);
+            if (bytes.length <= 4 << 20) await stage.writeAsBytes(bytes);
+          }
+        }
+      } finally {
+        if (temporary != null && await temporary.exists())
+          await temporary.delete();
+      }
+    });
+  }
+
+  Future<void> _saveJacket(
+    Data book,
+    String origin,
+    Future<void> Function(File) produce,
+  ) async {
+    final flag = origin == 'book' ? 'hasBookCover' : 'hasFolderCover';
+    if (book.flag(flag)) return;
+    final id = book.str('id'), version = book['cover'];
+    final name = version == null ? '$id.cover' : '$id.$origin.cover';
+    final target = store.file(name);
+    final stage = store.file('$id.${uniqueId()}.jacketPart');
     try {
       if (await target.exists()) return;
-      await platform('copy', {'src': art['uri'], 'id': '$id.folderCover'});
-      if (await stage.length() == 0 ||
-          book['cover'] != null ||
-          await target.exists())
+      await produce(stage);
+      if (!await stage.exists() ||
+          await stage.length() == 0 ||
+          await target.exists() ||
+          book['cover'] != version)
         return;
       await stage.rename(target.path);
-      book['cover'] = 1;
-    } on Exception {
-      // A broken sidecar must not prevent the book itself from importing.
+      if (version == null) {
+        book['cover'] = 1;
+        book['coverSource'] = origin;
+      }
+      book[flag] = true;
+    } catch (e) {
+      // Artwork is optional. Some malformed archives also throw RangeError
+      // or TypeError when inspecting the first page.
+      debugPrint('Could not read $origin artwork (${e.runtimeType})');
     } finally {
-      if (await stage.exists()) await stage.delete();
+      try {
+        if (await stage.exists()) await stage.delete();
+      } on FileSystemException {
+        // A provider or the OS may have removed the temporary file already.
+      }
     }
   }
 
@@ -421,7 +612,7 @@ extension Catalog on NativeSession {
           item['group'] == null ? [] : 'images',
         ]);
         if (folder != null && seen.containsKey(key)) {
-          await _addFolderCover(seen[key]!, item);
+          await _addArtwork(seen[key]!, item);
           continue;
         }
         final kind = fileKind(name);
@@ -490,18 +681,7 @@ extension Catalog on NativeSession {
             store.index.items('books').addAll(children);
             added += children.length;
           } else {
-            if (kind == 'epub' && b['uri'] == null) {
-              final file = store.file('$uid.0').path,
-                  cover = store.file('$uid.cover').path;
-              try {
-                b.addAll(
-                  await Isolate.run(
-                    () => withZip(file, (z) => EpubPackage(z).metadata(cover)),
-                  ),
-                );
-              } catch (_) {}
-            }
-            await _addFolderCover(b, item);
+            await _addArtwork(b, item, fresh: true);
             store.index.items('books').add(b);
             added++;
           }
@@ -581,14 +761,29 @@ extension Catalog on NativeSession {
       case 'changeCover':
         final file = (await pick('image/*')).firstOrNull;
         if (file == null) return;
-        await platform('copy', {'src': file['uri'], 'id': '$id.newCover'});
-        await store.file('$id.newCover').rename(store.file('$id.cover').path);
+        final stagingName = '$id.${uniqueId()}.newCover';
+        final pendingCover = store.file(stagingName);
+        try {
+          await platform('copy', {'src': file['uri'], 'id': stagingName});
+          if (!await _requestConfirmation(
+            'Replace cover?',
+            b!.str('title'),
+            'Replace cover',
+            preview: pendingCover.path,
+          ))
+            return;
+          if (byId[id] != b) return;
+          await pendingCover.rename(store.file('$id.cover').path);
+        } finally {
+          if (await pendingCover.exists()) await pendingCover.delete();
+        }
         await ResizeImage.resizeIfNeeded(
           216,
           null,
           FileImage(store.file('$id.cover')),
         ).evict();
-        b!['cover'] = b.integer('cover') + 1;
+        b['coverSource'] = 'manual';
+        b['cover'] = b.integer('cover') + 1;
       case 'link':
         if (b == null || b['kind'] != 'audio' || b['link'] == value) return;
         if (value != null && (byId[value] == null || !canNarrate(byId[value]!)))
@@ -613,15 +808,22 @@ extension Catalog on NativeSession {
             await open(b);
           }
         }
+      case 'unhide':
+        if (b == null) return;
+        b.remove('readingHidden');
+        if (store.index['last'] == null && recent.firstOrNull == b)
+          store.index['last'] = id;
       case 'hide':
         b!['readingHidden'] = true;
         if (store.index['last'] == id) store.index.remove('last');
       case 'reset':
         if (b == null ||
             !await confirmAction(
-              'Clear position?',
-              'Bookmarks, annotations and timings will stay in this book.',
-              'Clear',
+              b['kind'] == 'audio'
+                  ? 'Reset listening position?'
+                  : 'Reset reading position?',
+              '${b.str('title')} · ${_formatOf(b)} · ${_positionOf(b)}\n\nThis title will reopen at the beginning. Bookmarks, annotations and timings stay in place.',
+              'Reset position',
             ))
           return;
         b.remove('displayPosition');
@@ -631,10 +833,9 @@ extension Catalog on NativeSession {
       case 'remove':
         if (b == null ||
             !await confirmAction(
-              'Remove from library?',
-              b.str('title') +
-                  ' and its local notes and edits will be removed.',
-              'Remove book',
+              'Remove ${b.str('title')}?',
+              '${_formatOf(b)} · ${b.str('filename')}\n\nThis removes the library entry, local notes and edits. ${_linkedSource(b) ? 'The original file stays in place.' : 'The private copy in this app will be deleted.'}',
+              'Remove item',
             ))
           return;
         if (sound == b) media('stop');

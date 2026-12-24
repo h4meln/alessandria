@@ -1,8 +1,14 @@
 # Alessandria on Android
 
+## Open the main menu
+
+Swipe up from the bottom edge to reveal Android’s Back, Home and Recents buttons. They hide again automatically. The status bar stays visible outside the page reader. Android can also show the buttons while the keyboard is open.
+
+Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
+
 ## Add a book or audiobook
 
-Choose **Add books**. A connected folder lets Alessandria open books in place. Keep the originals in that folder and keep its Android permission. **Settings → Data and storage** controls whether new folder imports are copied. For files picked individually, enable **Link individual files** to keep their originals in place too. Archives and image sets can require local copies.
+On the welcome screen choose **Add books**. Once you have books, use **lighthouse → Add**. A connected folder lets Alessandria open books in place. Keep the originals in that folder and keep its Android permission. **Settings → Data and storage** controls whether new folder imports are copied. For files picked individually, enable **Link individual files** to keep their originals in place too. Archives and image sets can require local copies.
 
 Open a title to read. Tap the left or right edge, or swipe, to turn a page. Manga can reverse the direction. Tap the middle for controls. Use the text icon for size, line spacing and margins. **Auto** uses the reading font in **Settings → Customize**. Tap a footnote reference to open the note. For annotations, each drawing tool remembers its own size.
 
@@ -12,9 +18,54 @@ The page appearance sliders preview both side and vertical margins. On very narr
 
 For older EPUBs the reader looks for the same text around each saved position before changing layout. An ambiguous annotation or an edited section that changed can keep the earlier layout active. Keep the existing library and its annotations.
 
+## Choose the cover source
+
+Open **Manage library → Book covers**. Choose **Folder** to prefer a matching image in the connected folder, **Book file** to prefer embedded art or a first page, or **Illustrated** to use Alessandria’s artwork. Folder and Book file can fall back to each other. Covers you set by hand and older saved covers stay in place.
+
+Alessandria pairs matching single images already in a connected library when it opens. The image keeps its own history and annotations. Rescan the folder for new files. For example, `01 - Dune.epub` can use `Copertine/Dune (cover).jpg`. When several titles share a directory, give each image the name of its book. A generic `cover.jpg` works when the folder has only one distinct title. The app leaves ambiguous pictures separate. **Show matched images as titles** brings back previously imported pictures that were recognized as covers.
+
+## Personalize screens
+
+**Settings → Keep screen on** keeps the display awake while Alessandria is in the foreground. This uses more battery. Turn the switch off to follow the normal display timeout.
+
+Open **Settings → Customize → Personalize screens**. Choose a screen, then choose one or two shortcuts. To replace a shortcut, unselect one of the two first. Choosing a layout in **Compare layouts** immediately changes that screen. Choose the previous layout to switch back. **Reset this screen** leaves the other screens alone. **App theme** controls the palette throughout Alessandria. **Plain paper** and **Compact** adjust the current screen.
+
+Font selections and ink swatches take effect on tap. Card corners update as you drag and save on release. For a custom color, enter a complete six-digit hexadecimal value. A partial entry leaves the last valid choice in place. Notes and edits to a book still have an explicit save action.
+
+In a book, open **Appearance → Reader illustrations → Dune**. Alessandria looks for headings and chapter destinations in the book’s contents. It can recognize two-line openings such as “Parte prima” followed by the title. The illustration shows the number above the title at the upper right. For example, “Parte prima” appears as “PARTE I”. Search and narration still use the printed wording. Continuation pages stay clear.
+
+When the book has recognized headings, **Check chapter openings** lets you preview each one with the landscape button and turn individual illustrations off. **Only confirmed headings** filters out suggestions based on wording alone. These choices apply to this book immediately. A small viewport, a two-page spread or older freehand marks can suppress artwork to protect the page layout. Fixed PDF and comic pages keep their original art.
+
+## Draw on a page
+
+Open **Settings → Customize → Personalize screens → Drawing** to choose **Pencil case**, **Margin rail**, **Split controls** or **Thumb fan**. Choose your two favorite tools and turn **Realistic tools** on or off. The rail and fan have a left-handed option.
+
+The tools float over the page. Opening the case or switching layouts keeps the page in place. While drawing, tap the current tool or its name to change the stroke width, color or layout. The pencil case also has five quick colors. Each instrument remembers its own width and ink. The eraser affects only drawn ink. Undo and redo work on the current page or spread.
+
+Use the down arrow to hide the controls and uncover the page. Tap the tool name to bring them back. The checkmark returns to reading. Marks are saved as you draw.
+
 ## Listen and read
 
-Tap the scalloped **Play** button to resume from the library, mini-player or reader. Playback starts as soon as the player is ready. The brief animation shows that the tap registered. You can tap again to pause while it animates. Android's reduced-motion setting skips the animation.
+Book details groups your pinned reading tool with **Read** or **Continue**. When one recording is linked, **Listen** opens it directly. With multiple recordings, choose one from the linked titles.
+
+**Listen** opens the player. **Read along** opens the linked book. Use **Last opened** to return to a paused recording or its linked book. The same card holds the play, pause and stop controls. If the transcript was showing in the player for this recording, it opens again.
+
+Tap the cover or its expand icon to switch between the large cover and listening tools. Tap the current transcript line to read the surrounding lines. In landscape on wide screens, playback controls sit alongside the book.
+
+In the expanded linked reader, drag the full-width track to preview the word at a position when timing data is available. Release to seek. A dotted underline marks estimated timings. Tap elapsed time for fine adjustments. Tap the end time to see how much listening time remains at the selected speed.
+
+Open **Jumps** in the linked reader or the audio player. You can also use **Audiobook tools → Choose jumps**. When you have no saved preference, the default is **15 s** and **Phrase**. Select up to two time steps and two text steps. The choice takes effect immediately.
+
+| Selection | Controls around Play |
+| --- | --- |
+| One step | Back and forward. **Compact mode** gives you a shorter row. |
+| Two steps | One button per step on both sides. |
+| Word, Phrase and 15 s | Six targets. The inner buttons have 15 s above Word. The outside buttons move by Phrase. |
+| Word, Phrase, 15 s and 1 min | Four buttons split horizontally into eight targets. Times are on top. Text steps are below. |
+
+On narrow screens with enlarged text, the targets can form columns to keep labels readable. Compact mode remains available throughout and takes effect again when you return to one step. **Start folded** controls how the bar opens. The standalone player uses time steps and can jump between transcript lines when available. Word and page jumps need the linked text.
+
+The player and expanded reader use a centered **Play** button. The illustrated transcript and folded reader use a scalloped button. Turning off **Follow narration** keeps the displayed lines in place. Turn it back on to follow the current line. Playback starts as soon as the player is ready. The brief animation shows that the tap registered. You can tap again to pause while it animates. Android's reduced-motion setting skips the animation.
 
 In book details choose **Link an audiobook**, or choose **Link an ebook** from the recording. Both views show the same connection. Double-tap a word to seek and play. The solid highlight uses recognized, imported or corrected timing. A lighter highlight with a dotted underline is an estimate. Different editions and omitted passages can cause drift. Manually turning a page suspends following. Double-tap a word to start following again.
 

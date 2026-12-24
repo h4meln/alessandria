@@ -5,6 +5,9 @@ class NativeSession extends Session with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
   }
   late Store store;
+  // A derived view over existing image records. Never rewrite a book to
+  // point at an image, or discard the image's own history and notes.
+  Map<String, Data> matchedJackets = {};
   late final Speech speech = Speech(this);
   late final LocalRepairs repairs = LocalRepairs(this);
   String? startupError, importJob;
@@ -16,6 +19,9 @@ class NativeSession extends Session with WidgetsBindingObserver {
   int generation = 0, serial = 0;
   ReaderDocument? doc;
   Narration? timing;
+  ReadingMap? _map;
+  (int, int)? repeatRange;
+  final readerPanelHeight = ValueNotifier<double>(0);
   final highlight = ValueNotifier<int>(-1);
   final paintRevision = ValueNotifier<int>(0);
   final elapsed = Stopwatch();
@@ -44,7 +50,14 @@ class NativeSession extends Session with WidgetsBindingObserver {
       channel.invokeMethod(op, args);
   void announce() => notifyListeners();
   void notice(String message) => onPrompt?.call('notice', {'value': message});
-  Future<bool> confirmAction(String title, String message, String action) {
+  Future<bool> confirmAction(String title, String message, String action) =>
+      _requestConfirmation(title, message, action);
+  Future<bool> _requestConfirmation(
+    String title,
+    String message,
+    String action, {
+    String? preview,
+  }) {
     final key = uniqueId(), reply = Completer<bool>();
     confirms[key] = reply;
     onPrompt?.call('confirm', {
@@ -52,6 +65,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       'message': message,
       'action': action,
       'key': key,
+      if (preview != null) 'preview': preview,
     });
     return reply.future;
   }
@@ -103,11 +117,24 @@ class NativeSession extends Session with WidgetsBindingObserver {
       prefs.remove('updatedAt');
     }
     prefs[key] = value;
+    if (key == 'keepScreenOn') unawaited(syncScreenAwake());
     if (key == 'compactAlignment') {
       repairs.reset();
       if (linked) unawaited(align());
     }
     changed();
+  }
+
+  // A window flag belongs to the foreground activity, never the system timeout.
+  Future<void> syncScreenAwake() async {
+    if (!Platform.isAndroid || disposed) return;
+    try {
+      await platform('keepScreenOn', {'enabled': prefs.flag('keepScreenOn')});
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      if (!disposed) notice('Could not keep the screen on.');
+    }
   }
 
   Future<void> refreshPalette() async {
@@ -223,11 +250,13 @@ class NativeSession extends Session with WidgetsBindingObserver {
     // Keep an in-flight check alive until the reader actually leaves view.
     if (lifecycle == AppLifecycleState.inactive) return;
     visible = lifecycle == AppLifecycleState.resumed;
+    if (!visible) repeatRange = null;
     if (!visible && repairs.checking) {
       repairs.cancelCheck();
       pinned = -1;
     }
     if (visible && ready) {
+      unawaited(syncScreenAwake());
       unawaited(refreshPalette());
       final retry = requestedPermission;
       requestedPermission = false;
@@ -260,6 +289,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     doc?.dispose();
     highlight.dispose();
     paintRevision.dispose();
+    readerPanelHeight.dispose();
     super.dispose();
   }
 
@@ -403,6 +433,16 @@ class NativeSession extends Session with WidgetsBindingObserver {
         : (elapsed.elapsedMilliseconds.clamp(0, 320) *
                   audio.value.number('rate', 1))
               .round();
+    final repeat = repeatRange;
+    if (repeat != null &&
+        visible &&
+        !audio.value.flag('paused') &&
+        !audio.value.flag('seeking') &&
+        !repairs.checking &&
+        sample + extra >= repeat.$2) {
+      unawaited(media('seek', repeat.$1, false, true));
+      return;
+    }
     final i = track.following(
       sample + extra,
       selected: pinned,
@@ -449,6 +489,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       if (page != reader['page'] &&
           !(reader['layout'] == 'spread' &&
               reader.integer('page') + 1 == page)) {
+        if (reader.str('tool', 'read') != 'read') return;
         if (_pointerWindow.isRunning &&
             _pointerWindow.elapsed < kDoubleTapTimeout)
           return;
@@ -462,6 +503,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     String action, [
     num value = 0,
     bool bufferWord = false,
+    bool repeating = false,
   ]) async {
     if (sound == null) return;
     final wasPlaying = !audio.value.flag('paused');
@@ -475,6 +517,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       'play',
       'toggle',
     ].contains(action)) {
+      if (!repeating) repeatRange = null;
       repairs.cancelCheck();
       if (action != 'word') pinned = -1;
     }
@@ -482,6 +525,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
         action == 'toggle' && audio.value.flag('paused')) {
       if (!following && action != 'word') highlight.value = -1;
       following = true;
+      if (linked) current?.remove('browsingAudioId');
     }
     final index = timing;
     final start = action == 'play' || action == 'toggle' && !wasPlaying;
@@ -497,6 +541,23 @@ class NativeSession extends Session with WidgetsBindingObserver {
       sample = value.round();
       elapsed.reset();
       sound!['time'] = sample / 1000;
+      // Rewind only on an explicit audio seek. Opening a book whose
+      // recording has never played must preserve the saved reading page.
+      if (action == 'seek' &&
+          linked &&
+          current != null &&
+          (sample == 0 || readingMap?.opening(sample) != null)) {
+        _pointerWindow.stop();
+        highlight.value = -1;
+        doc?.requestedPage = null;
+        if (reader.integer('page') != 0 ||
+            current!.integer('pageOffset') != 0 ||
+            current!.integer('page') != 0) {
+          jump(0, position: 0, automatic: true);
+        } else {
+          announce();
+        }
+      }
       audioInfo({'seeking': true, if (action == 'word') 'paused': bufferWord});
       animate();
     }
@@ -520,7 +581,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     }
   }
 
-  void seekWord(int section, int position) {
+  void seekWord(int section, int position, {bool hideControls = true}) {
     final track = timing;
     if (track == null || !linked) return;
     final i = track.word(section, position);
@@ -529,11 +590,11 @@ class NativeSession extends Session with WidgetsBindingObserver {
     selection = null;
     pinned = i;
     pinnedAt = track.times[i];
-    highlight.value = i;
+    showWord(track, i);
     final wait = repairs.needsCheck(track, i);
     media('word', track.times[i], wait);
     repairs.beginCheck(track, i, buffered: wait);
-    if (reader.flag('chrome')) {
+    if (hideControls && reader.flag('chrome')) {
       reader['chrome'] = false;
       announce();
     }
@@ -635,6 +696,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
       repairs.restore(index);
       final previous = timing;
       timing = index;
+      if (repeatRange != null)
+        repeatRange = readingMap?.loop(index.at(repeatRange!.$1));
       repairs.reconcile(index, completed, previous: previous);
       if (opening != null) readingOpening = false;
       if (!audio.value.flag('seeking')) {
@@ -653,6 +716,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
         }
       }
       paintRevision.value++;
+      audioInfo();
       animate();
     } catch (e) {
       if (token == generation) notice('Could not align this recording. $e');
@@ -665,12 +729,13 @@ class NativeSession extends Session with WidgetsBindingObserver {
     }
   }
 
-  Future<void> open(Data selected) async {
+  Future<void> open(Data selected, {bool audioOnly = false}) async {
     final token = ++generation;
     final a = selected['kind'] == 'audio'
         ? selected
         : recordingsFor(this, selected).firstOrNull;
-    final b = byId[selected['link']] ?? selected;
+    // An explicit player launch must not detach the paired ebook or update its page.
+    final b = audioOnly ? selected : byId[selected['link']] ?? selected;
     cancelUpdate();
     final linkedBook = a != null && b != a;
     clearDocument();
@@ -693,6 +758,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
       state = details;
       current = b;
       if (a != null) {
+        playerRecording = linkedBook ? null : a.str('id');
+        if (sound?['id'] != a['id']) transcriptRecording = null;
         sound = a;
         soundState = narration!;
         serial = 0;
@@ -746,8 +813,9 @@ class NativeSession extends Session with WidgetsBindingObserver {
       if (linkedBook) {
         following =
             !audio.value.flag('paused') ||
-            sample > 0 ||
-            (b.integer('page') == 0 && b.integer('pageOffset') == 0);
+            b['browsingAudioId'] != a['id'] &&
+                (sample > 0 ||
+                    (b.integer('page') == 0 && b.integer('pageOffset') == 0));
         if (b['kind'] == 'epub' &&
             sample < 90000 &&
             !a.flag('transcriptComplete') &&
@@ -777,6 +845,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
   }
 
   void clearDocument() {
+    _redoStrokes.clear();
     repairs.reset();
     _pointerWindow.stop();
     openingPauses = null;
@@ -789,6 +858,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
     doc?.dispose();
     doc = null;
     timing = null;
+    _map = null;
+    repeatRange = null;
     current = null;
     state = {};
     selection = null;
@@ -796,6 +867,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
   }
 
   void close() {
+    _pendingTool = null;
     generation++;
     clearDocument();
     reader = {};
@@ -816,6 +888,66 @@ class NativeSession extends Session with WidgetsBindingObserver {
           parts.length == 1 ? 0 : int.tryParse(parts.last) ?? 0,
         ) ??
         n;
+  }
+
+  // A stored section can span many leaves. Undo only a mark visible on
+  // the current page or spread and restore it at the same paint depth.
+  final _redoStrokes = <({int section, int index, Data stroke})>[];
+  ({int section, int index, Data stroke})? get lastVisibleStroke {
+    final d = doc;
+    if (d == null || d.pages.isEmpty) return null;
+    final page = reader.integer('page').clamp(0, d.pages.length - 1);
+    final last = math.min(
+      d.pages.length - 1,
+      page + (reader['layout'] == 'spread' ? 1 : 0),
+    );
+    ({int section, int index, Data stroke})? best;
+    final visited = <int>{};
+    for (int i = page; i <= last; i++) {
+      final section = d.pages[i].section;
+      if (!visited.add(section)) continue;
+      final rows = state['ink']?['$section'] as List?;
+      if (rows == null) continue;
+      for (int j = rows.length - 1; j >= 0; j--) {
+        final row = rows[j] as Data;
+        final anchor = row.items('ranges').firstOrNull;
+        final offset = anchor is List && anchor.isNotEmpty
+            ? anchor.first as int
+            : row.integer('anchor');
+        final leaf = d.pageAt(section, offset);
+        if (leaf < page || leaf > last) continue;
+        if (best == null ||
+            row.integer('drawnAt') >= best.stroke.integer('drawnAt')) {
+          best = (section: section, index: j, stroke: row);
+        }
+        break;
+      }
+    }
+    return best;
+  }
+
+  bool get canRedoInk => _redoStrokes.isNotEmpty;
+  void completeStroke() {
+    _redoStrokes.clear();
+    announce();
+    unawaited(persist());
+  }
+
+  Future<void> _editStroke(bool redo) async {
+    if (redo) {
+      if (_redoStrokes.isEmpty) return;
+      final entry = _redoStrokes.removeLast();
+      final rows = state['ink']['${entry.section}'] as List;
+      rows.insert(math.min(rows.length, entry.index), entry.stroke);
+    } else {
+      final entry = lastVisibleStroke;
+      if (entry == null) return;
+      (state['ink']['${entry.section}'] as List).removeAt(entry.index);
+      _redoStrokes.add(entry);
+    }
+    paintRevision.value++;
+    announce();
+    await persist();
   }
 
   Timer? inkSave;
@@ -844,7 +976,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     }
     final target = from + (forward ? step : -step);
     if (target >= (d?.pages.length ?? reader.integer('count'))) return;
-    jump(target, backwards: !forward);
+    jump(target, backwards: !forward, browsing: true);
   }
 
   void jump(
@@ -853,6 +985,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     bool? backwards,
     bool automatic = false,
     bool silent = false,
+    bool browsing = false,
   }) {
     final d = doc;
     if (d == null || d.pages.isEmpty) return;
@@ -861,14 +994,18 @@ class NativeSession extends Session with WidgetsBindingObserver {
       position,
       previous: backwards ?? page < reader.integer('page'),
     );
+    if (i != reader.integer('page')) _redoStrokes.clear();
     if (reader['layout'] == 'spread' && i + 1 < d.pages.length) {
       // Resolve both leaves before drawing or turning by two pages.
       d.resolve(i + 1, null);
     }
     if (!automatic) {
-      // Browsing another page removes the playing word from view. Stop
-      // its clock too. A subsequent double tap owns a newer command serial.
-      if (linked && following && !audio.value.flag('paused')) {
+      // Explicit page turns can leave the audio running independently.
+      // A pending alignment or a provisional page still needs a stable pause.
+      final listen =
+          browsing && !d.measuring && !repairs.checking && readingMap != null;
+      repeatRange = null;
+      if (linked && following && !listen && !audio.value.flag('paused')) {
         serial++;
         audioInfo({'paused': true, 'starting': false});
         animate();
@@ -878,6 +1015,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       repairs.cancelCheck();
       pinned = -1;
       following = false;
+      if (linked) current!['browsingAudioId'] = sound!['id'];
       highlight.value = -1;
       selection = null;
     }
@@ -886,6 +1024,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
         (current!['page'] != p.section ||
             current!['pageOffset'] != (position ?? p.start))) {
       current!.remove('displayPosition');
+      reader.remove('displayPosition');
     }
     current!.addAll({
       'page': p.section,
@@ -944,13 +1083,17 @@ class NativeSession extends Session with WidgetsBindingObserver {
         final target = byId[id];
         if (target == null || target['kind'] != 'audio') return;
         final request = generation + 1;
-        await open(target);
+        await open(target, audioOnly: true);
         if (request == generation &&
             sound == target &&
             reader.flag('ready') &&
             audio.value.flag('paused')) {
           await media('play');
         }
+      case 'player':
+        final recording = byId[id];
+        if (recording != null && recording['kind'] == 'audio')
+          await open(recording, audioOnly: true);
       case 'open':
         await open(byId[id]!);
       case 'close':
@@ -1003,6 +1146,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
           audioInfo({'revision': audio.value.integer('revision') + 1});
         };
         onPrompt?.call('edit', {
+          'segment': true,
           'value': soundState['edits'][key] ?? segments[value]['text'],
         });
       case 'editPage':
@@ -1083,11 +1227,16 @@ class NativeSession extends Session with WidgetsBindingObserver {
         await store.save();
       case 'tool':
         reader['tool'] = value;
-        reader['width'] = prefs.number('width_$value', 4);
-        reader['color'] = prefs.str(
-          'color_$value',
-          value == 'marker' ? '#ffcd42' : '#b64f34',
-        );
+        if (value != 'read') {
+          reader['width'] = prefs.number(
+            'width_$value',
+            _inkDefaultWidth(value),
+          );
+          reader['color'] = prefs.str('color_$value', _inkDefaultColor(value));
+          prefs['lastInkTool'] = value;
+        } else {
+          reader['chrome'] = true;
+        }
         announce();
       case 'ink':
         final changes = Map<String, dynamic>.from(value);
@@ -1100,13 +1249,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
         inkSave?.cancel();
         inkSave = Timer(const Duration(milliseconds: 200), store.save);
       case 'undo':
-        final n = doc!.pages[reader.integer('page')].section;
-        final strokes = state['ink']['$n'] as List?;
-        if (strokes != null && strokes.isNotEmpty) {
-          strokes.removeLast();
-          paintRevision.value++;
-          await persist();
-        }
+      case 'redo':
+        await _editStroke(op == 'redo');
       case 'marks':
         return (state['marks'] as Data).keys.map(markPage).toList()..sort();
       case 'bookmark':
@@ -1143,6 +1287,20 @@ class NativeSession extends Session with WidgetsBindingObserver {
           reader[id!] = value;
           announce();
         }
+      case 'resetAppearance':
+        if (b == null) return;
+        for (final key in [
+          'readingFont',
+          'readingSize',
+          'readingLeading',
+          'readingMarginX',
+          'readingMarginY',
+        ]) {
+          b.remove(key);
+          reader.remove(key);
+        }
+        announce();
+        await store.save();
       case 'appearance':
         final key = switch (id) {
           'line-spacing' => 'readingLeading',
@@ -1192,15 +1350,33 @@ class NativeSession extends Session with WidgetsBindingObserver {
           return;
         final match = text.substring(start, end);
         if (ink && query.isNotEmpty && !pattern.hasMatch(match)) return;
+        // Context is for display only. Keep the exact match and original
+        // section offsets for navigation, editing and highlighting.
+        int left = math.max(0, start - 28),
+            right = math.min(text.length, end + 32);
+        if (left > 0) {
+          final boundary = text.substring(left, start).indexOf(RegExp(r'\s'));
+          if (boundary >= 0) left += boundary + 1;
+          if (left < start && text.codeUnitAt(left) & 0xfc00 == 0xdc00) left++;
+        }
+        if (right < text.length) {
+          final boundary = text
+              .substring(end, right)
+              .lastIndexOf(RegExp(r'\s'));
+          if (boundary >= 0) right = end + boundary;
+          if (right > end && text.codeUnitAt(right - 1) & 0xfc00 == 0xd800)
+            right--;
+        }
         hits.add({
           'page': i,
           'displayPage': d.pageAt(i, start),
           if (ink) 'color': markerHex(color),
           'start': start,
           'end': end,
-          'before': text.substring(math.max(0, start - 28), start),
+          'before': (left > 0 ? '…' : '') + text.substring(left, start),
           'match': match,
-          'after': text.substring(end, math.min(text.length, end + 32)),
+          'after':
+              text.substring(end, right) + (right < text.length ? '…' : ''),
         });
       }
 

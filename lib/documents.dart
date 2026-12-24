@@ -114,6 +114,181 @@ Map<String, String> _typeRules(String css) {
   return values;
 }
 
+// Text stays untouched. Ranges refer to the same UTF-16 offsets used by
+// bookmarks, text selection and the audio clock.
+class ChapterOpening {
+  const ChapterOpening(this.start, this.end, {required this.confirmed});
+  final int start, end;
+  final bool confirmed;
+}
+
+// Only a display label is normalized. Keep exact source boundaries even
+// when an ordinal contracts, as in "PARTE PRIMA" -> "PARTE I".
+const _labelWords =
+    r'^((?:parte|libro|sezione|capitolo|part|book|chapter|section|chapitre|partie|livre|kapitel|teil|capítulo|sección|livro|hoofdstuk|глава|часть)[^\S\r\n]+'
+    r'(?:\d{1,4}[º°ª]?|[ivxlcdm]{1,9}|prim[oa]|second[oa]|terz[ao]|quart[oa]|quint[ao]|sest[ao]|settim[oa]|ottav[oa]|non[ao]|decim[oa]|one|two|three|four|five|six|seven|eight|nine|ten))';
+final _partLabel = RegExp(
+  _labelWords + r'(?:\s*(?:[.:–—-]|\r?\n)\s*|$)',
+  caseSensitive: false,
+  unicode: true,
+);
+// An inline prefix without punctuation is only split inside a heading
+// that is already known. Do not use this expression to classify prose.
+final _inlineLabel = RegExp(
+  _labelWords + r'[^\S\r\n]+(?=\S)',
+  caseSensitive: false,
+  unicode: true,
+);
+final _bareNumber = RegExp(
+  r'^(\d{1,4}|[IVXLCDM]{1,9})(?:[ \t]*[.)—–:-]\s+|\s*\n\s*)',
+);
+typedef ChapterCaption = ({
+  String label,
+  String title,
+  int labelEnd,
+  int titleStart,
+});
+ChapterCaption chapterCaption(String text) {
+  final m =
+      _partLabel.firstMatch(text) ??
+      _bareNumber.firstMatch(text) ??
+      _inlineLabel.firstMatch(text);
+  if (m == null) return (label: '', title: text, labelEnd: 0, titleStart: 0);
+  final original = m[1]!;
+  var label = original.toUpperCase();
+  const ordinal = {
+    'PRIMA': 'I',
+    'SECONDA': 'II',
+    'TERZA': 'III',
+    'QUARTA': 'IV',
+    'QUINTA': 'V',
+    'SESTA': 'VI',
+    'SETTIMA': 'VII',
+    'OTTAVA': 'VIII',
+    'NONA': 'IX',
+    'DECIMA': 'X',
+  };
+  final parts = label.split(RegExp(r'\s+'));
+  if (parts.first == 'PARTE' &&
+      parts.length == 2 &&
+      ordinal.containsKey(parts.last)) {
+    label = 'PARTE ' + ordinal[parts.last]!;
+  }
+  if (m.end == text.length)
+    return (label: '', title: label, labelEnd: 0, titleStart: 0);
+  return (
+    label: label,
+    title: text.substring(m.end),
+    labelEnd: original.length,
+    titleStart: m.end,
+  );
+}
+
+final _frontHeading = RegExp(
+  r'^(?:indice|sommario|contents|table of contents|copertina|cover|copyright|frontespizio|title page|note|notes|appendice|appendici|appendix|appendices|annessi|glossario|glossary|bibliografia|ringraziamenti)(?:\s|$)',
+  caseSensitive: false,
+);
+
+void _findOpenings(List<Section> sections) {
+  // Look past storage breaks for evidence of body text. Never label every
+  // split file or every paragraph that happens to begin a page.
+  final rows =
+      <({Section section, BookParagraph p, String text, Json style})>[];
+  for (final section in sections) {
+    var j = 0;
+    for (final p in section.paragraphs) {
+      while (j < section.styles.length &&
+          (section.styles[j]['end'] as int) <= p.start) {
+        j++;
+      }
+      final first =
+          j < section.styles.length && section.styles[j]['start'] == p.start
+          ? section.styles[j]
+          : <String, dynamic>{};
+      rows.add((
+        section: section,
+        p: p,
+        text: section.text.substring(p.start, p.end),
+        style: first,
+      ));
+    }
+  }
+  bool excluded(int i) {
+    final r = rows[i];
+    return r.p.format.verse ||
+        r.style['noChapter'] == true ||
+        r.style['note'] != null ||
+        r.text.length > 130 ||
+        r.text.contains('\uFFFC') ||
+        _frontHeading.hasMatch(r.text);
+  }
+
+  for (var i = 0; i < rows.length; i++) {
+    final row = rows[i], style = row.style;
+    if (excluded(i)) continue;
+    final lines = row.text
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.isEmpty || lines.length > 3) continue;
+    final numbered = _partLabel.hasMatch(lines[0]);
+    final marked = style['heading'] == true || style['chapterRole'] == true;
+    final toc = style['chapterTarget'] == true;
+    final centered = row.p.format.align == 'center';
+    if (!(marked || toc || numbered)) continue;
+    if (!marked &&
+        !numbered &&
+        (!toc ||
+            !centered &&
+                style['bold'] != true &&
+                row.text != row.text.toUpperCase()))
+      continue;
+    if (!numbered && RegExp(r'[.!?…;,]$').hasMatch(row.text) && !marked)
+      continue;
+    var end = row.p.end;
+    var after = i + 1;
+    if (numbered &&
+        _partLabel.firstMatch(row.text)?.end == row.text.length &&
+        lines.length == 1 &&
+        after < rows.length) {
+      final next = rows[after];
+      if (next.section == row.section &&
+          !excluded(after) &&
+          next.text.length <= 90 &&
+          !RegExp(r'[.!?…;,:]$').hasMatch(next.text) &&
+          !_partLabel.hasMatch(next.text) &&
+          (next.p.format.align == 'center' ||
+              next.style['heading'] == true ||
+              next.style['bold'] == true ||
+              next.text.toUpperCase() == next.text)) {
+        end = next.p.end;
+        after++;
+      }
+    }
+    final confirmed = marked || toc;
+    if (!confirmed && !centered && lines.length == 1 && end == row.p.end)
+      continue;
+    if (!rows
+            .skip(after)
+            .take(6)
+            .any(
+              (n) =>
+                  n.style['noChapter'] != true &&
+                  n.style['heading'] != true &&
+                  n.p.format.align != 'center' &&
+                  !n.p.format.verse &&
+                  n.text.trim().isNotEmpty,
+            ) &&
+        !(toc && (numbered || marked)))
+      continue;
+    row.section.openings.add(
+      ChapterOpening(row.p.start, end, confirmed: confirmed),
+    );
+    i = after - 1;
+  }
+}
+
 class Section {
   final String text;
   final List<Json> styles;
@@ -121,6 +296,9 @@ class Section {
   final String? image;
   final double imageFraction;
   String? language;
+  final openings = <ChapterOpening>[];
+  bool get hasOpeningHeading =>
+      openings.isNotEmpty && openings.first.start == 0;
   Section(
     this.text, {
     this.styles = const [],
@@ -165,6 +343,24 @@ Uint8List entry(Archive zip, String name, {int max = 16 << 20}) {
   if (file == null || file.size > max)
     throw FormatException('Missing or oversized entry $name');
   return file.content;
+}
+
+// HTML5 parses SVG xlink:href as a namespaced AttributeName, not a
+// string key. Never send the containing XHTML file to an image decoder.
+String? _imageRef(dom.Element element) {
+  for (final attr in element.attributes.entries) {
+    if (const {
+          'src',
+          'href',
+          'xlink:href',
+        }.contains(attr.key.toString().toLowerCase()) ||
+        attr.key is dom.AttributeName &&
+            (attr.key as dom.AttributeName).name == 'href') {
+      final value = attr.value.trim();
+      if (value.isNotEmpty && !value.startsWith('#')) return value;
+    }
+  }
+  return null;
 }
 
 String _resolve(String base, String href) {
@@ -220,6 +416,38 @@ class EpubPackage {
       if ((n.getAttribute('properties') ?? '').contains('cover-image'))
         name = items[n.getAttribute('id')];
     }
+    // Older books often declare a cover page in the guide, or put a
+    // single image on a text-free opening page instead of cover-image.
+    // Never use an arbitrary illustration from the middle of the book.
+    if (name == null || archive.findFile(name) == null) {
+      try {
+        final guide = nodes(package, 'reference')
+            .where((e) => e.getAttribute('type') == 'cover')
+            .firstOrNull
+            ?.getAttribute('href');
+        final first =
+            items[nodes(package, 'itemref').firstOrNull?.getAttribute('idref')];
+        final page = guide == null ? first : _resolve(opf, guide);
+        if (page != null && archive.findFile(page) != null) {
+          if (images.contains(ext(page))) {
+            name = page;
+          } else if (archive.findFile(page)!.size <= 512 << 10) {
+            final body = html.parse(_read(archive, page)).body;
+            final pictures = body?.querySelectorAll('img, image') ?? [];
+            if (pictures.length == 1 &&
+                (guide != null || body!.text.trim().isEmpty)) {
+              final src = _imageRef(pictures.single);
+              if (src != null && src.isNotEmpty) {
+                final link = _resolve(page, src);
+                if (images.contains(ext(link))) name = link;
+              }
+            }
+          }
+        }
+      } on Exception {
+        /* Metadata is still usable without a jacket. */
+      }
+    }
     if (name != null &&
         archive.findFile(name) != null &&
         archive.findFile(name)!.size <= 4 << 20) {
@@ -229,7 +457,55 @@ class EpubPackage {
     return result;
   }
 
+  Map<String, Set<String>> _navigation() {
+    final links = <String, Set<String>>{};
+    void add(String file, String? href) {
+      if (href == null || href.isEmpty) return;
+      final ref = Uri.tryParse(href);
+      if (ref == null || ref.hasScheme || ref.hasAuthority) return;
+      final target = _resolve(file, href);
+      if (!items.containsValue(target)) return;
+      links
+          .putIfAbsent(target, () => {})
+          .add(Uri.decodeComponent(ref.fragment));
+    }
+
+    for (final item in nodes(package, 'item')) {
+      final name = items[item.getAttribute('id')];
+      if (name == null) continue;
+      try {
+        if (item.getAttribute('media-type') == 'application/x-dtbncx+xml') {
+          final tree = XmlDocument.parse(_read(archive, name));
+          for (final node in nodes(tree, 'content')) {
+            if (node.parentElement?.name.local == 'navPoint')
+              add(name, node.getAttribute('src'));
+          }
+        } else if ((item.getAttribute('properties') ?? '')
+            .split(' ')
+            .contains('nav')) {
+          final doc = html.parse(_read(archive, name));
+          for (final nav in doc.querySelectorAll('nav')) {
+            if (!((nav.attributes['epub:type'] ?? '')
+                    .split(' ')
+                    .contains('toc') ||
+                nav.attributes['role'] == 'doc-toc'))
+              continue;
+            for (final link in nav.querySelectorAll('a[href]')) {
+              add(name, link.attributes['href']);
+            }
+          }
+        }
+      } on Exception {
+        // A broken optional contents file must not prevent opening the book.
+      }
+    }
+    return links;
+  }
+
   List<Section> chapters({bool legacy = false, bool enhanced = true}) {
+    final navigation = enhanced && !legacy
+        ? _navigation()
+        : const <String, Set<String>>{};
     final result = <Section>[];
     for (final n in nodes(package, 'itemref')) {
       final name = items[n.getAttribute('idref')];
@@ -315,6 +591,7 @@ class EpubPackage {
           },
           legacy: legacy,
           enhanced: enhanced && !legacy,
+          anchors: navigation[name] ?? const {},
         ),
       );
     }
@@ -334,6 +611,7 @@ List<Section> chapter(
   String? Function(String) image, {
   bool legacy = false,
   bool enhanced = true,
+  Set<String> anchors = const {},
 }) {
   const blocks = {
     'address',
@@ -423,6 +701,50 @@ List<Section> chapter(
   for (final e in doc.querySelectorAll('script,style,nav,template')) {
     e.remove();
   }
+  final targets = <dom.Element>{}, roles = <dom.Element>{};
+  if (enhanced) {
+    const labels = 'h1,h2,h3,h4,h5,h6,p,[role=heading]';
+    bool isLabel(dom.Element e) =>
+        const {'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}.contains(e.localName) ||
+        e.attributes['role'] == 'heading';
+    void firstLabel(dom.Element? item, Set<dom.Element> output) {
+      if (item == null) return;
+      var label = item;
+      if (!isLabel(label)) {
+        final parent = label.parent;
+        if (parent != null && isLabel(parent)) {
+          label = parent;
+        } else {
+          final first = label
+              .querySelectorAll(labels)
+              .where((e) => e.text.trim().isNotEmpty)
+              .firstOrNull;
+          final next = label.nextElementSibling;
+          if (first != null) {
+            label = first;
+          } else if (next != null && isLabel(next)) {
+            label = next;
+          } else {
+            return;
+          }
+        }
+      }
+      output.add(label);
+    }
+
+    for (final ref in anchors) {
+      firstLabel(ref.isEmpty ? doc.body : doc.getElementById(ref), targets);
+    }
+    for (final block in doc.querySelectorAll(
+      'section,article,div,body,header,h1,h2,h3,p',
+    )) {
+      if ((block.attributes['epub:type'] ?? '')
+              .split(' ')
+              .any((v) => v == 'chapter' || v == 'part') ||
+          block.attributes['role'] == 'doc-chapter')
+        firstLabel(block, roles);
+    }
+  }
   final section = StringBuffer(), run = StringBuffer();
   int raw = 0;
   var styles = <Json>[], inline = <Json>[];
@@ -498,12 +820,8 @@ List<Section> chapter(
       return;
     }
     if (tag == 'img' || tag == 'image') {
-      final source = image(
-        node.attributes['src'] ??
-            node.attributes['href'] ??
-            node.attributes['xlink:href'] ??
-            '',
-      );
+      final ref = _imageRef(node);
+      final source = ref == null ? null : image(ref);
       final width =
           node.attributes['width'] ??
           RegExp(r'width\s*:\s*([\d.]+%?)')
@@ -643,9 +961,26 @@ List<Section> chapter(
     }
     final next = <String, dynamic>{
       ...style,
+      if (targets.contains(node)) 'chapterTarget': true,
+      if (roles.contains(node)) 'chapterRole': true,
+      if (enhanced &&
+          (['aside', 'li', 'blockquote', 'footer', 'pre'].contains(tag) ||
+              tag == 'a' && node.attributes.containsKey('href') ||
+              RegExp(
+                r'(^|[\s_-])(footnote|endnote|toc|bibliography|index|titlepage|dedication|epigraph)([\s_-]|$)',
+              ).hasMatch(attributes)))
+        'noChapter': true,
       if (enhanced && scale != null && scale > 0)
         'scale': ((style['scale'] as num? ?? 1) * scale).clamp(.84, 1.75),
       if (enhanced && (heading || sub)) 'scale': sub ? 1.19 : 1.55,
+      if (enhanced &&
+          block &&
+          (tag == 'h1' ||
+              tag == 'h2' ||
+              RegExp(
+                r'(^|[\s_-])(chapter-title|chaptertitle|titolo-capitolo)($|[\s_-])',
+              ).hasMatch(attributes)))
+        'heading': true,
       if (enhanced && (heading || sub || heavy.contains(node))) 'bold': true,
       if (enhanced &&
           (preLines.contains(node) ||
@@ -694,6 +1029,7 @@ List<Section> chapter(
   }
   paragraph();
   flush();
+  if (enhanced) _findOpenings(output);
   return output.isEmpty ? [Section(doc.body?.text.trim() ?? '')] : output;
 }
 

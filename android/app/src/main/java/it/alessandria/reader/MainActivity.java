@@ -1,8 +1,13 @@
 package it.alessandria.reader;
 
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
 import android.net.Uri;
 import android.provider.DocumentsContract;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodCall;
@@ -44,6 +49,26 @@ public final class MainActivity extends FlutterActivity {
     @Override protected void onResume(){super.onResume();AppUpdates.active(this);}
     @Override protected void onPause(){AppUpdates.inactive(this);super.onPause();}
 
+    private boolean readingPage;
+
+    private void applyReaderBars() {
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(
+                getWindow(), getWindow().getDecorView());
+        bars.setSystemBarsBehavior(
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        bars.hide(WindowInsetsCompat.Type.navigationBars());
+        if (readingPage) bars.hide(WindowInsetsCompat.Type.statusBars());
+        else bars.show(WindowInsetsCompat.Type.statusBars());
+    }
+
+    @Override public void onPostResume() {
+        super.onPostResume();
+        // Flutter restores its default system UI on resume. Reapply the
+        // current mode when returning from the system picker or Home.
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        applyReaderBars();
+    }
+
     @Override public void configureFlutterEngine(FlutterEngine engine){
         super.configureFlutterEngine(engine);
         engine.getPlatformViewsController().getRegistry().registerViewFactory(
@@ -76,10 +101,80 @@ public final class MainActivity extends FlutterActivity {
     private Uri source(String source)throws IOException{
         return source.startsWith("content://")?Uri.parse(source):Uri.fromFile(local(source));
     }
+    // Sample at decode time so an image tile never materializes a full photo
+    // in the Flutter heap or writes a copy into the document cache.
+    private byte[] imageThumbnail(String src)throws IOException{
+        ImageDecoder.Source input=ImageDecoder.createSource(getContentResolver(),source(src));
+        Bitmap thumbnail=ImageDecoder.decodeBitmap(input,(decoder,info,ignored)->{
+            int width=info.getSize().getWidth(),height=info.getSize().getHeight();
+            double scale=Math.min(1.0,384.0/Math.max(width,height));
+            decoder.setTargetSize(Math.max(1,(int)(width*scale)),Math.max(1,(int)(height*scale)));
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+        });
+        try(ByteArrayOutputStream data=new ByteArrayOutputStream()){
+            if(!thumbnail.compress(Bitmap.CompressFormat.PNG,100,data))return null;
+            return data.toByteArray();
+        }finally{
+            thumbnail.recycle();
+        }
+    }
+    // Render only the first page at shelf resolution. The descriptor belongs
+    // to this operation and is independent of the active reader's page.
+    private byte[] pdfThumbnail(String src)throws IOException{
+        try(android.os.ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(source(src),"r")){
+            if(fd==null)return null;
+            try(android.graphics.pdf.PdfRenderer pdf=new android.graphics.pdf.PdfRenderer(fd)){
+                if(pdf.getPageCount()==0)return null;
+                try(android.graphics.pdf.PdfRenderer.Page page=pdf.openPage(0);
+                    ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                    double scale=384.0/Math.max(1,Math.max(page.getWidth(),page.getHeight()));
+                    Bitmap bmp=Bitmap.createBitmap(Math.max(1,(int)(page.getWidth()*scale)),
+                            Math.max(1,(int)(page.getHeight()*scale)),Bitmap.Config.ARGB_8888);
+                    try{
+                        bmp.eraseColor(android.graphics.Color.WHITE);
+                        page.render(bmp,null,null,android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                        return bmp.compress(Bitmap.CompressFormat.PNG,100,out)?out.toByteArray():null;
+                    }finally{bmp.recycle();}
+                }
+            }
+        }
+    }
+
+    // Only linked ZIP documents need a temporary seekable file. Enforce
+    // the cap while streaming, even when a provider reports no length.
+    private String cacheJacketSource(String src)throws IOException{
+        final int limit=64<<20;
+        File tmp=File.createTempFile("reader-jacket-",".cache",getCacheDir());
+        try(InputStream input=getContentResolver().openInputStream(source(src));
+            OutputStream out=new FileOutputStream(tmp)){
+            if(input==null)throw new IOException("Missing book");
+            byte[] buf=new byte[32768];
+            int total=0,n;
+            while((n=input.read(buf))!=-1){
+                if((total+=n)>limit)throw new IOException("Large linked book");
+                out.write(buf,0,n);
+            }
+            return tmp.getAbsolutePath();
+        }catch(IOException|RuntimeException failure){
+            tmp.delete();
+            throw failure;
+        }
+    }
     private void handle(MethodCall call,MethodChannel.Result reply){
         String id=arg(call,"id"),src=arg(call,"src");
         try{
             switch(call.method){
+            case "readerBars":
+                readingPage = Boolean.TRUE.equals(call.argument("reading"));
+                applyReaderBars();
+                reply.success(null);
+                return;
+            case "keepScreenOn":
+                int flag=android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                if(Boolean.TRUE.equals(call.argument("enabled"))) getWindow().addFlags(flag);
+                else getWindow().clearFlags(flag);
+                reply.success(null);
+                return;
             case "systemPalette":
                 if(android.os.Build.VERSION.SDK_INT < 31) { reply.success(null); return; }
                 reply.success(java.util.Arrays.asList(
@@ -145,6 +240,9 @@ public final class MainActivity extends FlutterActivity {
                 picker=reply;
                 startActivityForResult(request,tree?TREE:FILES);return;
             case "scan":background(io,reply,()->files.scan(src));return;
+            case "pdfThumbnail":background(io,reply,()->pdfThumbnail(src));return;
+            case "cacheJacketSource":background(io,reply,()->cacheJacketSource(src));return;
+            case "imageThumbnail":background(io,reply,()->imageThumbnail(src));return;
             case "copy":background(io,reply,()->{files.copy(source(src),local(id));return null;});return;
             case "cache":background(io,reply,()->{
                 File temp=File.createTempFile("reader-source-",".cache",getCacheDir());

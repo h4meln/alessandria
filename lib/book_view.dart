@@ -1,5 +1,23 @@
 part of 'main.dart';
 
+TextStyle _readerType(BuildContext c, Session s) {
+  final r = s.reader;
+  return TextStyle(
+    fontFamily: switch (r['readingFont']) {
+      'sans' => 'DM Sans',
+      'serif' => 'serif',
+      _ => s.prefs.str('bookFont', 'serif'),
+    },
+    height: r.number('readingLeading', 1.65),
+    fontSize: r.number('readingSize', 100) * .195,
+    color: s.prefs.flag('whitePage')
+        ? Colors.black
+        : s.prefs.flag('night')
+        ? const Color(0xffeddbbb)
+        : colors(c).onSurface,
+  );
+}
+
 class Leaf {
   const Leaf(
     this.section, [
@@ -501,16 +519,39 @@ TextPainter _paragraphPainter(
 }
 
 class _ParagraphRun {
-  _ParagraphRun(this.painter, this.origin, this.start, this.end, this.prefix);
+  _ParagraphRun(
+    this.painter,
+    this.origin,
+    this.start,
+    this.end,
+    this.prefix, {
+    this.display,
+  });
+  final String? display;
   final TextPainter painter;
   Offset origin;
   final int start, end, prefix;
   int get base => start - prefix;
-  int position(Offset point) =>
-      (base + painter.getPositionForOffset(point - origin).offset).clamp(
-        start,
-        end,
-      );
+  // Contract only the ordinal suffix. Shared characters keep their own
+  // hit targets and each painted word maps back to its source range.
+  int get _tail => display == null || display!.length == end - start
+      ? -1
+      : display!.lastIndexOf(' ') + 1;
+  int local(int offset, {bool trailing = false}) {
+    final t = _tail;
+    if (t < 0 || offset <= start + t) return offset - base;
+    if (offset == end) return display!.length;
+    return trailing ? display!.length : t;
+  }
+
+  int position(Offset point) {
+    final offset = painter.getPositionForOffset(point - origin).offset;
+    final t = _tail;
+    if (t >= 0 && offset > t)
+      return offset == display!.length ? end : start + t;
+    return (base + offset).clamp(start, end);
+  }
+
   ui.TextBox shift(ui.TextBox box) => ui.TextBox.fromLTRBD(
     box.left + origin.dx,
     box.top + origin.dy,
@@ -523,8 +564,168 @@ class _ParagraphRun {
 class BookTextLayout {
   final _runs = <_ParagraphRun>[];
   final _images = <ui.TextBox>[];
+  // Only a mounted reader leaf uses these presentation offsets. Pagination,
+  // book offsets and saved annotations always use the source paragraph runs.
+  late Section _source;
+  late TextStyle _style;
+  Map<_ParagraphRun, Offset>? _original;
+  final illustrationTops = <double>[];
+  double chapterInset = 0;
+  // Freehand marks are saved in the unillustrated leaf's coordinates. The
+  // inverse mapping also handles two chapter headings on a single page.
+  final _insets = <({double start, double end, double amount})>[];
+  double inkY(double y, {required bool toSource}) {
+    for (final range in toSource ? _insets.reversed : _insets) {
+      final length = range.end - range.start + (toSource ? range.amount : 0);
+      final fraction = ((y - range.start) / length).clamp(0.0, 1.0);
+      y += fraction * (toSource ? -range.amount : range.amount);
+    }
+    return y;
+  }
+
+  void _restore() {
+    final saved = _original;
+    if (saved == null) return;
+    for (final r in _runs) {
+      if (!saved.containsKey(r)) r.painter.dispose();
+    }
+    _runs
+      ..clear()
+      ..addAll(saved.keys);
+    for (final r in _runs) {
+      r.origin = saved[r]!;
+    }
+    _original = null;
+    chapterInset = 0;
+    _insets.clear();
+    illustrationTops.clear();
+  }
+
+  void placeChapterHeading(
+    double height,
+    double width, {
+    Leaf? page,
+    bool confirmedOnly = false,
+    Set<String> skipped = const {},
+  }) {
+    _restore();
+    if (height <= 0 || _source.openings.isEmpty) return;
+    final pageTop = page?.top ?? 0;
+    final end = page?.end ?? 0;
+    for (final anchor in _source.openings) {
+      if (anchor.start < (page?.start ?? 0) ||
+          end > 0 && anchor.end > end ||
+          confirmedOnly && !anchor.confirmed ||
+          skipped.contains('${page?.section}:${anchor.start}'))
+        continue;
+      final index = _runs.indexWhere((r) => r.start == anchor.start);
+      if (index < 0) continue;
+      final last = _runs.lastIndexWhere((r) => r.start < anchor.end);
+      if (last < index) continue;
+      _original ??= {for (final r in _runs) r: r.origin};
+      final previous = index > 0 ? _runs[index - 1] : null;
+      final top = previous == null || anchor.start == page?.start
+          ? pageTop
+          : math.max(
+              _runs[index].origin.dy,
+              previous.origin.dy + previous.painter.height + 12,
+            );
+      final nextY = last + 1 < _runs.length
+          ? _runs[last + 1].origin.dy
+          : _runs[last].origin.dy + _runs[last].painter.height;
+      final caption = chapterCaption(
+        _source.text.substring(anchor.start, anchor.end),
+      );
+      final newRuns = <_ParagraphRun>[];
+      final column = width * .59;
+      final font = _style.fontSize ?? 19.5;
+      final ink = _style.color ?? const Color(0xff233a30);
+      final sand = ink.computeLuminance() > .43
+          ? const Color(0xffefb975)
+          : const Color(0xff804322);
+      var y = top + 7;
+      void add(String value, int start, int end, TextStyle style) {
+        final painter = TextPainter(
+          text: TextSpan(text: value, style: style),
+          textDirection: RegExp(r'[\u0590-\u08ff]').hasMatch(value)
+              ? TextDirection.rtl
+              : TextDirection.ltr,
+          textAlign: TextAlign.right,
+        )..layout(minWidth: column, maxWidth: column);
+        // Balance a two-line title without inserting breaks in the text.
+        var measure = column;
+        if (painter.computeLineMetrics().length == 2 && value.contains(' ')) {
+          for (final ratio in [.93, .86, .79, .72]) {
+            final candidate = column * ratio;
+            if (candidate < painter.minIntrinsicWidth) break;
+            painter.layout(minWidth: candidate, maxWidth: candidate);
+            if (painter.computeLineMetrics().length != 2) break;
+            measure = candidate;
+          }
+          painter.layout(minWidth: measure, maxWidth: measure);
+        }
+        newRuns.add(
+          _ParagraphRun(
+            painter,
+            Offset(width - measure, y),
+            start,
+            end,
+            0,
+            display: value,
+          ),
+        );
+        y += painter.height;
+      }
+
+      if (caption.label.isNotEmpty) {
+        add(
+          caption.label,
+          anchor.start,
+          anchor.start + caption.labelEnd,
+          TextStyle(
+            fontFamily: 'DM Sans',
+            fontSize: math.max(11, font * .61),
+            letterSpacing: 1.55,
+            fontWeight: FontWeight.w700,
+            color: sand,
+            height: 1.2,
+          ),
+        );
+        y += 4;
+      }
+      add(
+        caption.title,
+        anchor.start + caption.titleStart,
+        anchor.end,
+        TextStyle(
+          fontFamily: 'Instrument Serif',
+          fontSize: math.max(24, font * 1.52),
+          height: 1.05,
+          color: ink,
+        ),
+      );
+      // Leave space above the ridge for long headings without stretching
+      // the sun. Artwork and text share the same upper-right title area.
+      final extra = math.max(0.0, y - top - height * .5);
+      illustrationTops.add(top - pageTop + extra);
+      final delta = math.max(0.0, top + extra + height + 10 - nextY);
+      for (final run in _runs.skip(last + 1)) {
+        run.origin = run.origin.translate(0, delta);
+      }
+      _runs.replaceRange(index, last + 1, newRuns);
+      if (delta > 0)
+        _insets.add((
+          start: top - pageTop,
+          end: math.max(top + 1, nextY) - pageTop,
+          amount: delta,
+        ));
+      chapterInset += delta;
+    }
+  }
+
   List<ui.TextBox>? get inlinePlaceholderBoxes => _images;
   void dispose() {
+    _restore();
     for (final run in _runs) {
       run.painter.dispose();
     }
@@ -550,8 +751,8 @@ class BookTextLayout {
       if (r.start >= selection.end) break;
       if (r.end <= selection.start) continue;
       final range = TextSelection(
-        baseOffset: math.max(selection.start, r.start) - r.base,
-        extentOffset: math.min(selection.end, r.end) - r.base,
+        baseOffset: r.local(math.max(selection.start, r.start)),
+        extentOffset: r.local(math.min(selection.end, r.end), trailing: true),
       );
       for (final box in r.painter.getBoxesForSelection(range)) {
         boxes.add(r.shift(box));
@@ -567,7 +768,9 @@ BookTextLayout layoutText(
   double width, [
   double height = 600,
 ]) {
-  final result = BookTextLayout();
+  final result = BookTextLayout()
+    .._source = section
+    .._style = style;
   final blocks = section.paragraphs.isEmpty
       ? [BookParagraph(0, section.text.length, const ParagraphFormat())]
       : section.paragraphs;
@@ -661,6 +864,28 @@ List<Leaf> paginate(Section section, int number, Size size, TextStyle style) {
     double top = 0;
     int start = 0;
     for (final (j, run) in painter._runs.indexed) {
+      // Do not strand an opening at the foot of a page. Measure the actual
+      // title and up to two following lines without inserting source text.
+      final opening = section.openings
+          .where((o) => o.start == run.start)
+          .firstOrNull;
+      if (opening != null && run.start > start) {
+        final last = painter._runs.lastIndexWhere((r) => r.start < opening.end);
+        final title = painter._runs[last];
+        var bottom = title.origin.dy + title.painter.height;
+        if (last + 1 < painter._runs.length) {
+          final body = painter._runs[last + 1];
+          for (final line in body.painter.computeLineMetrics().take(2)) {
+            bottom = body.origin.dy + line.baseline + line.descent;
+          }
+        }
+        if (bottom > top + size.height &&
+            bottom - run.origin.dy <= size.height) {
+          result.add(Leaf(number, start, run.start, top, run.origin.dy));
+          top = run.origin.dy;
+          start = run.start;
+        }
+      }
       // Keep consecutive short verse lines together if the stanza fits
       // on one page. Longer songs break at their normal line boundaries.
       final blocks = section.paragraphs;
@@ -894,28 +1119,34 @@ class _BookViewState extends State<BookView> {
   @override
   Widget build(BuildContext context) {
     final r = s.reader, d = s.doc;
-    if (d == null) return const Center(child: LoadingIndicator());
+    if (d == null)
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const LoadingIndicator(),
+            const SizedBox(height: 14),
+            Text(
+              '${tr(context, 'Opening')} ${r.str('title')}…',
+              textAlign: TextAlign.center,
+            ),
+            Text(tr(context, 'Restoring your reading position')),
+            TextButton(
+              onPressed: () => s.send('close'),
+              child: Text(tr(context, 'Cancel')),
+            ),
+          ],
+        ),
+      );
     final white = s.prefs.flag('whitePage'), warm = s.prefs.flag('night');
-    final bg = white
+    final bg = d.flow
+        ? _paper(context, s)
+        : white
         ? Colors.white
         : warm
         ? const Color(0xff241c16)
         : colors(context).surface;
-    final fg = white
-        ? Colors.black
-        : warm
-        ? const Color(0xffeddbbb)
-        : colors(context).onSurface;
-    final style = TextStyle(
-      fontFamily: switch (r['readingFont']) {
-        'sans' => 'DM Sans',
-        'serif' => 'serif',
-        _ => s.prefs.str('bookFont', 'serif'),
-      },
-      height: r.number('readingLeading', 1.65),
-      fontSize: r.number('readingSize', 100) * .195,
-      color: fg,
-    );
+    final style = _readerType(context, s);
     final spread = r['layout'] == 'spread';
     final requestedX = d.flow ? r.number('readingMarginX', 20) : 0.0,
         requestedY = d.flow ? r.number('readingMarginY', 36) : 0.0;
@@ -942,7 +1173,16 @@ class _BookViewState extends State<BookView> {
                 flow(d, size, style, id);
               });
             }
-            if (d.pages.isEmpty) return const Center(child: LoadingIndicator());
+            if (d.pages.isEmpty)
+              return Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const LoadingIndicator(),
+                    Text('${tr(c, 'Calculating pages')}…'),
+                  ],
+                ),
+              );
             final i = r.integer('page').clamp(0, d.pages.length - 1);
             final reading = r['tool'] == 'read';
             return GestureDetector(
@@ -957,39 +1197,43 @@ class _BookViewState extends State<BookView> {
               onHorizontalDragEnd: reading
                   ? (e) => s.swipe(distance, e.primaryVelocity ?? 0)
                   : null,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                textDirection: r.flag('rtl')
-                    ? TextDirection.rtl
-                    : TextDirection.ltr,
-                children: [
-                  for (int p = i; p < i + (spread ? 2 : 1); p++)
-                    Expanded(
-                      child: p >= d.pages.length
-                          ? const SizedBox()
-                          : Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: mx,
-                                vertical: my,
-                              ),
-                              child: LeafView(
-                                s,
-                                d,
-                                d.pages[p],
-                                style,
-                                size,
-                                key: ValueKey((
+              child: _ImageFrame(
+                session: s,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  textDirection: r.flag('rtl')
+                      ? TextDirection.rtl
+                      : TextDirection.ltr,
+                  children: [
+                    for (int p = i; p < i + (spread ? 2 : 1); p++)
+                      Expanded(
+                        child: p >= d.pages.length
+                            ? const SizedBox()
+                            : Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: mx,
+                                  vertical: my,
+                                ),
+                                child: LeafView(
+                                  s,
                                   d,
-                                  d.pages[p].section,
-                                  d.pages[p].start,
-                                  d.revision,
-                                  size,
+                                  d.pages[p],
                                   style,
-                                )),
+                                  size,
+                                  viewport: bounds.biggest,
+                                  key: ValueKey((
+                                    d,
+                                    d.pages[p].section,
+                                    d.pages[p].start,
+                                    d.revision,
+                                    size,
+                                    style,
+                                  )),
+                                ),
                               ),
-                            ),
-                    ),
-                ],
+                      ),
+                  ],
+                ),
               ),
             );
           },
@@ -999,8 +1243,56 @@ class _BookViewState extends State<BookView> {
   }
 }
 
+// Keep the full-size image coordinate system for existing ink. Only the
+// presentation is scaled when the image toolbar is visible.
+class _ImageFrame extends StatelessWidget {
+  const _ImageFrame({required this.session, required this.child});
+  final NativeSession session;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final reader = session.reader;
+    if (!_isImage(reader)) return child;
+    final visible =
+        reader.flag('chrome') || reader.str('tool', 'read') != 'read';
+    return ValueListenableBuilder<double>(
+      valueListenable: session.readerPanelHeight,
+      child: child,
+      builder: (context, measured, image) {
+        final safe = MediaQuery.paddingOf(context).bottom;
+        final height = measured > 0 ? math.max(0.0, measured - safe) : 0.0;
+        return LayoutBuilder(
+          builder: (c, bounds) {
+            return Padding(
+              padding: EdgeInsets.only(
+                top: visible ? kToolbarHeight : 0.0,
+                bottom: visible
+                    ? math.min(bounds.maxHeight * .55, height)
+                    : 0.0,
+              ),
+              child: FittedBox(
+                fit: BoxFit.contain,
+                child: SizedBox.fromSize(size: bounds.biggest, child: image),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
 class LeafView extends StatefulWidget {
-  const LeafView(this.s, this.d, this.page, this.style, this.size, {super.key});
+  const LeafView(
+    this.s,
+    this.d,
+    this.page,
+    this.style,
+    this.size, {
+    this.viewport,
+    super.key,
+  });
+  final Size? viewport;
   final NativeSession s;
   final ReaderDocument d;
   final Leaf page;
@@ -1022,6 +1314,7 @@ class _LeafState extends State<LeafView> {
   Offset? second;
   Rect target = Rect.zero;
   Data? stroke;
+  int? _pointer;
   int? anchor;
   final transform = TransformationController();
   bool get drawing => s.reader['tool'] != 'read';
@@ -1041,7 +1334,7 @@ class _LeafState extends State<LeafView> {
     }
   }
 
-  final illustrations = <(ui.Image, Rect)>[];
+  final illustrations = <(ui.Image, Rect, int)>[];
   Future<void> loadIllustrations() async {
     final boxes = text!.inlinePlaceholderBoxes!;
     int n = 0;
@@ -1084,6 +1377,7 @@ class _LeafState extends State<LeafView> {
                 width: img.width * scale,
                 height: img.height * scale,
               ),
+              style.integer('start'),
             )),
           );
         } finally {
@@ -1132,25 +1426,28 @@ class _LeafState extends State<LeafView> {
             : await archiveImage(d.file, section.image!);
         if (!mounted) return;
         final buffer = await ui.ImmutableBuffer.fromUint8List(data);
-        final descriptor = await ui.ImageDescriptor.encoded(buffer);
         try {
-          final scale = math.min(
-            1.0,
-            math.min(
-              width / descriptor.width,
-              math.sqrt(2400000 / (descriptor.width * descriptor.height)),
-            ),
-          );
-          final codec = await descriptor.instantiateCodec(
-            targetWidth: math.max(1, (descriptor.width * scale).round()),
-          );
+          final descriptor = await ui.ImageDescriptor.encoded(buffer);
           try {
-            decoded = (await codec.getNextFrame()).image;
+            final scale = math.min(
+              1.0,
+              math.min(
+                width / descriptor.width,
+                math.sqrt(2400000 / (descriptor.width * descriptor.height)),
+              ),
+            );
+            final codec = await descriptor.instantiateCodec(
+              targetWidth: math.max(1, (descriptor.width * scale).round()),
+            );
+            try {
+              decoded = (await codec.getNextFrame()).image;
+            } finally {
+              codec.dispose();
+            }
           } finally {
-            codec.dispose();
+            descriptor.dispose();
           }
         } finally {
-          descriptor.dispose();
           buffer.dispose();
         }
       }
@@ -1218,15 +1515,35 @@ class _LeafState extends State<LeafView> {
     if (!drawing ||
         s.prefs.flag('stylus') && e.kind != PointerDeviceKind.stylus)
       return;
+    if (_pointer != null && e.pointer != _pointer) return;
     final p = e.localPosition;
-    final xy = [p.dx / size.width, p.dy / size.height];
+    // A reflowable book can also contain dedicated image pages. Anchor
+    // new ink to the image itself as the linked reading panel expands.
+    final picture = image != null && d.flow && !target.isEmpty;
+    final xy = picture
+        ? [
+            (p.dx - target.left) / target.width,
+            (p.dy - target.top) / target.height,
+          ]
+        : [
+            p.dx / size.width,
+            text == null
+                ? p.dy / size.height
+                : text!.inkY(p.dy, toSource: true) / widget.size.height,
+          ];
     final pos = position(p);
     if (e is PointerDownEvent) {
+      _pointer = e.pointer;
       anchor = pos;
       stroke = {
+        if (text != null) 'flowInk': true,
+        if (picture) 'imageInk': true,
+        'drawnAt': DateTime.now().microsecondsSinceEpoch,
         'tool': s.reader['tool'],
         'color': s.reader['color'],
-        'width': s.reader.number('width') / size.shortestSide,
+        'width':
+            s.reader.number('width') /
+            (picture ? target.shortestSide : size.shortestSide),
         'anchor': page.start,
         'points': <dynamic>[],
       };
@@ -1246,21 +1563,107 @@ class _LeafState extends State<LeafView> {
       s.paintRevision.value++;
     } else if (e is PointerUpEvent || e is PointerCancelEvent) {
       stroke = null;
-      s.persist();
+      _pointer = null;
+      s.completeStroke();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (failure != null) return Center(child: Text(failure.toString()));
+    if (image != null &&
+        d.flow &&
+        (s.reader.flag('chrome') || drawing) &&
+        (s.state['ink']?[page.section.toString()] as List?)?.cast<Data>().any(
+              (stroke) => !stroke.flag('imageInk'),
+            ) !=
+            true) {
+      return ValueListenableBuilder<double>(
+        valueListenable: s.readerPanelHeight,
+        builder: (c, height, _) => _pageContent(
+          c,
+          math.max(60, height - MediaQuery.paddingOf(c).bottom),
+        ),
+      );
+    }
+    return _pageContent(context, 0);
+  }
+
+  Widget _pageContent(BuildContext context, double panel) {
+    if (failure != null) {
+      final current = s.current;
+      if (d.flow &&
+          page.section == 0 &&
+          section.image != null &&
+          current != null) {
+        return Center(
+          child: FractionallySizedBox(
+            heightFactor: .7,
+            child: AspectRatio(aspectRatio: 2 / 3, child: Cover(s, current)),
+          ),
+        );
+      }
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.broken_image_outlined, size: 40),
+            const SizedBox(height: 8),
+            Text(tr(context, 'Image unavailable')),
+            TextButton.icon(
+              icon: const Icon(Icons.refresh),
+              label: Text(tr(context, 'Try again')),
+              onPressed: () {
+                setState(() => failure = null);
+                loadImage();
+              },
+            ),
+          ],
+        ),
+      );
+    }
     if (text == null && image == null)
       return const Center(child: LoadingIndicator());
     final size = widget.size;
     var canvas = size;
+    final windowed = text != null && s.reader['layout'] != 'spread';
+    if (text != null) {
+      final width = (widget.viewport ?? size).width;
+      final art =
+          windowed && _showDunes(s) && (widget.viewport ?? size).height > 500;
+      final rules = _chapterRules(s);
+      // Preserve the original page coordinate system wherever ink is visible.
+      final strokes = s.state['ink']?[page.section.toString()] as List?;
+      final originalInk =
+          strokes?.cast<Data>().any(
+            (stroke) =>
+                !stroke.flag('flowInk') &&
+                stroke.items('ranges').isEmpty &&
+                (stroke['anchor'] == null ||
+                    d.pageAt(page.section, stroke.integer('anchor')) ==
+                        d.pageAt(page.section, page.start)),
+          ) ??
+          false;
+      text!.placeChapterHeading(
+        art && !originalInk ? _artHeight(width) : 0,
+        size.width,
+        page: page,
+        confirmedOnly: rules.flag('confirmed'),
+        skipped: rules.items('skip').whereType<String>().toSet(),
+      );
+      canvas = Size(size.width, size.height + text!.chapterInset);
+    }
     if (image != null) {
       final ratio = image!.height / image!.width;
       if (!d.flow && s.reader['layout'] == 'width')
         canvas = Size(size.width, math.max(size.height, size.width * ratio));
+      // Fit dedicated EPUB images above the linked player as the dock
+      // expands. The full canvas remains available for gestures and ink.
+      final margin = ((widget.viewport ?? size).height - size.height) / 2;
+      final top = panel == 0
+          ? 0.0
+          : math.max(0.0, kToolbarHeight - margin + 12);
+      final bottom = panel == 0 ? 0.0 : math.max(0.0, panel - margin + 14);
+      final room = math.max(1.0, canvas.height - top - bottom);
       final w = math.min(
         d.flow
             ? math.min(
@@ -1268,10 +1671,10 @@ class _LeafState extends State<LeafView> {
                 canvas.width * section.imageFraction,
               )
             : canvas.width,
-        canvas.height / ratio,
+        room / ratio,
       );
       target = Rect.fromCenter(
-        center: canvas.center(Offset.zero),
+        center: Offset(canvas.width / 2, top + room / 2),
         width: w,
         height: w * ratio,
       );
@@ -1295,6 +1698,9 @@ class _LeafState extends State<LeafView> {
         onDoubleTapDown: !drawing && s.linked
             ? (e) => second = e.localPosition
             : null,
+        onLongPressStart: !drawing && s.linked && text != null
+            ? (e) => _phraseActions(context, this, position(e.localPosition))
+            : null,
         onDoubleTap: !drawing && s.linked
             ? () {
                 if (second != null) s.seekWord(page.section, position(second!));
@@ -1309,7 +1715,10 @@ class _LeafState extends State<LeafView> {
                   s.swipe(distance, e.primaryVelocity ?? 0);
               },
         child: RepaintBoundary(
-          child: CustomPaint(size: canvas, painter: LeafPainter(this)),
+          child: CustomPaint(
+            size: canvas,
+            painter: LeafPainter(this, _ReaderPalette.of(context)),
+          ),
         ),
       ),
     );
@@ -1322,16 +1731,36 @@ class _LeafState extends State<LeafView> {
         child: SizedBox.fromSize(size: canvas, child: leaf),
       );
     }
+    if (windowed &&
+        (drawing ||
+            s.reader.flag('chrome') ||
+            text!.illustrationTops.isNotEmpty)) {
+      final viewport = widget.viewport ?? canvas;
+      return OverflowBox(
+        minHeight: viewport.height,
+        maxHeight: viewport.height,
+        minWidth: viewport.width,
+        maxWidth: viewport.width,
+        child: _TextWindow(
+          view: this,
+          child: SizedBox.fromSize(
+            size: canvas,
+            child: ClipRect(child: leaf),
+          ),
+        ),
+      );
+    }
     return ClipRect(child: leaf);
   }
 }
 
 class LeafPainter extends CustomPainter {
-  LeafPainter(this.view)
+  LeafPainter(this.view, this.palette)
     : super(
         repaint: Listenable.merge([view.s.highlight, view.s.paintRevision]),
       );
   final _LeafState view;
+  final _ReaderPalette palette;
   @override
   bool shouldRepaint(LeafPainter old) => true;
   @override
@@ -1342,7 +1771,13 @@ class LeafPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(
       Offset.zero &
-          Size(size.width, math.min(size.height, page.bottom - page.top)),
+          Size(
+            size.width,
+            math.min(
+              size.height,
+              page.bottom - page.top + (text?.chapterInset ?? 0),
+            ),
+          ),
     );
     if (image != null) {
       canvas.drawImageRect(
@@ -1397,19 +1832,48 @@ class LeafPainter extends CustomPainter {
         i < track.times.length &&
         track.section(i) == page.section) {
       final base = track.bases[page.section], estimated = track.rank[i] < 2;
+      final accent = (view.widget.style.color?.computeLuminance() ?? 0) > .5
+          ? (palette.accent.computeLuminance() > .4
+                ? palette.accent
+                : palette.tone)
+          : (palette.accent.computeLuminance() < .4
+                ? palette.accent
+                : palette.ink);
+      if (!estimated && text != null) {
+        final span = s.readingMap?.phrase(i);
+        if (span != null) {
+          emphasize(
+            math.max(page.start, track.starts[span.first] - base),
+            math.min(page.end, track.ends[span.last] - base),
+            accent.withValues(alpha: .12),
+          );
+        }
+      }
       emphasize(
         track.starts[i] - base,
         track.ends[i] - base,
-        estimated ? const Color(0x44e4aa59) : const Color(0xa6ecb23f),
+        estimated ? const Color(0x22e4aa59) : accent.withValues(alpha: .36),
         estimated: estimated,
       );
     }
     text?.paint(canvas, Offset(0, -page.top));
-    for (final (img, box) in view.illustrations) {
+    for (final (img, box, offset) in view.illustrations) {
+      // Asynchronous inline images must follow their paragraph when an
+      // earlier chapter title reserves space on this leaf.
+      var shift = Offset.zero;
+      if (text != null && text._original != null) {
+        final i = text._runs.indexWhere(
+          (r) => offset >= r.start && offset < r.end,
+        );
+        if (i >= 0) {
+          final r = text._runs[i];
+          shift = r.origin - (text._original![r] ?? r.origin);
+        }
+      }
       canvas.drawImageRect(
         img,
         Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
-        box,
+        box.shift(shift),
         Paint()..filterQuality = FilterQuality.low,
       );
     }
@@ -1437,12 +1901,17 @@ class LeafPainter extends CustomPainter {
                 view.d.pageAt(page.section, page.start))
           continue;
         final width = stroke.number('width', .005);
+        final rect = stroke.flag('imageInk') && !view.target.isEmpty
+            ? view.target
+            : Offset.zero & size;
         final brush = Paint()
           ..style = PaintingStyle.stroke
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round
           ..strokeWidth =
-              (width > 1 ? width : width * size.shortestSide) *
+              (width > 1 && !stroke.flag('imageInk')
+                  ? width
+                  : width * rect.shortestSide) *
               (marker
                   ? 3
                   : stroke['tool'] == 'eraser'
@@ -1459,7 +1928,10 @@ class LeafPainter extends CustomPainter {
         final path = ui.Path();
         bool first = true;
         for (final pt in stroke.items('points')) {
-          final x = pt[0] * size.width, y = pt[1] * size.height;
+          final x = rect.left + pt[0] * rect.width,
+              y = text != null && stroke.flag('flowInk')
+                  ? text.inkY(pt[1] * view.widget.size.height, toSource: false)
+                  : rect.top + pt[1] * rect.height;
           if (first) {
             path.moveTo(x, y);
             first = false;

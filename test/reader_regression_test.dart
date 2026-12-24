@@ -10,6 +10,8 @@ class _MemoryStore extends Store {
   _MemoryStore() : super('.');
   @override
   Future<void> save() async {}
+  @override
+  Future<void> record(Data book, Data state) async {}
 }
 
 void main() {
@@ -388,6 +390,10 @@ void main() {
       final view = find.byType(LeafView);
       final leaf = tester.state(view);
       final bounds = tester.getRect(view);
+      final canvas = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is LeafPainter,
+      );
+      final pageBounds = tester.getRect(canvas);
       final pages = s.doc!.pages;
       final offset = s.current!['pageOffset'];
       expect(s.reader.integer('page'), greaterThan(0));
@@ -395,6 +401,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.state(view), same(leaf));
         expect(tester.getRect(view), bounds);
+        expect(tester.getRect(canvas), pageBounds);
         expect(s.doc!.pages, same(pages));
         expect(s.current!['pageOffset'], offset);
       }
@@ -408,12 +415,108 @@ void main() {
       await check();
       await tester.tap(find.byTooltip('Hide drawing tools'));
       await check();
-      expect(s.reader['tool'], 'pen');
+      expect(s.reader['tool'], 'pencil');
       await tester.tap(find.byTooltip('Show drawing tools'));
       await check();
+      for (final layout in [0, 1, 2, 3]) {
+        s.prefs['screenStyles'] = {
+          'drawing': {'layout': layout},
+        };
+        s.announce();
+        await check();
+        if (layout == 0) {
+          final pocket = tester.getRect(find.byKey(const ValueKey('ink-case')));
+          expect(pageBounds.overlaps(pocket), isTrue);
+          final scroll = tester.getRect(
+            find.descendant(
+              of: view,
+              matching: find.byType(SingleChildScrollView),
+            ),
+          );
+          expect(scroll.bottom, greaterThan(pocket.bottom - 2));
+        }
+        if (layout == 3) {
+          await tester.tap(find.byTooltip('Fold tools'));
+          await check();
+        }
+      }
       await tester.pump(const Duration(milliseconds: 500));
     },
   );
+  testWidgets('drawing, undo and redo keep the chapter and older ink intact', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final s = NativeSession()..store = _MemoryStore();
+    addTearDown(s.dispose);
+    final section = chapter(
+      html.parse(
+        '<h1>PARTE I<br/>ORIZZONTE</h1><p>' + ('Prosa. ' * 200) + '</p>',
+      ),
+      '',
+      (_) => null,
+      (_) => null,
+    ).first;
+    final older = <String, dynamic>{
+      'anchor': section.text.length - 1,
+      'points': [
+        [.5, .5],
+      ],
+    };
+    final ink = <dynamic>[older];
+    s.current = {'id': 'book', 'page': 0};
+    s.state = {
+      'ink': <String, dynamic>{'0': ink},
+      'marks': <String, dynamic>{},
+    };
+    s.reader = {
+      'id': 'book',
+      'page': 0,
+      'ready': true,
+      'tool': 'pencil',
+      'chrome': true,
+      'text': true,
+      'width': 2.0,
+      'color': '#3d8969',
+    };
+    s.doc = ReaderDocument('', [section], true);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: s,
+            builder: (_, _) => Stack(
+              fit: StackFit.expand,
+              children: [BookView(s), ReaderOverlay(s)],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('reader-illustration')), findsOneWidget);
+    expect(s.lastVisibleStroke, isNull);
+    await tester.dragFrom(const Offset(90, 318), const Offset(130, 20));
+    await tester.pumpAndSettle();
+    expect(ink, hasLength(2));
+    expect(ink.last['points'].length, greaterThan(1));
+    expect(find.byKey(const ValueKey('reader-illustration')), findsOneWidget);
+    final drawn = ink.last;
+    await tester.tap(find.byTooltip('Undo stroke'));
+    await tester.pumpAndSettle();
+    expect(ink, [older]);
+    await tester.tap(find.byTooltip('Redo stroke'));
+    await tester.pumpAndSettle();
+    expect(ink, [older, drawn]);
+    await s.send('undo');
+    await tester.dragFrom(const Offset(90, 335), const Offset(90, 0));
+    await tester.pumpAndSettle();
+    expect(s.canRedoInk, isFalse);
+    expect(ink.first, same(older));
+    expect(s.reader.integer('page'), 0);
+  });
   test('drawing widths and colors are per instrument', () async {
     final s = NativeSession()..store = _MemoryStore();
     await s.send('tool', value: 'pencil');

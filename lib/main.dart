@@ -11,6 +11,8 @@ import 'package:archive/archive_io.dart' show OutputFileStream;
 import 'package:koni_archive_core/io.dart' as arc;
 import 'package:koni_rar/koni_rar.dart' show RarFormat;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/physics.dart' as physics;
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as path;
@@ -21,12 +23,20 @@ import 'narration.dart' hide Row;
 
 part 'session.dart';
 part 'design.dart';
+part 'illustrations.dart';
+part 'components.dart';
 part 'book_model.dart';
 part 'library.dart';
+part 'library_menu.dart';
 part 'organize.dart';
 part 'settings.dart';
 part 'preferences.dart';
+part 'personalization.dart';
 part 'reader.dart';
+part 'drawing.dart';
+part 'reader_art.dart';
+part 'reader_jumps.dart';
+part 'reader_dock.dart';
 part 'audio.dart';
 part 'native_session.dart';
 part 'catalog.dart';
@@ -58,11 +68,13 @@ class Alessandria extends StatefulWidget {
   State<Alessandria> createState() => _AppState();
 }
 
-class _AppState extends State<Alessandria> {
+class _AppState extends State<Alessandria> with WidgetsBindingObserver {
   Session get s => widget.session;
   final nav = GlobalKey<NavigatorState>();
   final messages = GlobalKey<ScaffoldMessengerState>();
   bool? fullscreen;
+  bool keyboardOpen = false;
+  Timer? restoreBars;
   Object? paletteKey;
   late ThemeData light, dark;
 
@@ -70,6 +82,7 @@ class _AppState extends State<Alessandria> {
   void initState() {
     super.initState();
     s.onPrompt = handle;
+    WidgetsBinding.instance.addObserver(this);
     s.addListener(updateBars);
     updateBars();
     if (s is NativeSession)
@@ -82,13 +95,30 @@ class _AppState extends State<Alessandria> {
   // toggling them would repaginate the book and move the selected word.
   bool get immersive => s.reading && s.reader['kind'] != 'audio';
 
-  void updateBars() {
+  void updateBars({bool force = false}) {
     final hide = immersive;
-    if (hide == fullscreen || widget.canvas != null) return;
+    if ((!force && hide == fullscreen) || widget.canvas != null) return;
     fullscreen = hide;
-    SystemChrome.setEnabledSystemUIMode(
-      hide ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
-    );
+    if (s is NativeSession && Platform.isAndroid) {
+      unawaited(s.channel.invokeMethod<void>('readerBars', {'reading': hide}));
+    }
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (widget.canvas != null || !Platform.isAndroid) return;
+    final visible = View.of(context).viewInsets.bottom > 0;
+    if (visible == keyboardOpen) return;
+    keyboardOpen = visible;
+    restoreBars?.cancel();
+    // Android temporarily requires navigation while typing and for the
+    // first second after dismissal. Leave swipe-revealed bars to Android.
+    if (!visible) {
+      restoreBars = Timer(
+        const Duration(milliseconds: 1100),
+        () => updateBars(force: true),
+      );
+    }
   }
 
   Future<void> handle(String name, Data data) async {
@@ -109,12 +139,59 @@ class _AppState extends State<Alessandria> {
             ),
           );
       case 'confirm':
-        final ok = await confirm(
-          ctx,
-          data.str('title'),
-          data.str('message'),
-          data.str('action'),
-        );
+        final ok = data['preview'] == null
+            ? await confirm(
+                ctx,
+                data.str('title'),
+                data.str('message'),
+                data.str('action'),
+              )
+            : await showDialog<bool>(
+                    context: ctx,
+                    builder: (c) => AlertDialog(
+                      title: Text(data.str('title')),
+                      scrollable: true,
+                      content: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(data.str('message')),
+                          const SizedBox(height: 12),
+                          Image.file(
+                            File(data.str('preview')),
+                            cacheWidth: 512,
+                            height: 220,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, _, _) => const Text(
+                              'This image could not be opened. Your current cover is unchanged.',
+                            ),
+                            frameBuilder: (ctx, image, frame, _) =>
+                                frame == null
+                                ? const LinearProgressIndicator()
+                                : Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      image,
+                                      const SizedBox(height: 16),
+                                      FilledButton(
+                                        onPressed: () => Navigator.pop(c, true),
+                                        child: Text(data.str('action')),
+                                      ),
+                                    ],
+                                  ),
+                          ),
+                        ],
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(c, false),
+                          child: Text(
+                            MaterialLocalizations.of(c).cancelButtonLabel,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ) ??
+                  false;
         s.send('confirm', id: data.str('key'), value: ok);
       case 'note':
         await sheet(
@@ -128,9 +205,18 @@ class _AppState extends State<Alessandria> {
           ],
         );
       case 'edit':
-        final text = await showDialog<String>(
-          context: ctx,
-          builder: (c) => EditTextDialog(data.str('value')),
+        final text = await Navigator.push<String>(
+          ctx,
+          MaterialPageRoute(
+            builder: (c) => _Surface(
+              s,
+              _readerArea(s),
+              (_) => EditTextDialog(
+                data.str('value'),
+                segment: data.flag('segment'),
+              ),
+            ),
+          ),
         );
         s.send('edit', value: text);
     }
@@ -138,6 +224,8 @@ class _AppState extends State<Alessandria> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    restoreBars?.cancel();
     s.removeListener(updateBars);
     s.dispose();
     super.dispose();
@@ -156,6 +244,7 @@ class _AppState extends State<Alessandria> {
         s.prefs['systemPalette'],
         s.prefs['contrast'],
         s.prefs['compact'],
+        s.prefs['radius'],
       );
       if (key != paletteKey) {
         paletteKey = key;
@@ -192,7 +281,11 @@ class _AppState extends State<Alessandria> {
               fit: StackFit.expand,
               children: [
                 if (s.reading && s.reader['kind'] != 'audio')
-                  widget.canvas ?? BookView(s as NativeSession),
+                  _Surface(
+                    s,
+                    _readerArea(s),
+                    (_) => widget.canvas ?? BookView(s as NativeSession),
+                  ),
                 if (!s.ready &&
                     s is NativeSession &&
                     (s as NativeSession).startupError != null)
@@ -232,7 +325,8 @@ class _AppState extends State<Alessandria> {
 }
 
 class EditTextDialog extends StatefulWidget {
-  const EditTextDialog(this.text, {super.key});
+  const EditTextDialog(this.text, {super.key, this.segment = false});
+  final bool segment;
   final String text;
   @override
   State<EditTextDialog> createState() => _EditTextState();
@@ -246,25 +340,87 @@ class _EditTextState extends State<EditTextDialog> {
     super.dispose();
   }
 
+  bool get dirty => text.text != widget.text;
+  Future<void> cancel() async {
+    if (!dirty ||
+        await confirm(
+          context,
+          'Discard draft?',
+          'Changes to this local text have not been saved.',
+          'Discard',
+        )) {
+      if (mounted) Navigator.pop(context);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Edit text'),
-    scrollable: true,
-    content: TextField(
-      controller: text,
-      minLines: 4,
-      maxLines: 12,
-      autofocus: true,
+  Widget build(BuildContext context) => PopScope<String>(
+    canPop: !dirty,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) cancel();
+    },
+    child: Scaffold(
+      appBar: AppBar(
+        title: Text(widget.segment ? 'Edit transcript' : 'Edit section'),
+        leading: BackButton(onPressed: cancel),
+        actions: [
+          action(
+            'Undo changes',
+            Icons.undo,
+            dirty ? () => setState(() => text.text = widget.text) : null,
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (MediaQuery.viewInsetsOf(context).bottom == 0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Text(
+                    widget.segment ? 'Only this transcript segment changes.' : 'This edits the whole section in your local copy. Review highlights before saving.',
+                  ),
+                ),
+              Expanded(
+                child: TextField(
+                  controller: text,
+                  expands: true,
+                  minLines: null,
+                  maxLines: null,
+                  autofocus: true,
+                  textAlignVertical: TextAlignVertical.top,
+                  style: const TextStyle(height: 1.55),
+                  decoration: InputDecoration(
+                    labelText: widget.segment
+                        ? 'Transcript segment'
+                        : 'Section text',
+                    alignLabelWithHint: true,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(height: 8),
+              OverflowBar(
+                alignment: MainAxisAlignment.end,
+                spacing: 10,
+                children: [
+                  TextButton(onPressed: cancel, child: const Text('Cancel')),
+                  FilledButton.icon(
+                    onPressed: dirty
+                        ? () => Navigator.pop(context, text.text)
+                        : null,
+                    icon: const Icon(Icons.check),
+                    label: const Text('Save'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, text.text),
-        child: const Text('Save'),
-      ),
-    ],
   );
 }
