@@ -11,12 +11,13 @@ class _LibraryState extends State<LibraryScreen> {
   Session get s => widget.s;
   final search = TextEditingController();
   final libraryScroll = ScrollController();
-  String kind = 'All', query = '', field = '', filter = '';
+  String query = '', field = '', filter = '';
+  final kinds = <String>{};
+  String? get kind => kinds.length == 1 ? kinds.single : null;
   String? folder;
   bool searching = false;
   int tab = 0;
   static const filters = [
-    'All',
     'Books',
     'Audio',
     'Manga',
@@ -24,11 +25,13 @@ class _LibraryState extends State<LibraryScreen> {
     'Recent',
     'Images',
   ];
-  void selectKind(String value) => setState(() => kind = value);
+  void selectKind(String value) => setState(() {
+    if (!kinds.add(value)) kinds.remove(value);
+  });
   void clearScope() {
     setState(() {
       tab = 0;
-      kind = 'All';
+      kinds.clear();
       folder = null;
       field = '';
       filter = '';
@@ -73,20 +76,25 @@ class _LibraryState extends State<LibraryScreen> {
     context,
     'Show in library',
     (c) => [
-      Wrap(
-        spacing: 8,
-        children: [
-          for (final k in filters)
-            FilterChip(
-              visualDensity: VisualDensity.standard,
-              label: Text(tr(c, k)),
-              selected: k == kind,
-              onSelected: (_) {
-                Navigator.pop(c);
-                selectKind(k);
-              },
-            ),
-        ],
+      StatefulBuilder(
+        builder: (c, redraw) => Wrap(
+          spacing: 8,
+          children: [
+            for (final k in filters)
+              FilterChip(
+                visualDensity: VisualDensity.standard,
+                label: Text(tr(c, k)),
+                selected: kinds.contains(k),
+                onSelected: (_) => redraw(() => selectKind(k)),
+              ),
+            if (kinds.isNotEmpty)
+              TextButton.icon(
+                icon: const Icon(Icons.filter_alt_off_outlined),
+                label: Text(tr(c, 'Clear filters')),
+                onPressed: () => redraw(() => setState(kinds.clear)),
+              ),
+          ],
+        ),
       ),
       tile(Icons.folder_outlined, tr(c, 'Browse by folder or tag'), () {
         Navigator.pop(c);
@@ -101,7 +109,7 @@ class _LibraryState extends State<LibraryScreen> {
             '${tr(c, 'No results for')} “${search.text.trim()}”',
             'Try a shorter title or a different author.',
           )
-        : folder == '' && kind == 'All'
+        : folder == '' && kinds.isEmpty
         ? (
             'No direct imports',
             'Files added individually will appear here. Your connected folders are still available.',
@@ -270,7 +278,7 @@ class _LibraryState extends State<LibraryScreen> {
       setState(() {
         field = key;
         filter = selected;
-        kind = 'All';
+        kinds.clear();
       });
       Navigator.pop(c);
     }
@@ -280,7 +288,9 @@ class _LibraryState extends State<LibraryScreen> {
   void initState() {
     super.initState();
     final old = s.shelfPosition;
-    kind = old.str('kind', 'All');
+    kinds.addAll(
+      filters.where((k) => old.items('kinds').contains(k) || old['kind'] == k),
+    );
     filter = old.str('filter');
     field = old.str('field');
     folder = old['folder'];
@@ -292,7 +302,7 @@ class _LibraryState extends State<LibraryScreen> {
   @override
   void dispose() {
     s.shelfPosition = {
-      'kind': kind,
+      'kinds': kinds.toList(),
       'field': field,
       'filter': filter,
       'folder': folder,
@@ -305,6 +315,8 @@ class _LibraryState extends State<LibraryScreen> {
   }
 
   List<Data> get results {
+    // Formats are alternatives. Favorites and Recent narrow that union.
+    final formats = kinds.difference(const {'Favorites', 'Recent'});
     final paths = {if (folder != null) folder!};
     for (final f in s.library.rows('folders')) {
       if (paths.contains(f['parentId'])) paths.add(f.str('id'));
@@ -324,22 +336,24 @@ class _LibraryState extends State<LibraryScreen> {
             ...b.items('tags'),
           ].any((v) => v != null && v.toString().toLowerCase().contains(query)))
         return false;
-      return switch (kind) {
-        'Favorites' => b.flag('favorite'),
-        'Recent' => b.integer('opened') > 0 && !b.flag('readingHidden'),
-        'Books' => ['epub', 'text', 'pdf'].contains(b['kind']),
-        'Audio' => b['kind'] == 'audio',
-        'Manga' => b['kind'] == 'manga' && b['label'] != 'Image',
-        'Images' => b['label'] == 'Image',
-        _ => true,
-      };
+      if (kinds.contains('Favorites') && !b.flag('favorite')) return false;
+      if (kinds.contains('Recent') &&
+          (b.integer('opened') <= 0 || b.flag('readingHidden')))
+        return false;
+      return formats.isEmpty ||
+          formats.contains(switch (b['kind']) {
+            'epub' || 'text' || 'pdf' => 'Books',
+            'audio' => 'Audio',
+            'manga' when b['label'] != 'Image' => 'Manga',
+            _ => b['label'] == 'Image' ? 'Images' : null,
+          });
     }).toList();
   }
 
   void selectFolder(BuildContext c, Data f) {
     setState(() {
       folder = f.str('id');
-      kind = 'All';
+      kinds.clear();
       field = '';
       filter = '';
     });
@@ -485,11 +499,11 @@ class _LibraryState extends State<LibraryScreen> {
         searching &&
         query.isEmpty &&
         recent.isNotEmpty &&
-        kind == 'All' &&
+        kinds.isEmpty &&
         folder == null &&
         field.isEmpty;
     final visible = recentsOnly ? recent : filtered;
-    if (kind == 'Recent')
+    if (kinds.contains('Recent'))
       filtered.sort(
         (a, b) => b.integer('opened').compareTo(a.integer('opened')),
       );
@@ -503,7 +517,7 @@ class _LibraryState extends State<LibraryScreen> {
         !searching &&
         !empty &&
         recent.isNotEmpty &&
-        kind == 'All' &&
+        kinds.isEmpty &&
         folder == null &&
         field == '' &&
         mode != 'Full 3D';
@@ -653,7 +667,7 @@ class _LibraryState extends State<LibraryScreen> {
                         controller: libraryScroll,
                         key: PageStorageKey((
                           mode,
-                          kind,
+                          filters.where(kinds.contains).join(','),
                           field,
                           filter,
                           folder,
@@ -728,37 +742,31 @@ class _LibraryState extends State<LibraryScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    if (hero)
-                                      ValueListenableBuilder(
-                                        valueListenable: s.audio,
-                                        builder: (c, a, _) {
-                                          final active = s.byId[a['id']];
-                                          final title =
-                                              s.byId[active?['link']] ??
-                                              active ??
-                                              recent.first;
-                                          return ContinueCard(
-                                            s,
-                                            title,
-                                            playback: active == null
-                                                ? const {}
-                                                : a,
-                                          );
-                                        },
-                                      ),
-                                    const SizedBox(height: 10),
                                     Wrap(
                                       spacing: narrow ? 4 : 6,
                                       runSpacing: 2,
                                       children: [
-                                        for (final k
-                                            in (filters.take(3).contains(kind)
-                                                ? filters.take(3)
-                                                : ['All', kind]))
+                                        for (final k in filters.where(
+                                          (k) =>
+                                              k == 'Books' ||
+                                              k == 'Audio' ||
+                                              kinds.contains(k),
+                                        ))
                                           FilterChip(
+                                            showCheckmark: false,
+                                            avatar: Icon(
+                                              kinds.contains(k)
+                                                  ? Icons.check_rounded
+                                                  : k == 'Books'
+                                                  ? Icons.menu_book_rounded
+                                                  : k == 'Audio'
+                                                  ? Icons.headphones_rounded
+                                                  : Icons.filter_alt_outlined,
+                                              size: 18,
+                                            ),
                                             visualDensity:
                                                 VisualDensity.standard,
-                                            shape: kind == k
+                                            shape: kinds.contains(k)
                                                 ? RoundedRectangleBorder(
                                                     borderRadius:
                                                         BorderRadius.circular(
@@ -781,7 +789,7 @@ class _LibraryState extends State<LibraryScreen> {
                                               horizontal: narrow ? 3 : 6,
                                             ),
                                             label: Text(tr(context, k)),
-                                            selected: kind == k,
+                                            selected: kinds.contains(k),
                                             onSelected: (_) => selectKind(k),
                                           ),
                                         ActionChip(
@@ -805,6 +813,26 @@ class _LibraryState extends State<LibraryScreen> {
                                         ),
                                       ],
                                     ),
+                                    if (hero) const SizedBox(height: 8),
+                                    if (hero)
+                                      ValueListenableBuilder(
+                                        valueListenable: s.audio,
+                                        builder: (c, a, _) {
+                                          final active = s.byId[a['id']];
+                                          final title =
+                                              s.byId[active?['link']] ??
+                                              active ??
+                                              recent.first;
+                                          return ContinueCard(
+                                            s,
+                                            title,
+                                            playback: active == null
+                                                ? const {}
+                                                : a,
+                                          );
+                                        },
+                                      ),
+                                    const SizedBox(height: 10),
                                     if (folder != null || field.isNotEmpty)
                                       Wrap(
                                         spacing: 6,
@@ -881,7 +909,7 @@ class _LibraryState extends State<LibraryScreen> {
                                               ),
                                             ),
                                           ),
-                                          if (kind != 'Recent')
+                                          if (!kinds.contains('Recent'))
                                             IconButton.filledTonal(
                                               tooltip: tr(context, 'Sort'),
                                               onPressed: () => sort(context),
@@ -954,12 +982,14 @@ class _LibraryState extends State<LibraryScreen> {
                                     ? _bookList(
                                         s,
                                         visible,
-                                        recent: kind == 'Recent' || recentsOnly,
+                                        recent:
+                                            kinds.contains('Recent') ||
+                                            recentsOnly,
                                         featureFirst:
                                             !searching &&
-                                            (kind == 'Recent' ||
+                                            (kinds.contains('Recent') ||
                                                 kind == 'Audio' ||
-                                                kind == 'All' && !hero),
+                                                kinds.isEmpty && !hero),
                                       )
                                     : mode == 'Shelves'
                                     ? Shelves(s, filtered)
@@ -1106,83 +1136,92 @@ Widget bookTile(
   VoidCallback select, {
   Widget? trailing,
   String? subtitle,
-}) => ListTile(
-  contentPadding: EdgeInsets.symmetric(
-    vertical: _dense(c) ? 3 : 7,
-    horizontal: 12,
-  ),
-  onTap: select,
-  leading: SizedBox(width: 40, height: 56, child: _LibraryArt(s, book)),
-  titleTextStyle: Theme.of(c).textTheme.titleMediumEmphasized
-      ?.copyWith(color: colors(c).onSurface),
-  subtitleTextStyle: Theme.of(c).textTheme.bodySmall
-      ?.copyWith(color: colors(c).onSurfaceVariant),
-  title: Text(book.str('title'), maxLines: 2, overflow: TextOverflow.ellipsis),
-  subtitle: Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        subtitle ?? _bookSummary(c, book),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
-      if (_readFraction(book) case final double value when value > 0) ...[
-        const SizedBox(height: 6),
-        _ReadingProgress(value, small: true),
+}) {
+  return ListTile(
+    key: ValueKey("book-row-${book.str('id')}"),
+    contentPadding: EdgeInsets.symmetric(
+      vertical: _dense(c) ? 3 : 7,
+      horizontal: 12,
+    ),
+    onTap: select,
+    leading: SizedBox(width: 40, height: 56, child: _LibraryArt(s, book)),
+    titleTextStyle: Theme.of(c).textTheme.titleMediumEmphasized
+        ?.copyWith(color: colors(c).onSurface),
+    subtitleTextStyle: Theme.of(c).textTheme.bodySmall
+        ?.copyWith(color: colors(c).onSurfaceVariant),
+    title: Text(
+      book.str('title'),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    ),
+    subtitle: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          subtitle ?? _bookSummary(c, book),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        if (_readFraction(book) case final double value when value > 0) ...[
+          const SizedBox(height: 6),
+          _ReadingProgress(value, small: true),
+        ],
       ],
-    ],
-  ),
-  trailing:
-      trailing ??
-      (book.flag('favorite')
-          ? Icon(Icons.star_rounded, color: colors(c).primary)
-          : null),
-);
+    ),
+    trailing:
+        trailing ??
+        (book.flag('favorite')
+            ? Icon(Icons.star_rounded, color: colors(c).primary)
+            : null),
+  );
+}
 
 Widget _bookList(
   Session s,
   List<Data> items, {
   bool recent = false,
   bool featureFirst = false,
-}) => SliverList.builder(
-  itemCount: items.length,
-  itemBuilder: (c, i) => Padding(
-    padding: const EdgeInsets.only(bottom: 2),
-    child: i == 0 && featureFirst && !_plain(c)
-        ? _feature(
-            c,
-            s,
-            bookTile(
+}) {
+  return SliverList.builder(
+    itemCount: items.length,
+    itemBuilder: (c, i) => Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: i == 0 && featureFirst && !_plain(c)
+          ? _feature(
               c,
               s,
-              items[i],
-              () => details(c, s, items[i]),
-              subtitle: recent
-                  ? _recentSummary(c, items[i])
-                  : _bookSummary(c, items[i]),
-              trailing: const Icon(Icons.chevron_right),
-            ),
-          )
-        : Material(
-            color: colors(c).surfaceContainer,
-            clipBehavior: Clip.antiAlias,
-            borderRadius: _corners(24, i, items.length),
-            child: bookTile(
-              c,
-              s,
-              items[i],
-              () => details(c, s, items[i]),
-              subtitle: recent ? _recentSummary(c, items[i]) : null,
-              trailing: Icon(
-                items[i].flag('favorite')
-                    ? Icons.star_rounded
-                    : Icons.chevron_right,
+              bookTile(
+                c,
+                s,
+                items[i],
+                () => details(c, s, items[i]),
+                subtitle: recent
+                    ? _recentSummary(c, items[i])
+                    : _bookSummary(c, items[i]),
+                trailing: const Icon(Icons.chevron_right),
+              ),
+            )
+          : Material(
+              color: colors(c).surfaceContainer,
+              clipBehavior: Clip.antiAlias,
+              borderRadius: _corners(24, i, items.length),
+              child: bookTile(
+                c,
+                s,
+                items[i],
+                () => details(c, s, items[i]),
+                subtitle: recent ? _recentSummary(c, items[i]) : null,
+                trailing: Icon(
+                  items[i].flag('favorite')
+                      ? Icons.star_rounded
+                      : Icons.chevron_right,
+                ),
               ),
             ),
-          ),
-  ),
-);
+    ),
+  );
+}
 
 // A saved layout index is in reader pages. Printed page counts and
 // section numbers are different units and must never be mixed here.
@@ -1239,6 +1278,14 @@ class ContinueCard extends StatelessWidget {
     final progress = _readFraction(b);
     final live = playback.isNotEmpty;
     final id = playback.str('id');
+    final paired = _linkedActions(
+      context,
+      s,
+      b,
+      scope: 'library',
+      compact: style.compact,
+      active: live ? recording : null,
+    );
     final outer = Radius.circular(_corner(context, 21));
     final join = Radius.circular(_corner(context, 5));
     RoundedRectangleBorder edge(bool start) => RoundedRectangleBorder(
@@ -1250,39 +1297,66 @@ class ContinueCard extends StatelessWidget {
     final actions = live
         ? Row(
             children: [
-              Expanded(
-                child: FilledButton.icon(
-                  key: const ValueKey('expand-recording'),
-                  onPressed: () => s.send(
-                    s.playerRecording == id ? 'player' : 'open',
-                    id: id,
+              if (paired != null)
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 6,
+                    children: [
+                      Text(
+                        [
+                          clock(playback.number('time')),
+                          if (playback.number('duration') > 0)
+                            clock(playback.number('duration')),
+                        ].join(' / '),
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                      if (playback.number('duration') > 0)
+                        _ReadingProgress(
+                          (playback.number('time') /
+                                  playback.number('duration'))
+                              .clamp(0, 1),
+                          small: true,
+                        ),
+                    ],
                   ),
-                  icon: Icon(
-                    audio || s.playerRecording == id
-                        ? Icons.headphones_rounded
-                        : Icons.menu_book_rounded,
-                  ),
-                  label: Text(
-                    tr(
-                      context,
+                )
+              else
+                Expanded(
+                  child: FilledButton.icon(
+                    key: const ValueKey('expand-recording'),
+                    onPressed: () => s.send(
+                      s.playerRecording == id ? 'player' : 'open',
+                      id: id,
+                    ),
+                    icon: Icon(
                       audio || s.playerRecording == id
-                          ? 'Expand audio'
-                          : 'Continue',
+                          ? Icons.headphones_rounded
+                          : Icons.menu_book_rounded,
                     ),
-                    textAlign: TextAlign.center,
-                  ),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 52),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(_corner(context, 21)),
+                    label: Text(
+                      tr(
+                        context,
+                        audio || s.playerRecording == id
+                            ? 'Expand audio'
+                            : 'Continue',
+                      ),
+                      textAlign: TextAlign.center,
                     ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 8,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 52),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(
+                          _corner(context, 21),
+                        ),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 8,
+                      ),
                     ),
                   ),
                 ),
-              ),
               const SizedBox(width: 8),
               _playButton(
                 s,
@@ -1318,81 +1392,104 @@ class ContinueCard extends StatelessWidget {
               ),
             ],
           )
-        : _pinBar(
-            context,
-            style,
-            {
-              _Pin.read: open,
-              _Pin.bookmarks: () => _openTool(context, s, b, _Pin.bookmarks),
-              _Pin.details: () => details(context, s, b),
-              if (recording != null)
-                _Pin.listen: () {
-                  final id = recording.str('id');
-                  if (!MediaQuery.disableAnimationsOf(context))
-                    s.beginPlayFeedback(id);
-                  s.send('resumeAudio', id: id);
-                },
-            },
-            labels: {
-              _Pin.read: tr(
+        : paired ??
+              _pinBar(
                 context,
-                !audio && !_isImage(b) && style.raw.isNotEmpty
-                    ? 'Read'
-                    : _openLabel(b),
-              ),
-              if (audio) _Pin.listen: tr(context, 'Resume'),
-            },
-            icons: {
-              _Pin.read: audio && b['link'] != null
-                  ? Icons.menu_book_outlined
-                  : _formatIcon(b),
-              if (audio) _Pin.listen: Icons.play_arrow_rounded,
-            },
-            primary: true,
-            fallback: _Pin.read,
-          );
-    if (style.compact && !live)
-      return _feature(
-        context,
-        s,
-        Row(
-          children: [
-            Expanded(
-              child: InkWell(
-                key: const ValueKey('compact-resume-details'),
-                borderRadius: BorderRadius.circular(_corner(context, 14)),
-                onTap: () => details(context, s, b),
-                child: Row(
+                style,
+                {
+                  _Pin.read: open,
+                  _Pin.bookmarks: () =>
+                      _openTool(context, s, b, _Pin.bookmarks),
+                  _Pin.details: () => details(context, s, b),
+                  if (recording != null)
+                    _Pin.listen: () {
+                      final id = recording.str('id');
+                      if (!MediaQuery.disableAnimationsOf(context))
+                        s.beginPlayFeedback(id);
+                      s.send('resumeAudio', id: id);
+                    },
+                },
+                labels: {
+                  _Pin.read: tr(
+                    context,
+                    !audio && !_isImage(b) && style.raw.isNotEmpty
+                        ? 'Read'
+                        : _openLabel(b),
+                  ),
+                  if (audio) _Pin.listen: tr(context, 'Resume'),
+                },
+                icons: {
+                  _Pin.read: audio && b['link'] != null
+                      ? Icons.menu_book_outlined
+                      : _formatIcon(b),
+                  if (audio) _Pin.listen: Icons.play_arrow_rounded,
+                },
+                primary: true,
+                fallback: _Pin.read,
+              );
+    if (style.compact && !live) {
+      final info = KeyedSubtree(
+        key: paired != null && style.pins.contains(_Pin.details)
+            ? const ValueKey('pin-library-details')
+            : null,
+        child: InkWell(
+          key: const ValueKey('compact-resume-details'),
+          borderRadius: BorderRadius.circular(_corner(context, 14)),
+          onTap: () => details(context, s, b),
+          child: Row(
+            children: [
+              SizedBox(width: 44, height: 66, child: _LibraryArt(s, b)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(width: 44, height: 66, child: _LibraryArt(s, b)),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            tr(context, 'Resume'),
-                            style: Theme.of(context).textTheme.labelSmall,
-                          ),
-                          Text(
-                            b.str('title'),
-                            overflow: TextOverflow.ellipsis,
-                            maxLines: 2,
-                            style: displayType(context, 24),
-                          ),
-                        ],
-                      ),
+                    Text(
+                      tr(context, 'Resume'),
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                    Text(
+                      b.str('title'),
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 2,
+                      style: displayType(context, 24),
                     ),
                   ],
                 ),
               ),
-            ),
-            const SizedBox(width: 4),
-            SizedBox(width: style.pins.length == 2 ? 108 : 52, child: actions),
-          ],
+            ],
+          ),
         ),
       );
+      return _feature(
+        context,
+        s,
+        LayoutBuilder(
+          builder: (c, box) {
+            final width = paired != null
+                ? 174.0
+                : style.pins.length == 2
+                ? 108.0
+                : 52.0;
+            if (box.maxWidth < width + 172) {
+              return Column(
+                spacing: 8,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [info, actions],
+              );
+            }
+            return Row(
+              spacing: 4,
+              children: [
+                Expanded(child: info),
+                SizedBox(width: width, child: actions),
+              ],
+            );
+          },
+        ),
+      );
+    }
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 620),
@@ -1441,9 +1538,10 @@ class ContinueCard extends StatelessWidget {
                         Text(
                           [
                             _positionOf(b, context),
-                            if (live)
+                            if (live && paired == null)
                               clock(playback.number('time'))
-                            else if (!audio &&
+                            else if (!live &&
+                                !audio &&
                                 recording != null &&
                                 recording.number('time') > 0)
                               '${tr(context, 'Audio')} ${clock(recording.number('time'))}',
@@ -1503,7 +1601,17 @@ class ContinueCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 16),
+              if (paired != null && live) ...[
+                paired,
+                const SizedBox(height: 8),
+              ],
               actions,
+              if (paired != null && style.pins.contains(_Pin.details)) ...[
+                const SizedBox(height: 6),
+                _pinBar(context, style, {
+                  _Pin.details: () => details(context, s, b),
+                }),
+              ],
             ],
           ),
         ),

@@ -181,7 +181,9 @@ class Speech {
   void buffer() {
     if (book == null || book != s.sound || !s.linked || s.timing == null)
       return;
-    final t = book!.number('time'), length = book!.number('duration');
+    final opening = s.repairs.openingBufferMs;
+    final t = opening == null ? book!.number('time') : opening / 1000;
+    final length = book!.number('duration');
     final index = s.timing!, d = s.doc!;
     if (d.pages.isEmpty || length <= 0) return;
     final p =
@@ -208,6 +210,14 @@ class Speech {
       while (cursor < end && queued.length < 5) {
         final gap = s.repairs.firstGap(index, cursor, end, continuous: true);
         if (gap == null) break;
+        // The sequential decoder already owns the next window. Queuing
+        // urgent copies of it on the shared CPU starves subsequent windows.
+        // Still repair gaps behind it and prioritize seeks out of range.
+        if (through >= 12 &&
+            t < through &&
+            (s.repairs.buffering || t + 12 < through) &&
+            gap >= (through - 6) * 1000)
+          break;
         // A 24 s clip starts six seconds before the hole. Overlap the
         // next one by eight seconds, or five on a slow decoder so more
         // of the shared worker's time goes to speech we haven't heard.
@@ -513,6 +523,9 @@ class Speech {
         return;
       }
       through = result.number('through');
+      if (s.sound == b && !s.repairs.compact) {
+        s.repairs.scannedOpening(through.floor());
+      }
       // On a slow device the first 12 s can still be decoding when playback
       // reaches the next paragraph. Aim the first automatic clip ahead of it.
       if (through == 0 &&

@@ -6,6 +6,8 @@ Swipe up from the bottom edge to reveal Android’s Back, Home and Recents butto
 
 Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
 
+Tap **Books** and **Audio** together to see both in the library. Tap a selected filter again to remove it. With no filters selected, the full library and **Last opened** return. **More** offers additional filters.
+
 ## Add a book or audiobook
 
 On the welcome screen choose **Add books**. Once you have books, use **lighthouse → Add**. A connected folder lets Alessandria open books in place. Keep the originals in that folder and keep its Android permission. **Settings → Data and storage** controls whether new folder imports are copied. For files picked individually, enable **Link individual files** to keep their originals in place too. Archives and image sets can require local copies.
@@ -67,11 +69,13 @@ On narrow screens with enlarged text, the targets can form columns to keep label
 
 The player and expanded reader use a centered **Play** button. The illustrated transcript and folded reader use a scalloped button. Turning off **Follow narration** keeps the displayed lines in place. Turn it back on to follow the current line. Playback starts as soon as the player is ready. The brief animation shows that the tap registered. You can tap again to pause while it animates. Android's reduced-motion setting skips the animation.
 
-In book details choose **Link an audiobook**, or choose **Link an ebook** from the recording. Both views show the same connection. Double-tap a word to seek and play. The solid highlight uses recognized, imported or corrected timing. A lighter highlight with a dotted underline is an estimate. Different editions and omitted passages can cause drift. Manually turning a page suspends following. Double-tap a word to start following again.
+In book details choose **Link an audiobook**, or choose **Link an ebook** from the recording. Both views show the same connection. Double-tap a word to seek and play. The solid highlight uses recognized, imported or corrected timing. A lighter highlight with a dotted underline is an estimate. Different editions and omitted passages can cause drift. Turning a page yourself pauses the linked recording. Double-tap a word to resume there. Automatic page turns keep playing.
+
+If the recording skips an introduction, press **Play** from the beginning in the linked reader. With automatic transcription on, the reader looks for the first passage it can match. **Listen only** plays the recording without waiting for a match. Once a passage is found, **Matching ahead** shows how many seconds are ready. **Play now** starts at the matched passage using the available timings. Waiting for more words to be ready reduces interruptions.
 
 **Automatic transcription** controls whether linked work starts or resumes automatically. Use the player or activity list to pause work already running. A long recording can stay below 0.1% for some time. The elapsed time shows while the recognizer starts. Recognition runs on the device and can be slower than playback.
 
-With automatic transcription on, the reader requests short clips ahead of playback and adjusts the distance to the processing speed. If the optional Italian acoustic pack was installed earlier, the reader can also compare the printed phrase with independently heard words when there is enough free memory. This pack is separate from the APK. Playback does not wait for these checks.
+With automatic transcription on, the reader processes upcoming speech and requests short clips for gaps in the transcript. If the optional Italian acoustic pack was installed earlier, the reader can also compare the printed phrase with independently heard words when there is enough free memory. This pack is separate from the APK.
 
 ### What happens when you double-tap
 

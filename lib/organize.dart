@@ -525,6 +525,12 @@ class _BookActionsState extends State<_BookActions> {
     final cs = colors(c);
     final items = widget.items;
     final triple = items.length == 3;
+    // The last-opened card itself uses primaryContainer. Keep the Listen
+    // shape visible on that surface as well as on plain detail pages.
+    final listenFill = Color.alphaBlend(
+      cs.primary.withValues(alpha: .14),
+      cs.primaryContainer,
+    );
     final compact = widget.compact;
     final duration = _motion(c, pressed < 0 ? 300 : 135);
     final font = Theme.of(c).textTheme.labelLarge!
@@ -583,7 +589,7 @@ class _BookActionsState extends State<_BookActions> {
                 : 31,
           );
           final title = Text(
-            stack ? data.name : data.label,
+            stack && !triple ? data.name : data.label,
             style: font.copyWith(
               color: primary
                   ? cs.onPrimary
@@ -602,7 +608,7 @@ class _BookActionsState extends State<_BookActions> {
               backgroundColor: primary
                   ? cs.primary
                   : i == 2
-                  ? cs.primaryContainer
+                  ? listenFill
                   : cs.surfaceContainerHighest,
               foregroundColor: primary
                   ? cs.onPrimary
@@ -641,7 +647,7 @@ class _BookActionsState extends State<_BookActions> {
           );
           return Tooltip(
             message: data.name,
-            excludeFromSemantics: true,
+            excludeFromSemantics: !compact,
             child: button,
           );
         }
@@ -693,17 +699,110 @@ class _BookActionsState extends State<_BookActions> {
   }
 }
 
+// Resolve a pair from either side. Selecting a specific audiobook always
+// opens that edition, even if the same book has multiple narrators.
+Widget? _linkedActions(
+  BuildContext c,
+  Session s,
+  Data b, {
+  required String scope,
+  required bool compact,
+  bool preview = false,
+  Data? active,
+}) {
+  final audio = b['kind'] == 'audio';
+  final book = audio ? s.byId[b['link']] : b;
+  if (book == null || book['kind'] == 'audio') return null;
+  final choices = audio
+      ? [b]
+      : active != null && active['link'] == book['id']
+      ? [active]
+      : recordingsFor(s, book).toList();
+  if (choices.isEmpty) return null;
+  final library = scope == 'library';
+  final expandPlayer = active != null && s.playerRecording == active['id'];
+  Future<void> start(bool listen) async {
+    if (preview) return;
+    final selected = choices.length == 1
+        ? choices.single
+        : await sheet<Data>(
+            c,
+            'Choose an audiobook',
+            (ctx) => [
+              for (final recording in choices)
+                bookTile(
+                  ctx,
+                  s,
+                  recording,
+                  () => Navigator.pop(ctx, recording),
+                ),
+            ],
+          );
+    if (!c.mounted || selected == null || selected['link'] != book['id'])
+      return;
+    Navigator.popUntil(c, (r) => r.isFirst);
+    final target = !listen && !audio && choices.length == 1 && active == null
+        ? book
+        : selected;
+    await s.send(
+      listen ? (active == null ? 'resumeAudio' : 'player') : 'open',
+      id: target.str('id'),
+    );
+  }
+
+  return _BookActions([
+    (
+      id: 'pin-$scope-bookmarks',
+      icon: Icons.bookmark_outline_rounded,
+      name: tr(c, 'Bookmarks'),
+      label: tr(c, 'Bookmarks'),
+      run: () {
+        if (!preview) _openTool(c, s, book, _Pin.bookmarks);
+      },
+    ),
+    (
+      id: active != null && !expandPlayer
+          ? 'expand-recording'
+          : library
+          ? 'pin-library-read'
+          : '$scope-open',
+      icon: Icons.menu_book_rounded,
+      name: tr(c, 'Open linked reader'),
+      label: tr(c, 'Continue'),
+      run: () => start(false),
+    ),
+    (
+      id: expandPlayer
+          ? 'expand-recording'
+          : library
+          ? 'pin-library-listen'
+          : '$scope-listen',
+      icon: Icons.headphones_rounded,
+      name: tr(c, 'Listen'),
+      label: tr(c, 'Listen'),
+      run: () => start(true),
+    ),
+  ], compact: compact);
+}
+
 Widget _detailsShortcuts(
   BuildContext c,
   Session s,
   _Style style,
   Data b, {
   required VoidCallback open,
-  VoidCallback? listenNow,
+  bool preview = false,
 }) {
-  final linked = s.byId[b['link']];
-  final mainTitle = linked != null ? 'Open player' : _openLabel(b);
-  final text = linked ?? b;
+  final group = _linkedActions(
+    c,
+    s,
+    b,
+    scope: 'details',
+    compact: style.compact,
+    preview: preview,
+  );
+  final mainTitle = _openLabel(b);
+  final text = s.byId[b['link']] ?? b;
   final actions = <_Pin, VoidCallback>{
     _Pin.bookmarks: () => _openTool(c, s, b, _Pin.bookmarks),
     if (text['kind'] != 'audio')
@@ -713,8 +812,9 @@ Widget _detailsShortcuts(
       _Pin.highlights: () => _openTool(c, s, text, _Pin.highlights),
     },
   };
-  final first =
-      style.pins.where(actions.containsKey).firstOrNull ?? _Pin.bookmarks;
+  final first = group != null
+      ? _Pin.bookmarks
+      : style.pins.where(actions.containsKey).firstOrNull ?? _Pin.bookmarks;
   final secondary = actions.remove(first)!;
   final short = switch (mainTitle) {
     'Continue reading' => 'Continue',
@@ -725,32 +825,25 @@ Widget _detailsShortcuts(
   return Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _BookActions([
-        (
-          id: 'pin-details-${first.name}',
-          icon: first == _Pin.bookmarks
-              ? Icons.bookmark_outline_rounded
-              : first.icon,
-          name: tr(c, first.label),
-          label: tr(c, first == _Pin.notes ? 'Draw' : first.label),
-          run: secondary,
-        ),
-        (
-          id: 'details-open',
-          icon: _formatIcon(b),
-          name: tr(c, mainTitle),
-          label: tr(c, short),
-          run: open,
-        ),
-        if (listenNow != null)
-          (
-            id: 'details-listen',
-            icon: Icons.headphones_rounded,
-            name: tr(c, 'Listen'),
-            label: tr(c, 'Listen'),
-            run: listenNow,
-          ),
-      ], compact: style.compact),
+      group ??
+          _BookActions([
+            (
+              id: 'pin-details-${first.name}',
+              icon: first == _Pin.bookmarks
+                  ? Icons.bookmark_outline_rounded
+                  : first.icon,
+              name: tr(c, first.label),
+              label: tr(c, first == _Pin.notes ? 'Draw' : first.label),
+              run: secondary,
+            ),
+            (
+              id: 'details-open',
+              icon: _formatIcon(b),
+              name: tr(c, mainTitle),
+              label: tr(c, short),
+              run: open,
+            ),
+          ], compact: style.compact),
       if (style.pins.any(actions.containsKey)) ...[
         const SizedBox(height: 6),
         _pinBar(c, style, actions),
@@ -771,11 +864,7 @@ void details(BuildContext context, Session s, Data original) {
     final b = s.byId[id] ?? original;
     final linked = s.byId[b['link']];
     final recordings = recordingsFor(s, b).toList();
-    final canListen = recordings.length == 1 && b['kind'] != 'audio';
-    void listenNow() {
-      Navigator.popUntil(c, (r) => r.isFirst);
-      s.send('resumeAudio', id: recordings.single.str('id'));
-    }
+    final paired = linked != null || recordings.isNotEmpty;
 
     void open() {
       Navigator.popUntil(c, (r) => r.isFirst);
@@ -792,11 +881,6 @@ void details(BuildContext context, Session s, Data original) {
         Navigator.pop(c);
         s.send('remove', id: id);
       },
-    );
-    Widget listen() => FilledButton.tonalIcon(
-      icon: Icon(_Pin.listen.icon),
-      label: Text(tr(c, 'Listen')),
-      onPressed: listenNow,
     );
     return [
       if (full3D) BookInspection(s, b, key: ValueKey(id)),
@@ -854,15 +938,8 @@ void details(BuildContext context, Session s, Data original) {
         illustrated: !full3D && !_isImage(b),
       ),
       const SizedBox(height: 12),
-      if (!full3D) ...[
-        _detailsShortcuts(
-          c,
-          s,
-          _Style(_Area.details, s),
-          b,
-          open: open,
-          listenNow: canListen ? listenNow : null,
-        ),
+      if (!full3D || paired) ...[
+        _detailsShortcuts(c, s, _Style(_Area.details, s), b, open: open),
         const SizedBox(height: 10),
       ],
       _connected(c, [
@@ -888,22 +965,18 @@ void details(BuildContext context, Session s, Data original) {
         ),
       ]),
       const SizedBox(height: 12),
-      if (full3D) ...[
+      if (full3D && !paired) ...[
         FilledButton.icon(
           icon: Icon(_formatIcon(b)),
           label: Text(tr(c, mainTitle)),
           onPressed: open,
         ),
-        if (canListen) listen(),
       ],
       if (linked != null)
         TextButton.icon(
-          icon: const Icon(Icons.menu_book_outlined),
-          label: Text(tr(c, 'Open linked reader')),
-          onPressed: () {
-            Navigator.popUntil(c, (r) => r.isFirst);
-            s.send('open', id: id);
-          },
+          icon: const Icon(Icons.headphones_outlined),
+          label: Text(tr(c, 'Open player')),
+          onPressed: open,
         ),
       const SizedBox(height: 10),
       group(c, [

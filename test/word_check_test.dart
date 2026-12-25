@@ -8,13 +8,25 @@ import 'package:alessandria/narration.dart';
 import 'package:flutter/services.dart' show MethodCall;
 import 'package:flutter_test/flutter_test.dart';
 
+class _MemoryStore extends Store {
+  _MemoryStore() : super('');
+  @override
+  Future<void> save() async {}
+}
+
 class _SeekSession extends NativeSession {
   final commands = <Data>[];
   final appends = <Data>[];
+  final probes = <int>[];
+  bool emptyProbes = false;
   String result = '';
   @override
   Future<dynamic> platform(String op, [Data args = const {}]) async {
     if (op == 'media') commands.add(args);
+    if (emptyProbes && op == 'speech' && args['action'] == 'compact') {
+      probes.add(args.integer('center'));
+      return [];
+    }
     if (op == 'speech' && args['action'] == 'append') {
       appends.add(args);
       return true;
@@ -57,7 +69,7 @@ void main() {
     [],
   );
   _SeekSession session({bool compact = true}) {
-    final s = _SeekSession();
+    final s = _SeekSession()..store = _MemoryStore();
     s.prefs = {'compactAlignment': compact};
     s.reader = {'linked': 'sound', 'chrome': false, 'page': 0, 'tool': 'read'};
     s.sound = {'id': 'sound', 'duration': 480};
@@ -321,6 +333,245 @@ void main() {
       await draw();
       expect(find.text('5 / 1388'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'cold play scans past omitted print and waits for a verified phrase',
+    () async {
+      final s = session(compact: false);
+      s.audioInfo({'paused': true});
+      s.state = {'marks': <String, dynamic>{}};
+      s.doc!.pages = [const Leaf(0, 0, 4500), const Leaf(0, 4500, 10799)];
+      await s.media('play');
+      await clockEvent(s, s.serial, 0);
+      expect(
+        s.repairs.heldClip,
+        isNull,
+        reason: 'cold play shares the initial sequential window',
+      );
+      await s.speech.refill(s.sound!, s.speech.epoch);
+      expect(s.commands.where((c) => c['action'] == 'clip'), isEmpty);
+      s.speech.through = 12;
+      expect(s.repairs.heldClip, isNull);
+      expect(s.repairs.findingOpening, isTrue);
+      final index = Narration.build(
+        [text],
+        480000,
+        [
+          {
+            'words': [
+              for (int i = 0; i < 16; i++)
+                {
+                  'text': text.substring((610 + i) * 9, (610 + i) * 9 + 8),
+                  'start': 62 + i * .37,
+                  'end': 62 + i * .37 + .3,
+                },
+            ],
+          },
+        ],
+        {},
+        [],
+      );
+      expect(index.spokenOpening, 610);
+      s.timing = index;
+      s.syncTime();
+      expect(s.readingMap!.opening(0), isNull);
+      expect(
+        s.commands,
+        hasLength(1),
+        reason: 'do not jump to a later cached seek',
+      );
+      expect(s.highlight.value, -1);
+      s.repairs.scannedOpening(72);
+      expect(s.readingMap!.opening(0)?.word, 610);
+      s.syncTime();
+      expect(s.repairs.openingBufferMs, 62000);
+      expect(s.repairs.buffering, isTrue);
+      expect(s.sample, 0);
+      expect(s.highlight.value, -1);
+      s.repairs.playBuffered();
+      expect(s.commands.last['action'], 'word');
+      expect(s.commands.last['value'], 62000);
+      expect(s.highlight.value, 610);
+      expect(s.reader.integer('page'), 1);
+      expect(s.repairs.holding, isFalse);
+    },
+  );
+
+  test(
+    'a missed name does not cut the first measured clause off a sentence',
+    () {
+      Narration opening(String separator) => Narration.build(
+        [text.replaceRange(607 * 9 - 1, 607 * 9, separator)],
+        480000,
+        [
+          {
+            'words': [
+              for (int i = 600; i < 628; i++)
+                if (i < 607 || i >= 614)
+                  {
+                    'text': text.substring(i * 9, i * 9 + 8),
+                    'start': 17 + (i - 600) * .43,
+                    'end': 17.3 + (i - 600) * .43,
+                  },
+            ],
+          },
+        ],
+        {},
+        [],
+      );
+      final joined = opening(', ');
+      expect(joined.spokenOpening, 600);
+      expect(joined.rank[610], lessThan(2));
+      expect(opening('. ').spokenOpening, 614);
+      expect(opening('\n\n').spokenOpening, 614);
+    },
+  );
+
+  test(
+    'silence can retime an opening without discarding the recognized phrase',
+    () {
+      final s = session(compact: false);
+      final index = Narration.build(
+        [text],
+        480000,
+        [
+          {
+            'pauses': [
+              [17.06, 20.18],
+            ],
+            'words': [
+              for (int i = 0; i < 32; i++)
+                {
+                  'text': text.substring((610 + i) * 9, (610 + i) * 9 + 8),
+                  'start': 17 + i * .47,
+                  'end': 17.4 + i * .47,
+                },
+            ],
+          },
+        ],
+        {},
+        [],
+      );
+      expect(index.spokenOpening, 610);
+      expect(index.rank[610], greaterThanOrEqualTo(3));
+      expect(index.rank[611], 1, reason: 'timing moved after the pause');
+      expect(s.repairs.firstGap(index, 17000, 22000, continuous: true), isNull);
+    },
+  );
+
+  test('cold play fills from the first speech and starts only once', () async {
+    final s = session(compact: false);
+    s.audioInfo({'paused': true});
+    s.state = {'marks': <String, dynamic>{}};
+    await s.media('play');
+    await clockEvent(s, s.serial, 0);
+    Narration batch(int n) => Narration.build(
+      [text],
+      480000,
+      [
+        {
+          'words': [
+            for (int i = 0; i < n; i++)
+              {
+                'text': text.substring((610 + i) * 9, (610 + i) * 9 + 8),
+                'start': 17 + i * .4,
+                'end': 17.3 + i * .4,
+              },
+          ],
+        },
+      ],
+      {},
+      [],
+    );
+    s.speech.through = 40;
+    s.timing = batch(57);
+    s.syncTime();
+    expect(s.repairs.openingBufferMs, 17000);
+    expect(s.audio.value.integer('bufferSeconds'), inInclusiveRange(21, 24));
+    s.speech.buffer();
+    expect(
+      s.speech.queued,
+      isEmpty,
+      reason: 'do not preempt the sequential decoder',
+    );
+    expect(s.commands.where((c) => c['action'] == 'word'), isEmpty);
+    s.speech.through = 68;
+    s.timing = batch(126);
+    s.syncTime();
+    s.syncTime();
+    expect(
+      s.commands.where((c) => c['action'] == 'word').single['value'],
+      17000,
+    );
+    expect(s.repairs.openingBufferMs, isNull);
+    expect(s.repairs.holding, isFalse);
+    expect(s.highlight.value, 610);
+  });
+
+  test(
+    'a cancelled opening search cannot jump when a result arrives',
+    () async {
+      final s = session(compact: false);
+      s.audioInfo({'paused': true});
+      await s.media('play');
+      await clockEvent(s, s.serial, 0);
+      s.repairs.cancelWaiting();
+      s.repairs.scannedOpening(75);
+      s.timing = clock(300, 18000)..spokenOpening = 300;
+      s.syncTime();
+      expect(s.commands, hasLength(1));
+      expect(s.highlight.value, -1);
+    },
+  );
+
+  testWidgets('empty compact opening probes scan forward until cancelled', (
+    t,
+  ) async {
+    final s = session()..emptyProbes = true;
+    s.audioInfo({'paused': true});
+    await s.media('play');
+    await clockEvent(s, s.serial, 0);
+    for (int i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 155));
+    }
+    expect(s.probes, [12, 28, 44, 60, 76]);
+    expect(s.repairs.findingOpening, isTrue);
+    expect(s.highlight.value, -1);
+    expect(s.commands.single['action'], 'pause');
+    s.repairs.cancelWaiting();
+    await t.pump(const Duration(seconds: 1));
+    expect(s.probes, hasLength(5));
+  });
+
+  test(
+    'a repeated line or estimated-only words cannot authorize a chapter jump',
+    () {
+      const phrase =
+          'the bright harbour stands beyond the silent northern waters';
+      for (final estimated in [false, true]) {
+        final index = Narration.build(
+          [estimated ? phrase : '$phrase. $phrase.'],
+          60000,
+          [
+            {
+              'words': [
+                for (final (i, word) in phrase.split(' ').indexed)
+                  {
+                    'word': word,
+                    'start': 5 + i * .4,
+                    'end': 5.3 + i * .4,
+                    'estimated': estimated,
+                  },
+              ],
+            },
+          ],
+          {},
+          [],
+        );
+        expect(index.spokenOpening, -1);
+      }
     },
   );
 

@@ -80,6 +80,88 @@ void main() {
   }
 
   testWidgets(
+    'Books and Audio stay fixed and only the resume card has paired actions',
+    (t) async {
+      await load(t);
+      s.setPref('shelfMode', 'List');
+      await t.pumpAndSettle();
+      Finder chip(String name) => find.widgetWithText(FilterChip, name);
+      Finder button(String name) => find.byKey(ValueKey(name));
+      Future<void> tap(String name) async {
+        await t.ensureVisible(chip(name));
+        await t.pumpAndSettle();
+        await t.tap(chip(name));
+        await t.pumpAndSettle();
+      }
+
+      expect(chip('All'), findsNothing);
+      final audioRect = t.getRect(chip('Audio'));
+      await tap('Books');
+      expect(t.getRect(chip('Audio')), audioRect);
+      expect(button('book-row-b'), findsOneWidget);
+      expect(button('book-row-a'), findsNothing);
+      await tap('Audio');
+      expect(t.getRect(chip('Audio')), audioRect);
+      expect(t.widget<FilterChip>(chip('Books')).selected, isTrue);
+      expect(t.widget<FilterChip>(chip('Audio')).selected, isTrue);
+      for (final id in ['a', 'b']) {
+        expect(button('book-row-$id'), findsOneWidget);
+        expect(button('pin-row-$id-bookmarks'), findsNothing);
+        expect(button('row-$id-open'), findsNothing);
+        expect(button('row-$id-listen'), findsNothing);
+      }
+      await tap('Books');
+      expect(button('book-row-b'), findsNothing);
+      expect(button('book-row-a'), findsOneWidget);
+      await tap('Audio');
+      expect(find.byType(ContinueCard), findsOneWidget);
+      expect(button('pin-library-read'), findsOneWidget);
+      expect(button('pin-library-listen'), findsOneWidget);
+      expect(button('pin-library-bookmarks'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'reader title pans only on overflow and respects reduced motion',
+    (t) async {
+      await load(t);
+      Future<void> title(String value) async {
+        await event('reader', {
+          'id': 'b',
+          'title': value,
+          'text': true,
+          'ready': true,
+          'chrome': true,
+          'tool': 'read',
+          'count': 6,
+          'page': 0,
+        });
+        await t.pumpAndSettle();
+      }
+
+      ScrollController controller() => t
+          .widget<SingleChildScrollView>(
+            find.byKey(const ValueKey('reader-title-scroll')),
+          )
+          .controller!;
+      await title('I');
+      expect(controller().position.maxScrollExtent, 0);
+      await title('Reading the history of the ocean and the coast beyond it');
+      expect(controller().position.maxScrollExtent, greaterThan(0));
+      await t.pump(const Duration(seconds: 2));
+      await t.pump(const Duration(milliseconds: 450));
+      expect(controller().offset, greaterThan(0));
+      reducedMotion(t);
+      await title(
+        'Reading another extraordinarily long and expansive book title',
+      );
+      await t.pump(const Duration(seconds: 3));
+      await t.pump(const Duration(milliseconds: 450));
+      expect(controller().offset, 0);
+    },
+  );
+
+  testWidgets(
     'page numbers have no progress track and the selected tool clears the rim',
     (t) async {
       await load(t);
@@ -270,7 +352,7 @@ void main() {
     );
     final read = find.descendant(
       of: find.byType(ContinueCard),
-      matching: find.text('Continue reading'),
+      matching: find.text('Continue'),
     );
     final listen = find.descendant(
       of: find.byType(ContinueCard),
@@ -286,6 +368,25 @@ void main() {
     expect(sent.last['op'], 'resumeAudio');
     expect(sent.last['id'], 'a');
     await t.pump(const Duration(milliseconds: 810));
+  });
+  testWidgets('Continue keeps the selected edition of a linked recording', (
+    t,
+  ) async {
+    await load(t);
+    await event('library', {
+      ...s.library,
+      'books': [
+        ...s.books,
+        {'id': 'other', 'title': 'Another voice', 'kind': 'audio', 'link': 'b'},
+      ],
+    });
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('pin-library-read')));
+    await t.pumpAndSettle();
+    expect(find.text('Choose an audiobook'), findsOneWidget);
+    await t.tap(find.text('Another voice').last);
+    await t.pumpAndSettle();
+    expect(sent.last, {'op': 'open', 'id': 'other', 'value': null});
   });
   testWidgets('short and wrapping titles have equal covers and spines', (
     t,
@@ -791,6 +892,8 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Favorites'));
       await t.pumpAndSettle();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
       expect(find.text('No favorites yet'), findsOneWidget);
       await t.tap(find.text('Show all'));
       await t.pumpAndSettle();
@@ -1124,7 +1227,7 @@ void main() {
     final recording = s.byId['a']!;
     for (final (label, operation) in [
       ('Open player', 'player'),
-      ('Open linked reader', 'open'),
+      ('Continue', 'open'),
     ]) {
       details(t.element(find.byType(LibraryScreen)), s, recording);
       await t.pumpAndSettle();

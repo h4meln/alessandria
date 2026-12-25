@@ -666,8 +666,9 @@ class NativeSession extends Session with WidgetsBindingObserver {
         (start || scrub) &&
         linked &&
         visible &&
-        index != null &&
-        !repairs.coversPosition(index, scrub ? value.round() : sample);
+        (index == null
+            ? start && sample == 0 && doc?.flow == true
+            : !repairs.coversPosition(index, scrub ? value.round() : sample));
     if (['word', 'seek'].contains(action)) {
       serial++;
       sample = value.round();
@@ -1109,8 +1110,10 @@ class NativeSession extends Session with WidgetsBindingObserver {
       from = d.resolve(from - 1, null, previous: true) + 1;
     }
     final target = from + (forward ? step : -step);
-    if (target >= (d?.pages.length ?? reader.integer('count'))) return;
-    jump(target, backwards: !forward, browsing: true);
+    if (target >= (d?.pages.length ?? reader.integer('count')) ||
+        target < 0 && from == 0)
+      return;
+    jump(target, backwards: !forward);
   }
 
   void jump(
@@ -1119,7 +1122,6 @@ class NativeSession extends Session with WidgetsBindingObserver {
     bool? backwards,
     bool automatic = false,
     bool silent = false,
-    bool browsing = false,
   }) {
     final d = doc;
     if (d == null || d.pages.isEmpty) return;
@@ -1134,12 +1136,11 @@ class NativeSession extends Session with WidgetsBindingObserver {
       d.resolve(i + 1, null);
     }
     if (!automatic) {
-      // Explicit page turns can leave the audio running independently.
-      // A pending alignment or a provisional page still needs a stable pause.
-      final listen =
-          browsing && !d.measuring && !repairs.checking && readingMap != null;
+      // Only a manual turn detaches the page from the audio clock. Ignore
+      // outstanding playback callbacks until the new pause is acknowledged.
       repeatRange = null;
-      if (linked && following && !listen && !audio.value.flag('paused')) {
+      if (linked &&
+          (!audio.value.flag('paused') || audio.value.flag('starting'))) {
         serial++;
         audioInfo({'paused': true, 'starting': false});
         animate();

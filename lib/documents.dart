@@ -55,10 +55,31 @@ String? fileKind(String name) {
 // A paragraph is a range in the unchanged book text. Layout never edits
 // that string because bookmarks, annotation ranges and narration share it.
 class BookParagraph {
-  const BookParagraph(this.start, this.end, this.format, {this.space = 0});
+  const BookParagraph(
+    this.start,
+    this.end,
+    this.format, {
+    this.space = 0,
+    this.reflow = false,
+  });
   final int start, end;
   final ParagraphFormat format;
   final double space;
+  final bool reflow;
+
+  String displayText(String source) {
+    final value = source.substring(start, end);
+    // Both replacement runs have exactly the original UTF-16 length.
+    // The soft hyphen only paints when the word actually wraps.
+    return reflow
+        ? value
+              .replaceAll(
+                RegExp(r'-\n\n(?=\p{Ll})', unicode: true),
+                '\u00ad\u2060\u2060',
+              )
+              .replaceAll('\n\n', ' \u200b')
+        : value;
+  }
 }
 
 class ParagraphFormat {
@@ -70,10 +91,12 @@ class ParagraphFormat {
     this.before = 0,
     this.after = 0,
     this.verse = false,
+    this.quote = false,
+    this.credit = false,
   });
   final String align;
   final double indent, left, right, before, after;
-  final bool verse;
+  final bool verse, quote, credit;
 }
 
 // Bound publisher dimensions relative to the reader's chosen text size.
@@ -149,6 +172,17 @@ typedef ChapterCaption = ({
   int titleStart,
 });
 ChapterCaption chapterCaption(String text) {
+  final lineBreak = text.indexOf('\n');
+  if (lineBreak > 0 && _namedOpening.hasMatch(text.substring(0, lineBreak))) {
+    final title = text.substring(lineBreak).trimLeft();
+    if (title.isNotEmpty)
+      return (
+        label: text.substring(0, lineBreak).toUpperCase(),
+        title: title,
+        labelEnd: lineBreak,
+        titleStart: text.length - title.length,
+      );
+  }
   final m =
       _partLabel.firstMatch(text) ??
       _bareNumber.firstMatch(text) ??
@@ -189,6 +223,127 @@ final _frontHeading = RegExp(
   caseSensitive: false,
 );
 
+final _namedOpening = RegExp(
+  r"^(?:premessa|prefazione|introduzione|prologo|epilogo|postfazione|foreword|preface|prologue|epilogue|introduction)(?:\s+(?:dell['’]autore|dell['’]autrice|by .{1,40}))?$",
+  caseSensitive: false,
+);
+final _continued = RegExp(r'\p{Ll}', unicode: true);
+final _dialogue = RegExp(r'^[–—«“"•*]|^-\s|^\d+[.)]\s');
+final _endOfThought = RegExp(r'''[.?!…]["'»”’)]*$''');
+
+// Some conversions use a <p> for every line of a fixed-width printing.
+// Recognize the pattern across the resource, not a few lines of dialogue.
+// Group only presentation ranges. Never change section boundaries, styles,
+// source offsets, notes or text used by the speech matcher.
+void _restoreProse(List<Section> sections) {
+  int total = 0, lines = 0, continued = 0;
+  for (final section in sections) {
+    for (final p in section.paragraphs) {
+      if (p.format.verse || p.format.align == 'center') continue;
+      total++;
+      if (p.end - p.start >= 46 && p.end - p.start <= 100) lines++;
+      if (_continued.matchAsPrefix(section.text, p.start) != null) continued++;
+    }
+  }
+  if (total < 9 || lines * 2 < total || continued * 4 < total) return;
+  for (final section in sections) {
+    final source = section.text, blocks = section.paragraphs;
+    if (blocks.isEmpty) continue;
+    final joined = <BookParagraph>[];
+    final styles = {for (final r in section.styles) r['start']: r};
+    String value(BookParagraph p) => source.substring(p.start, p.end);
+    bool prose(BookParagraph p) {
+      final f = p.format, run = styles[p.start];
+      return !f.verse &&
+          !f.quote &&
+          !f.credit &&
+          f.align != 'center' &&
+          f.align != 'right' &&
+          run?['pre'] != true &&
+          run?['heading'] != true &&
+          run?['chapterTarget'] != true &&
+          run?['noChapter'] != true &&
+          !value(p).contains(RegExp(r'[\n\uFFFC]')) &&
+          !_namedOpening.hasMatch(value(p)) &&
+          !_partLabel.hasMatch(value(p));
+    }
+
+    for (int j = 0; j < blocks.length; j++) {
+      final p = blocks[j];
+      if (!prose(p)) {
+        joined.add(p);
+        continue;
+      }
+      var last = p;
+      while (j + 1 < blocks.length) {
+        final next = blocks[j + 1], a = value(last), b = value(next);
+        if (!prose(next) ||
+            next.space > 0 ||
+            _dialogue.hasMatch(b) ||
+            next.format.align != p.format.align ||
+            a.length < 36 ||
+            (_endOfThought.hasMatch(a) || a.length < 54) &&
+                _continued.matchAsPrefix(b) == null ||
+            b.startsWith('(') && b.endsWith(')'))
+          break;
+        last = next;
+        j++;
+      }
+      final f = p.format;
+      joined.add(
+        BookParagraph(
+          p.start,
+          last.end,
+          ParagraphFormat(
+            align: f.align,
+            left: f.left,
+            right: f.right,
+            indent: f.indent,
+            before: f.before.clamp(0, .35),
+            after: f.after.clamp(0, .35),
+          ),
+          space: p.space,
+          reflow: last != p,
+        ),
+      );
+    }
+    // A separate typographic dash after an italic passage is a source
+    // credit. A dash inside an italic dialogue line is not.
+    for (int i = 1; i < joined.length; i++) {
+      final p = joined[i], prev = joined[i - 1], dash = styles[p.start];
+      final label = value(p);
+      if (prev.format.verse ||
+          p.end - p.start > 160 ||
+          !(RegExp(
+                r'^\((?:tratto|da |from )',
+                caseSensitive: false,
+              ).hasMatch(label) ||
+              RegExp(r'^[–—-]\s').hasMatch(label) &&
+                  dash?['italic'] == true &&
+                  (dash!['end'] as int) <= p.start + 3 &&
+                  styles[prev.start]?['italic'] == true))
+        continue;
+      joined[i] = BookParagraph(
+        p.start,
+        p.end,
+        const ParagraphFormat(credit: true, align: 'right', after: .75),
+        reflow: p.reflow,
+      );
+      if (styles[prev.start]?['italic'] == true) {
+        joined[i - 1] = BookParagraph(
+          prev.start,
+          prev.end,
+          const ParagraphFormat(quote: true, left: 1.25, right: .6, before: .7),
+          reflow: prev.reflow,
+        );
+      }
+    }
+    blocks
+      ..clear()
+      ..addAll(joined);
+  }
+}
+
 void _findOpenings(List<Section> sections) {
   // Look past storage breaks for evidence of body text. Never label every
   // split file or every paragraph that happens to begin a page.
@@ -216,6 +371,8 @@ void _findOpenings(List<Section> sections) {
   bool excluded(int i) {
     final r = rows[i];
     return r.p.format.verse ||
+        r.p.format.quote ||
+        r.p.format.credit ||
         r.style['noChapter'] == true ||
         r.style['note'] != null ||
         r.text.length > 130 ||
@@ -236,8 +393,25 @@ void _findOpenings(List<Section> sections) {
     final marked = style['heading'] == true || style['chapterRole'] == true;
     final toc = style['chapterTarget'] == true;
     final centered = row.p.format.align == 'center';
-    if (!(marked || toc || numbered)) continue;
+    final named =
+        _namedOpening.hasMatch(row.text) &&
+        (centered ||
+            row.text == row.text.toUpperCase() ||
+            style['bold'] == true ||
+            toc ||
+            row.p.start == 0);
+    if (!(marked || toc || numbered || named)) continue;
+    if (marked &&
+        !numbered &&
+        !named &&
+        !toc &&
+        i > 0 &&
+        rows[i - 1].section == row.section &&
+        row.section.openings.lastOrNull?.end == rows[i - 1].p.end &&
+        !_bareNumber.hasMatch(row.text))
+      continue;
     if (!marked &&
+        !named &&
         !numbered &&
         (!toc ||
             !centered &&
@@ -248,8 +422,8 @@ void _findOpenings(List<Section> sections) {
       continue;
     var end = row.p.end;
     var after = i + 1;
-    if (numbered &&
-        _partLabel.firstMatch(row.text)?.end == row.text.length &&
+    if ((numbered && _partLabel.firstMatch(row.text)?.end == row.text.length ||
+            named) &&
         lines.length == 1 &&
         after < rows.length) {
       final next = rows[after];
@@ -258,16 +432,28 @@ void _findOpenings(List<Section> sections) {
           next.text.length <= 90 &&
           !RegExp(r'[.!?…;,:]$').hasMatch(next.text) &&
           !_partLabel.hasMatch(next.text) &&
-          (next.p.format.align == 'center' ||
-              next.style['heading'] == true ||
-              next.style['bold'] == true ||
-              next.text.toUpperCase() == next.text)) {
+          (named &&
+                  next.text.length <= 52 &&
+                  !next.p.reflow &&
+                  next.style['heading'] != true &&
+                  !_namedOpening.hasMatch(next.text) &&
+                  after + 1 < rows.length &&
+                  rows[after + 1].text.length > 60 ||
+              !named &&
+                  (next.p.format.align == 'center' ||
+                      next.style['heading'] == true ||
+                      next.style['bold'] == true ||
+                      next.text.toUpperCase() == next.text))) {
         end = next.p.end;
         after++;
       }
     }
     final confirmed = marked || toc;
-    if (!confirmed && !centered && lines.length == 1 && end == row.p.end)
+    if (!confirmed &&
+        !named &&
+        !centered &&
+        lines.length == 1 &&
+        end == row.p.end)
       continue;
     if (!rows
             .skip(after)
@@ -745,6 +931,8 @@ List<Section> chapter(
         firstLabel(block, roles);
     }
   }
+  final hasChapterStyle =
+      enhanced && doc.querySelector('.title-chapter') != null;
   final section = StringBuffer(), run = StringBuffer();
   int raw = 0;
   var styles = <Json>[], inline = <Json>[];
@@ -887,12 +1075,20 @@ List<Section> chapter(
     if (block && !line) paragraph();
     if (line && run.isNotEmpty && !run.toString().endsWith('\n'))
       run.write('\n');
+    // Publishers often use the same h1 element at several outline levels.
+    final subsection =
+        !roles.contains(node) &&
+        (node.classes.contains('subtitle-chapter') ||
+            hasChapterStyle &&
+                RegExp(r'(^|\s)title-chapter\d+(\s|$)').hasMatch(attributes));
     final heading =
-        tag == 'h1' ||
-        RegExp(
-          r'(^|[\s_-])(title|titolo|chapter-title|chaptertitle|tit1)\d*($|[\s_-])',
-        ).hasMatch(attributes);
+        !subsection &&
+        (tag == 'h1' ||
+            RegExp(
+              r'(^|[\s_-])(title|titolo|chapter-title|chaptertitle|tit1)\d*($|[\s_-])',
+            ).hasMatch(attributes));
     final sub =
+        subsection ||
         tag == 'h2' ||
         tag == 'h3' ||
         RegExp(r'subtitle|sotto.?titolo|subhead').hasMatch(attributes);
@@ -905,6 +1101,14 @@ List<Section> chapter(
             ..._typeRules(inlineCss.toLowerCase()),
           };
     final scale = _ems(rules?['font-size']);
+    final quotation =
+        tag == 'blockquote' ||
+        RegExp(
+          r'(^|[\s_-])(epigraph|epigrafe|citazione|blockquote|blocktext|quotation|quote)\d*($|[\s_-])',
+        ).hasMatch(attributes);
+    final poem = RegExp(
+      r'(^|[\s_-])(lyrics|song|canto|poem|poesia|stanza|poetry|verse)\d*($|[\s_-])',
+    ).hasMatch(attributes);
     if (enhanced && block) {
       final verse =
           format.verse ||
@@ -912,25 +1116,35 @@ List<Section> chapter(
           tag == 'v' ||
           tag == 'verse' ||
           tag == 'stanza' ||
-          RegExp(r'lyrics|song|canto|poem|poesia|stanza|poetry|verse')
-              .hasMatch(attributes) ||
+          poem ||
           tag == 'blockquote' && node.parent?.localName == 'blockquote';
-      final quote = tag == 'blockquote' || attributes.contains('epigraph');
+      final quote = quotation || format.quote;
       final source =
           tag == 'cite' ||
+          format.credit ||
+          tag == 'footer' && quote ||
+          tag == 'p' &&
+              (rules?['text-align'] ?? node.attributes['align']) == 'right' &&
+              paragraphs.lastOrNull?.format.quote == true ||
+          tag == 'p' &&
+              node.children.length == 1 &&
+              node.children.first.localName == 'cite' &&
+              node.text.trim() == node.children.first.text.trim() ||
           RegExp(
-            r'(^|[\s_-])(attribution|source|signature|credit|autore)($|[\s_-])',
+            r'(^|[\s_-])(attribution|source|signature|credit|autore|firma|fonte|cite)($|[\s_-])',
           ).hasMatch(attributes);
       final body = tag == 'body';
-      final alignment = heading || sub
+      final alignment = source
+          ? 'right'
+          : heading || sub
           ? 'center'
-          : rules?['text-align'] ??
-                node.attributes['align'] ??
-                (source ? 'right' : format.align);
+          : rules?['text-align'] ?? node.attributes['align'] ?? format.align;
       final left = body
           ? 0.0
           : (_ems(rules?['margin-left']) ??
-                (quote || verse && !format.verse ? 1.25 : 0.0));
+                (quote && !format.quote || verse && !format.verse
+                    ? 1.25
+                    : 0.0));
       final right = body ? 0.0 : (_ems(rules?['margin-right']) ?? 0.0);
       final indent = _ems(rules?['text-indent']) ?? format.indent;
       format = ParagraphFormat(
@@ -951,6 +1165,8 @@ List<Section> chapter(
         after: (_ems(rules?['margin-bottom']) ?? (heading || sub ? .6 : 0.0))
             .clamp(0, 2),
         verse: verse,
+        quote: quote,
+        credit: source,
       );
       if (tag == 'p' &&
           (node.text.contains('\u00a0') ||
@@ -964,7 +1180,8 @@ List<Section> chapter(
       if (targets.contains(node)) 'chapterTarget': true,
       if (roles.contains(node)) 'chapterRole': true,
       if (enhanced &&
-          (['aside', 'li', 'blockquote', 'footer', 'pre'].contains(tag) ||
+          (subsection ||
+              ['aside', 'li', 'blockquote', 'footer', 'pre'].contains(tag) ||
               tag == 'a' && node.attributes.containsKey('href') ||
               RegExp(
                 r'(^|[\s_-])(footnote|endnote|toc|bibliography|index|titlepage|dedication|epigraph)([\s_-]|$)',
@@ -990,19 +1207,21 @@ List<Section> chapter(
         'pre': true,
       if (enhanced &&
           (emphasis.contains(node) ||
-              RegExp('lyrics|song|canto|epigraph|poem').hasMatch(attributes)))
+              quotation ||
+              poem ||
+              RegExp(r'font-style\s*:\s*(italic|oblique)')
+                  .hasMatch(inlineCss ?? '')))
         'italic': true,
       if ([
-            'i',
-            'em',
-            'blockquote',
-            'cite',
-            'q',
-            'v',
-            'verse',
-            'stanza',
-          ].contains(tag) ||
-          RegExp('poem|verse|poesia|stanza|poetry').hasMatch(node.className))
+        'i',
+        'em',
+        'blockquote',
+        'cite',
+        'q',
+        'v',
+        'verse',
+        'stanza',
+      ].contains(tag))
         'italic': true,
       if (['b', 'strong', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].contains(tag))
         'bold': true,
@@ -1029,7 +1248,10 @@ List<Section> chapter(
   }
   paragraph();
   flush();
-  if (enhanced) _findOpenings(output);
+  if (enhanced) {
+    _restoreProse(output);
+    _findOpenings(output);
+  }
   return output.isEmpty ? [Section(doc.body?.text.trim() ?? '')] : output;
 }
 

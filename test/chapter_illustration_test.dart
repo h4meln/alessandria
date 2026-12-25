@@ -12,6 +12,127 @@ Section parse(String markup) =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'printed lines reflow without changing bookmark and selection offsets',
+    () {
+      final lines = [
+        for (int i = 0; i < 12; i++)
+          'these are the words that continue onto another printed line $i',
+      ];
+      final section = parse(
+        '<p>${lines.join('</p><p>')}</p><p>— A new voice.</p>'
+        '<p class="verse">two<br>lines</p><p class="p-indent-inverse">End.</p>',
+      );
+      expect(section.text, startsWith(lines.join('\n\n')));
+      final first = section.paragraphs.first;
+      expect(first.reflow, isTrue);
+      final display = first.displayText(section.text);
+      expect(display, isNot(contains('\n')));
+      expect(display.length, first.end);
+      expect(display.indexOf(lines[8]), section.text.indexOf(lines[8]));
+      expect(section.paragraphs, hasLength(4));
+      expect(section.paragraphs[2].format.verse, isTrue);
+      expect(section.paragraphs.last.format.verse, isFalse);
+      final at = section.text.indexOf(lines[8]);
+      final layout = layoutText(section, const TextStyle(fontSize: 16), 340);
+      addTearDown(layout.dispose);
+      final box = layout
+          .getBoxesForSelection(
+            TextSelection(baseOffset: at, extentOffset: at + 5),
+          )
+          .first
+          .toRect();
+      expect(
+        layout.getPositionForOffset(box.center).offset,
+        inInclusiveRange(at, at + 5),
+      );
+    },
+  );
+  test('ordinary short paragraphs and verse keep their own boundaries', () {
+    final section = parse(
+      '<p>First line.</p><p>Second paragraph.</p>'
+      '<blockquote><p>A quotation.</p><p><cite>A writer</cite></p></blockquote>',
+    );
+    expect(section.paragraphs, hasLength(4));
+    expect(section.paragraphs[2].format.quote, true);
+    expect(section.paragraphs.last.format.credit, true);
+    expect(section.paragraphs.last.format.align, 'right');
+    expect(section.openings, isEmpty);
+  });
+  test('named openings start a new page and never consume prose', () {
+    final s = parse(
+      '<p>By the author.</p><p>PREMESSA</p><p>Il vento</p>'
+      '<p>${'This is a longer introductory paragraph. ' * 2}</p>'
+      '<p>EPILOGO</p><p>Last words.</p>',
+    );
+    expect(s.openings, hasLength(2));
+    final intro = s.openings.first;
+    final caption = chapterCaption(s.text.substring(intro.start, intro.end));
+    expect(caption.label, 'PREMESSA');
+    expect(caption.title, 'Il vento');
+    final leaves = paginate(
+      s,
+      1,
+      const Size(350, 720),
+      const TextStyle(fontSize: 16),
+    );
+    expect(leaves.map((l) => l.start), [0, intro.start, s.openings.last.start]);
+    expect(leaves.last.end, s.text.length);
+  });
+  test('an illustration reserves space before the last line is placed', () {
+    final section = parse(
+      '<h1>PREMESSA</h1><p>${'Across the river the rain fell quietly. ' * 45}</p>',
+    );
+    const style = TextStyle(fontSize: 16, height: 1.4);
+    const size = Size(340, 580);
+    final plain = paginate(section, 0, size, style);
+    final art = paginate(section, 0, size, style, illustrationHeight: 128);
+    expect(art.first.end, lessThan(plain.first.end));
+    final layout = layoutText(section, style, size.width, size.height);
+    addTearDown(layout.dispose);
+    layout.placeChapterHeading(128, size.width, page: art.first);
+    expect(
+      art.first.bottom + layout.chapterInset,
+      lessThanOrEqualTo(size.height + 1),
+    );
+    for (var i = 1; i < art.length; i++) {
+      expect(art[i].start, art[i - 1].end);
+    }
+    expect(art.last.end, section.text.length);
+    expect(
+      paginate(
+        section,
+        0,
+        size,
+        style,
+        illustrationHeight: 128,
+        skipped: {'0:0'},
+      ).first.end,
+      plain.first.end,
+    );
+  });
+  test('same-level chapter and first subheading receive one illustration', () {
+    final s = parse(
+      '<h1 class="title-chapter">1<br>The first tide</h1>'
+      '<h1 class="title-chapter1"><i>A small wave</i></h1><p>Shore.</p>'
+      '<h1 class="title-chapter1">Later</h1><p>Another wave.</p>',
+    );
+    expect(s.openings, hasLength(1));
+    expect(s.text.substring(0, s.openings.single.end), '1\nThe first tide');
+    expect(s.text, contains('A small wave'));
+    expect(s.paragraphs, hasLength(5));
+  });
+  test('numbered publisher styles alone still identify actual chapters', () {
+    final s = parse(
+      '<h1 class="title-chapter1">First tide</h1><p>Shore.</p>'
+      '<p class="p-blocktext1">A quotation.</p>'
+      '<p style="text-align:right">Its author</p>'
+      '<h1 class="title-chapter2">Second tide</h1><p>Another wave.</p>',
+    );
+    expect(s.openings, hasLength(2));
+    expect(s.paragraphs[2].format.quote, isTrue);
+    expect(s.paragraphs[3].format.credit, isTrue);
+  });
   test('separate a printed number only when the boundary is known', () {
     for (final (text, number, title) in [
       (

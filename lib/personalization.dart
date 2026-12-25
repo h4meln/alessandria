@@ -1052,17 +1052,7 @@ Widget _styleSample(BuildContext c, Session s, _Style style) {
           ),
         ),
         if (area == _Area.details && book != null)
-          _detailsShortcuts(
-            c,
-            s,
-            style,
-            book,
-            open: () {},
-            listenNow:
-                book['kind'] != 'audio' && recordingsFor(s, book).length == 1
-                ? () {}
-                : null,
-          )
+          _detailsShortcuts(c, s, style, book, open: () {}, preview: true)
         else
           bar,
       ],

@@ -137,7 +137,11 @@ class _TextWindowState extends State<_TextWindow> {
         // Drawing replaces the reader chrome in place. Never size the page
         // or move its origin according to the shape or position of a tool.
         final visible = s.reader.flag('chrome') || view.drawing;
-        final bottom = visible ? math.max(0.0, panel) : 0.0;
+        final footer =
+            s.reader.number('readingMarginY', 36) >= 26 && mq.size.height > 240
+            ? mq.textScaler.scale(12) * 1.35 + 9
+            : 0.0;
+        final bottom = visible ? math.max(0.0, panel) : footer;
         final page = Stack(
           clipBehavior: Clip.none,
           alignment: Alignment.topCenter,

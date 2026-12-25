@@ -45,6 +45,16 @@ class ReaderDocument {
   List<Leaf> pages = [];
   bool closed = false;
   int revision = 0;
+  int _checkedRevision = -1;
+  bool _hasOpenings = false;
+  bool get hasOpenings {
+    if (_checkedRevision != revision) {
+      _hasOpenings = sections.any((section) => section.openings.isNotEmpty);
+      _checkedRevision = revision;
+    }
+    return _hasOpenings;
+  }
+
   int pageAt(int section, int offset) => math.max(
     0,
     floorIndex(pages.length, (i) {
@@ -779,33 +789,71 @@ BookTextLayout layoutText(
   double y = 0, after = 0;
   int i = 0;
   try {
-    for (final block in blocks) {
+    for (final (j, block) in blocks.indexed) {
       final f = block.format;
       final first = i;
       while (i < section.styles.length &&
           section.styles[i].integer('start') < block.end) {
         i++;
       }
-      if (y > 0) y += math.max(after, math.max(f.before, block.space)) * size;
+      final quoteStart =
+          f.quote &&
+          !f.credit &&
+          !f.verse &&
+          (j == 0 || !blocks[j - 1].format.quote);
+      if (y > 0)
+        y +=
+            math.max(
+              after,
+              math.max(quoteStart ? .6 : 0.0, math.max(f.before, block.space)),
+            ) *
+            size;
       if (y == 0 && !centeredPage && f.align == 'center' && f.before > 0) {
         y = math.min(f.before * size, height * .10);
       }
-      after = f.after;
+      after = math.max(
+        f.after,
+        f.credit ||
+                f.quote &&
+                    !f.verse &&
+                    j + 1 < blocks.length &&
+                    !blocks[j + 1].format.quote &&
+                    !blocks[j + 1].format.credit
+            ? .65
+            : 0.0,
+      );
       // Preserve enough width for words, even in a two-page phone layout.
-      final left = math.min(f.left * size, width * .16);
-      final right = math.min(f.right * size, width * .12);
+      final left = math.min(
+        math.max(f.left, f.quote && !f.verse ? 1.15 : 0.0) * size,
+        width * .16,
+      );
+      final right = math.min(
+        math.max(f.right, f.quote && !f.verse ? .6 : 0.0) * size,
+        width * .12,
+      );
       final lineWidth = width - left - right;
       final indent = math.min(math.max(0.0, f.indent * size), lineWidth * .12);
       final alignment = switch (f.align) {
         'center' => TextAlign.center,
         'right' || 'end' => TextAlign.right,
-        'justify' when lineWidth >= size * 18 => TextAlign.justify,
+        // Narrow converted lines can spread three words across a whole
+        // column. Keep their natural spacing at phone widths.
+        'justify'
+            when !f.quote && lineWidth >= size * (block.reflow ? 24 : 18) =>
+          TextAlign.justify,
         _ => TextAlign.left,
       };
-      final text = section.text.substring(block.start, block.end);
+      final text = block.displayText(section.text);
+      final type = f.credit
+          ? style.copyWith(fontSize: size * .9, fontWeight: FontWeight.w500)
+          : f.quote && !f.verse
+          ? style.copyWith(fontStyle: FontStyle.italic)
+          : f.verse
+          ? style.copyWith(height: (style.height ?? 1.65) * .9)
+          : style;
       final painter = _paragraphPainter(
         text,
-        f.verse ? style.copyWith(height: (style.height ?? 1.65) * .9) : style,
+        type,
         lineWidth,
         height,
         alignment,
@@ -856,35 +904,50 @@ BookTextLayout layoutText(
   return result;
 }
 
-List<Leaf> paginate(Section section, int number, Size size, TextStyle style) {
+List<Leaf> paginate(
+  Section section,
+  int number,
+  Size size,
+  TextStyle style, {
+  double illustrationHeight = 0,
+  bool confirmedOnly = false,
+  Set<String> skipped = const {},
+}) {
   if (section.text.isEmpty) return [Leaf(number)];
   final painter = layoutText(section, style, size.width, size.height);
   try {
     final result = <Leaf>[];
+    // Measure the exact replacement heading. Keep page offsets in the
+    // original text coordinates used by ink, search and narration.
+    final insets = <int, double>{};
+    if (illustrationHeight > 0) {
+      for (final o in section.openings) {
+        final run = painter._runs.where((r) => r.start == o.start).firstOrNull;
+        if (run == null) continue;
+        painter.placeChapterHeading(
+          illustrationHeight,
+          size.width,
+          page: Leaf(number, o.start, o.end, o.start == 0 ? 0 : run.origin.dy),
+          confirmedOnly: confirmedOnly,
+          skipped: skipped,
+        );
+        insets[o.start] = painter.chapterInset;
+        painter._restore();
+      }
+    }
     double top = 0;
     int start = 0;
+    double limit() => top + size.height - (insets[start] ?? 0);
     for (final (j, run) in painter._runs.indexed) {
-      // Do not strand an opening at the foot of a page. Measure the actual
-      // title and up to two following lines without inserting source text.
+      // Start a real opening on its own leaf even when it occurs halfway
+      // through an EPUB resource. Each illustrated leaf gets one heading.
       final opening = section.openings
           .where((o) => o.start == run.start)
           .firstOrNull;
       if (opening != null && run.start > start) {
-        final last = painter._runs.lastIndexWhere((r) => r.start < opening.end);
-        final title = painter._runs[last];
-        var bottom = title.origin.dy + title.painter.height;
-        if (last + 1 < painter._runs.length) {
-          final body = painter._runs[last + 1];
-          for (final line in body.painter.computeLineMetrics().take(2)) {
-            bottom = body.origin.dy + line.baseline + line.descent;
-          }
-        }
-        if (bottom > top + size.height &&
-            bottom - run.origin.dy <= size.height) {
-          result.add(Leaf(number, start, run.start, top, run.origin.dy));
-          top = run.origin.dy;
-          start = run.start;
-        }
+        result.add(Leaf(number, start, run.start, top, run.origin.dy));
+        top = run.origin.dy;
+        start = run.start;
       }
       // Keep consecutive short verse lines together if the stanza fits
       // on one page. Longer songs break at their normal line boundaries.
@@ -906,8 +969,7 @@ List<Leaf> paginate(Section section, int number, Size size, TextStyle style) {
         }
         final last = painter._runs[k];
         final bottom = last.origin.dy + last.painter.height;
-        if (bottom > top + size.height &&
-            bottom - run.origin.dy <= size.height * .6) {
+        if (bottom > limit() && bottom - run.origin.dy <= size.height * .6) {
           var next = run.start;
           var edge = run.origin.dy;
           // Avoid leaving a short attribution alone at the top of a page.
@@ -935,7 +997,7 @@ List<Leaf> paginate(Section section, int number, Size size, TextStyle style) {
       }
       for (final line in run.painter.computeLineMetrics()) {
         final y = run.origin.dy + line.baseline - line.ascent;
-        if (run.origin.dy + line.baseline + line.descent > top + size.height &&
+        if (run.origin.dy + line.baseline + line.descent > limit() &&
             y > top + .1) {
           final p = line.lineNumber == 0
               ? run.start
@@ -957,6 +1019,7 @@ List<Leaf> paginate(Section section, int number, Size size, TextStyle style) {
       final prior = result.last;
       if (bottom - top < size.height * .22 &&
           top - prior.top > size.height * .65 &&
+          !section.openings.any((o) => o.start == start) &&
           !section.paragraphs.last.format.verse &&
           section.paragraphs.last.format.align != 'right') {
         int split = start;
@@ -975,7 +1038,9 @@ List<Leaf> paginate(Section section, int number, Size size, TextStyle style) {
             final p = line.lineNumber == 0
                 ? run.start
                 : run.position(Offset(run.origin.dx, y + line.ascent / 2));
-            if (p > prior.start && p < split) {
+            if (p > prior.start &&
+                p < split &&
+                !section.openings.any((o) => o.start < p && p < o.end)) {
               edge = y;
               split = p;
             }
@@ -1014,6 +1079,7 @@ class _BookViewState extends State<BookView> {
     Size size,
     TextStyle style,
     int id,
+    ({double height, bool confirmed, String skip}) art,
   ) async {
     if (!mounted || doc.closed || serial != id || doc != s.doc) return;
     final word = s.highlight.value, track = s.timing;
@@ -1030,6 +1096,7 @@ class _BookViewState extends State<BookView> {
     }
     final layoutKey = (
       doc.revision,
+      art,
       size,
       style.fontFamily,
       style.fontSize,
@@ -1041,8 +1108,21 @@ class _BookViewState extends State<BookView> {
     // Measure the resume section first. Only lightweight line boundaries
     // survive once a section has been measured.
     final visible = <int, List<Leaf>>{};
-    List<Leaf> layout(int j) =>
-        visible.putIfAbsent(j, () => paginate(doc.sections[j], j, size, style));
+    final skipped = art.skip.isEmpty
+        ? const <String>{}
+        : art.skip.split(',').toSet();
+    List<Leaf> layout(int j) => visible.putIfAbsent(
+      j,
+      () => paginate(
+        doc.sections[j],
+        j,
+        size,
+        style,
+        illustrationHeight: art.height,
+        confirmedOnly: art.confirmed,
+        skipped: skipped,
+      ),
+    );
     if (doc.measuring) doc.measure = layout;
     if (cached == null &&
         doc.flow &&
@@ -1158,19 +1238,35 @@ class _BookViewState extends State<BookView> {
             final column = bounds.maxWidth / (spread ? 2 : 1);
             // Clamp the padding itself. A larger painter than the padded
             // viewport loses letters in a narrow spread or in landscape.
-            final mx = requestedX
+            // Reserve a small ink gutter even at zero margins. The painter
+            // can use it without changing logical word or drawing positions.
+            final mx = math
+                .max(requestedX, d.flow ? (style.fontSize ?? 19.5) * .22 : 0.0)
                 .clamp(0.0, math.max(0.0, (column - 96) / 2))
                 .toDouble();
             final my = requestedY
                 .clamp(0.0, math.max(0.0, (bounds.maxHeight - 128) / 2))
                 .toDouble();
             final size = Size(column - 2 * mx, bounds.maxHeight - 2 * my);
-            final key = (d, d.revision, size, style);
+            final rules = _chapterRules(s);
+            final art = (
+              height:
+                  d.flow &&
+                      !spread &&
+                      _showDunes(s) &&
+                      bounds.maxHeight > 500 &&
+                      d.hasOpenings
+                  ? _artHeight(bounds.maxWidth)
+                  : 0.0,
+              confirmed: rules.flag('confirmed'),
+              skip: rules.items('skip').whereType<String>().join(','),
+            );
+            final key = (d, d.revision, size, style, art);
             if (fingerprint != key) {
               fingerprint = key;
               final id = ++serial;
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                flow(d, size, style, id);
+                flow(d, size, style, id, art);
               });
             }
             if (d.pages.isEmpty)
@@ -1650,7 +1746,13 @@ class _LeafState extends State<LeafView> {
         confirmedOnly: rules.flag('confirmed'),
         skipped: rules.items('skip').whereType<String>().toSet(),
       );
-      canvas = Size(size.width, size.height + text!.chapterInset);
+      canvas = Size(
+        size.width,
+        math.max(
+          size.height,
+          math.min(size.height, page.bottom - page.top) + text!.chapterInset,
+        ),
+      );
     }
     if (image != null) {
       final ratio = image!.height / image!.width;
@@ -1743,14 +1845,11 @@ class _LeafState extends State<LeafView> {
         maxWidth: viewport.width,
         child: _TextWindow(
           view: this,
-          child: SizedBox.fromSize(
-            size: canvas,
-            child: ClipRect(child: leaf),
-          ),
+          child: SizedBox.fromSize(size: canvas, child: leaf),
         ),
       );
     }
-    return ClipRect(child: leaf);
+    return text != null ? leaf : ClipRect(child: leaf);
   }
 }
 
@@ -1769,15 +1868,22 @@ class LeafPainter extends CustomPainter {
     final length = view.section.text.length;
     final text = view.text, image = view.image;
     canvas.save();
+    // TextPainter lays out advances, not the overhanging ink of italic
+    // glyphs. Allow strokes into the margin while keeping the leaf edges
+    // vertically exact, so adjacent pages never paint over each other.
+    final gutter = text == null
+        ? 0.0
+        : (view.widget.style.fontSize ?? 19.5) * .32;
     canvas.clipRect(
-      Offset.zero &
-          Size(
-            size.width,
-            math.min(
-              size.height,
-              page.bottom - page.top + (text?.chapterInset ?? 0),
-            ),
-          ),
+      Rect.fromLTRB(
+        -gutter,
+        0,
+        size.width + gutter,
+        math.min(
+          size.height,
+          page.bottom - page.top + (text?.chapterInset ?? 0),
+        ),
+      ),
     );
     if (image != null) {
       canvas.drawImageRect(

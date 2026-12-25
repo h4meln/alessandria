@@ -212,7 +212,9 @@ class LocalRepairs {
   int? _heldSerial, _rollingSerial;
   bool _acknowledged = false, _coldPlay = false;
   int _passes = 0;
+  int _scannedSeconds = 0;
   bool get holding => _heldSerial != null;
+  bool get findingOpening => holding && _coldPlay && s.sample == 0;
   // Wait once after locating a new destination or recovering lost speech.
   // A verified double tap never takes this path. Only continuous support
   // from the paused clock counts, not a few words on a later page.
@@ -220,19 +222,22 @@ class LocalRepairs {
   Timer? _bufferDeadline;
   bool _waitedForBuffer = false, _startedBufferWait = false;
   int _bufferPasses = 0;
-  bool _startWhenReady(Narration t) {
+  int? openingBufferMs;
+  bool _startWhenReady(Narration t, {int? opening}) {
+    openingBufferMs = opening;
     if (compact || !canSearch) return true;
+    final from = opening ?? s.sample;
     final target = (38000 * s.audio.value.number('rate', 1)).round().clamp(
       32000,
       64000,
     );
     final end = math.min(
-      s.sample + target,
+      from + target,
       (s.sound!.number('duration') * 1000).round(),
     );
-    final gap = firstGap(t, s.sample, end, continuous: true);
+    final gap = firstGap(t, from, end, continuous: true);
     if (gap == null) return true;
-    final ahead = math.max(0, gap - s.sample);
+    final ahead = math.max(0, gap - from);
     // A slow decoder can still be on its first clip after a minute.
     // Time alone cannot justify restarting on the last word of a phrase.
     final minimum = (target * .6).round();
@@ -275,6 +280,15 @@ class LocalRepairs {
         t == null ||
         s.audio.value.flag('seeking'))
       return;
+    if (openingBufferMs != null) {
+      final first = _verifiedOpening(t);
+      if (first < 0) {
+        reconcileHeld(t);
+        return;
+      }
+      _joinOpening(t, first);
+      return;
+    }
     if (!coversPosition(t, s.sample)) {
       buffering = false;
       s.audioInfo({'bufferingSpeech': false});
@@ -484,23 +498,47 @@ class LocalRepairs {
     _rollingSerial = rolling ? s.serial - 1 : null;
     timer?.cancel();
     retry = null;
-    final request = _heldSerial = s.serial;
+    _heldSerial = s.serial;
     _acknowledged = false;
     _passes = 0;
+    _scannedSeconds = 0;
     s.pinned = -1;
     s.highlight.value = -1;
     s.audioInfo({
       'paused': true,
       'checkingWord': true,
       'waitingForPassage': true,
+      'findingOpening': findingOpening,
+      'scannedSeconds': 0,
       'matchUnavailable': !canSearch,
       'checkAttempt': 1,
     });
     s.animate();
     if (!canSearch) return;
+    _watchProgress();
+  }
+
+  void _watchProgress() {
+    final request = _heldSerial;
+    deadline?.cancel();
     deadline = Timer(Duration(seconds: compact ? 75 : 145), () {
       if (_heldSerial == request) fail('Could not match this passage.');
     });
+  }
+
+  // Only actual forward progress extends the timeout. A blocked worker or
+  // a repeated result must not keep playback in the waiting state forever.
+  void scannedOpening(int seconds) {
+    if (!findingOpening ||
+        buffering ||
+        !canSearch ||
+        !s.following ||
+        _heldSerial != s.serial ||
+        seconds <= _scannedSeconds)
+      return;
+    _scannedSeconds = seconds;
+    s.audioInfo({'scannedSeconds': seconds, 'matchUnavailable': false});
+    _watchProgress();
   }
 
   void pausedClock() {
@@ -534,6 +572,10 @@ class LocalRepairs {
         !s.following ||
         s.aligning)
       return null;
+    // At zero the sequential worker already has the first window. Even
+    // one duplicate urgent clip launches follow-up clips ahead of it and
+    // leaves the full transcript several windows behind playback.
+    if (findingOpening) return null;
     if (_passes >= 3) {
       fail('Could not match this passage.');
       return null;
@@ -584,7 +626,14 @@ class LocalRepairs {
         busy ||
         (timer?.isActive ?? false))
       return;
-    if (_passes >= 3) {
+    if (findingOpening) {
+      final duration = s.sound!.number('duration');
+      if (_passes > 0 &&
+          (duration <= 0 || 24 + (_passes - 1) * 16 >= duration)) {
+        if (!s.aligning) fail('Could not match this passage.');
+        return;
+      }
+    } else if (_passes >= 3) {
       if (!s.aligning) fail('Could not match this passage.');
       return;
     }
@@ -592,16 +641,28 @@ class LocalRepairs {
     follow(math.max(0, t.at(s.sample)));
   }
 
+  bool openingReached(int ms) {
+    // A cached seek in a later chapter does not prove that the recording
+    // before it is unspoken. Only join a passage the opening scan reached.
+    if (ms <= 24000 || s.sound?.flag('transcriptComplete') == true) return true;
+    final through = s.speech.book == s.sound
+        ? s.speech.through
+        : s.soundState.number('through');
+    return ms <= 1000 * math.max(through, findingOpening ? _scannedSeconds : 0);
+  }
+
   // A printed opening after unspoken front matter may have no cue at
   // zero. Only allow the first located phrase after an explicit cold play.
   int _verifiedOpening(Narration t) {
+    if (!findingOpening) return -1;
+    final heard = t.spokenOpening;
+    if (heard >= 0 &&
+        t.rank[heard] >= (compact ? 9 : 3) &&
+        openingReached(t.times[heard]) &&
+        coversPosition(t, t.times[heard]))
+      return heard;
     final first = t.openingWord;
-    if (!_coldPlay ||
-        s.sample != 0 ||
-        first < 0 ||
-        t.evidence.isEmpty ||
-        t.evidence.first < first)
-      return -1;
+    if (first < 0 || t.evidence.isEmpty || t.evidence.first < first) return -1;
     final i = t.evidence.first;
     if (i - first > 8 ||
         t.times[i] > 30000 ||
@@ -613,6 +674,12 @@ class LocalRepairs {
         ))
       return -1;
     return i;
+  }
+
+  void _joinOpening(Narration t, int first) {
+    cancelCheck();
+    s.showWord(t, first);
+    unawaited(s.media('word', t.times[first]));
   }
 
   // Never move the page to a prediction while the recording is stopped.
@@ -632,16 +699,21 @@ class LocalRepairs {
     if (!coversPosition(t, s.sample) ||
         !compact &&
             firstGap(t, s.sample, s.sample + 550, continuous: true) != null) {
+      final first = _verifiedOpening(t);
+      if (first >= 0) {
+        // Keep the native clock and reading position parked until we have
+        // continuous support ahead of the actual first spoken sentence.
+        if (_startWhenReady(t, opening: t.times[first])) _joinOpening(t, first);
+        return;
+      }
       if (buffering) {
         buffering = false;
+        openingBufferMs = null;
         _bufferDeadline?.cancel();
         s.audioInfo({'bufferingSpeech': false});
       }
-      final first = _verifiedOpening(t);
-      if (first >= 0) {
-        cancelCheck();
-        s.showWord(t, first);
-        unawaited(s.media('word', t.times[first]));
+      if (findingOpening && !compact && s.sound!.flag('transcriptComplete')) {
+        fail('Could not match this passage.');
         return;
       }
       retryHeld();
@@ -742,6 +814,7 @@ class LocalRepairs {
     _waitedForBuffer = false;
     _startedBufferWait = false;
     buffering = false;
+    openingBufferMs = null;
     if (holding) timer?.cancel();
     _heldSerial = _rollingSerial = null;
     _acknowledged = false;
@@ -751,6 +824,8 @@ class LocalRepairs {
         'checkingWord': false,
         'waitingForWord': false,
         'waitingForPassage': false,
+        'findingOpening': false,
+        'scannedSeconds': 0,
         'bufferingSpeech': false,
         'matchUnavailable': false,
       });
@@ -1101,17 +1176,22 @@ class LocalRepairs {
         bucket % 8 == 0 &&
         !track.hasPhraseNear(center * 1000, radius: 5000, minimumRank: 9);
     if (held) {
-      if (_passes >= 3) {
+      if (!findingOpening && _passes >= 3) {
         retryHeld();
         return;
       }
       // Listen around the stopped clock. Rolling look-ahead would search
       // the next sentence and leave the actual gap unresolved.
-      center = math.max(0, s.sample ~/ 1000 + const [2, -4, 15][_passes]);
+      center = findingOpening
+          ? 12 + _passes * 16
+          : math.max(0, s.sample ~/ 1000 + const [2, -4, 15][_passes]);
       // Near file boundaries the decoder clamps a 24 s clip to the
       // same range. Search a different overlapping window on each retry.
       final duration = b.number('duration').floor();
-      if (duration > 24) {
+      if (findingOpening) {
+        center = math.min(center, math.max(12, duration - 12));
+        bucket = center ~/ 16;
+      } else if (duration > 24) {
         if (s.sample < 10000) {
           center = s.sample == 0 && track.openingWord >= 0
               ? (track.times[track.openingWord] ~/ 1000 +
@@ -1194,7 +1274,10 @@ class LocalRepairs {
         backOff(memory: fast);
         return;
       }
-      if (held) _passes++;
+      if (held) {
+        _passes++;
+        if (findingOpening) scannedOpening(center + 12);
+      }
       if (q != null && (raw is! List || raw.length < 12)) {
         advance(q, s.timing ?? track);
         return;
@@ -1208,7 +1291,9 @@ class LocalRepairs {
             !canSearch ||
             raw is! List ||
             raw.length < 6 ||
-            q == null && (s.sample / 1000 - center).abs() > 105)
+            q == null &&
+                !findingOpening &&
+                (s.sample / 1000 - center).abs() > 105)
           return;
         final cues = <Data>[];
         for (final item in raw) {

@@ -289,7 +289,7 @@ void _linkedTranscript(BuildContext context, Session s) {
           title: Text(
             tr(c, paused ? 'Resume transcription' : 'Pause transcription'),
           ),
-          subtitle: Text(a.str('status', a.str('label'))),
+          subtitle: Text(tr(c, a.str('status', a.str('label')))),
           onTap: () => s.send('pauseWork'),
         )
       else if (a.integer('segments') == 0)
@@ -514,7 +514,7 @@ class _LinkedDockState extends State<_LinkedDock> {
                             child: Text(
                               a.flag('workPaused')
                                   ? tr(c, 'Transcription paused')
-                                  : a.str('status', a.str('label')),
+                                  : tr(c, a.str('status', a.str('label'))),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),

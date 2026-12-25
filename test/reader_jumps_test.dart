@@ -244,6 +244,27 @@ void main() {
     s.timing!.rank[0] = 1;
     expect(map.target(-1, TextJump.word, 1, clockMs: 0), isNull);
   });
+  test('phrase skips cross printed line wraps but keep real stops', () {
+    final lines = [
+      for (int i = 0; i < 10; i++)
+        'these are the words that continue onto another printed line',
+    ];
+    lines[4] += '.';
+    final section = chapter(
+      html.parse('<p>${lines.join('</p><p>')}</p>'),
+      '',
+      (_) => null,
+      (_) => null,
+    ).single;
+    final doc = ReaderDocument('', [section], true);
+    addTearDown(doc.dispose);
+    final map = ReadingMap(
+      doc,
+      Narration.build([section.text], 60000, [], {}, []),
+    );
+    expect(map.phrase(0), (first: 0, last: 49));
+    expect(map.phrase(51), (first: 50, last: 99));
+  });
   test('a silent clock alone never overwrites a saved reading page', () {
     final s = fixture()
       ..sample = 0
@@ -556,22 +577,20 @@ void main() {
     expect(s.audio.value.flag('paused'), true);
     expect(s.highlight.value, 6);
   });
-  test(
-    'browsing a measured book leaves the audio clock alone and can rejoin it',
-    () {
-      final s = fixture();
-      s.audioInfo({'paused': false});
-      s.turnPage(true);
-      expect(s.commands, isEmpty);
-      expect(s.following, false);
-      expect(s.reader['page'], 2);
-      expect(s.sample, 4000);
-      s.followAudio();
-      expect(s.reader['page'], 1);
-      expect(s.highlight.value, 4);
-      expect(s.commands, isEmpty);
-    },
-  );
+  test('a manual page turn pauses once and can return to the same word', () {
+    final s = fixture();
+    s.audioInfo({'paused': false});
+    s.turnPage(true);
+    expect(s.commands.single['action'], 'pause');
+    expect(s.audio.value.flag('paused'), true);
+    expect(s.following, false);
+    expect(s.reader['page'], 2);
+    expect(s.sample, 4000);
+    s.followAudio();
+    expect(s.reader['page'], 1);
+    expect(s.highlight.value, 4);
+    expect(s.commands, hasLength(1));
+  });
   test('a phrase repeat ends on an explicit pause and never seeks twice while waiting', () {
     final s = fixture();
     s.audioInfo({'paused': false});

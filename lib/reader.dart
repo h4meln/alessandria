@@ -1,5 +1,97 @@
 part of 'main.dart';
 
+// Keep the full title available to accessibility services. Pan only when
+// the laid-out text actually overflows, with a reading pause at both ends.
+class _ReaderTitle extends StatefulWidget {
+  const _ReaderTitle(this.title, {this.style});
+  final String title;
+  final TextStyle? style;
+  @override
+  State<_ReaderTitle> createState() => _ReaderTitleState();
+}
+
+class _ReaderTitleState extends State<_ReaderTitle> {
+  final scroll = ScrollController(keepScrollOffset: false);
+  Timer? pause;
+  int revision = 0;
+  bool enabled = false;
+
+  void reset() {
+    pause?.cancel();
+    final id = ++revision;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || id != revision || !scroll.hasClients) return;
+      scroll.jumpTo(0);
+      if (enabled && scroll.position.maxScrollExtent > 1) move(id, true);
+    });
+  }
+
+  void move(int id, bool forward) {
+    pause = Timer(const Duration(milliseconds: 1800), () async {
+      if (id != revision || !scroll.hasClients) return;
+      final width = scroll.position.maxScrollExtent;
+      if (width <= 1) return;
+      await scroll.animateTo(
+        forward ? width : 0,
+        duration: Duration(milliseconds: math.max(700, (width * 34).round())),
+        curve: Curves.linear,
+      );
+      if (mounted && id == revision) move(id, !forward);
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final animate =
+        !MediaQuery.disableAnimationsOf(context) &&
+        !MediaQuery.accessibleNavigationOf(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (animate != enabled) {
+      enabled = animate;
+      reset();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_ReaderTitle old) {
+    super.didUpdateWidget(old);
+    if (old.title != widget.title || old.style != widget.style) reset();
+  }
+
+  @override
+  void dispose() {
+    pause?.cancel();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: widget.title,
+    excludeFromSemantics: true,
+    child: NotificationListener<ScrollMetricsNotification>(
+      onNotification: (_) {
+        reset();
+        return false;
+      },
+      child: SingleChildScrollView(
+        key: const ValueKey('reader-title-scroll'),
+        controller: scroll,
+        primary: false,
+        scrollDirection: Axis.horizontal,
+        physics: enabled ? const NeverScrollableScrollPhysics() : null,
+        child: Text(
+          widget.title,
+          style: widget.style,
+          maxLines: 1,
+          softWrap: false,
+        ),
+      ),
+    ),
+  );
+}
+
 class _CheckingAudio extends StatelessWidget {
   const _CheckingAudio(this.session, this.audio);
   final NativeSession session;
@@ -11,12 +103,15 @@ class _CheckingAudio extends StatelessWidget {
     final passage = audio.flag('waitingForPassage');
     final buffering = audio.flag('bufferingSpeech');
     final unavailable = audio.flag('matchUnavailable');
+    final opening = audio.flag('findingOpening') && !unavailable && !buffering;
     final label = unavailable
         ? 'Paused · No verified timing'
         : buffering
         ? 'Matching ahead'
         : attempt == 0
         ? 'Waiting for device resources'
+        : opening
+        ? 'Finding the first spoken passage…'
         : passage
         ? 'Paused · Matching audio…'
         : attempt == 1
@@ -52,7 +147,9 @@ class _CheckingAudio extends StatelessWidget {
                 liveRegion: true,
                 child: Text(
                   buffering
-                      ? "${tr(context, label)} · ${audio.integer('bufferSeconds')} s"
+                      ? "${tr(context, label)} · ${audio.integer('bufferSeconds')}\u00a0s"
+                      : opening && audio.integer('scannedSeconds') > 0
+                      ? '${tr(context, label)} ${clock(audio.number('scannedSeconds'))}'
                       : tr(context, label),
                   style: Theme.of(context).textTheme.labelMedium,
                 ),
@@ -275,7 +372,7 @@ class ReaderOverlay extends StatelessWidget {
                     () => s.send('close'),
                   ),
                   titleSpacing: 0,
-                  title: Text(
+                  title: _ReaderTitle(
                     r.str('title'),
                     style: r.flag('text')
                         ? TextStyle(
@@ -284,8 +381,6 @@ class ReaderOverlay extends StatelessWidget {
                             color: onPaper,
                           )
                         : null,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
                   actions: [
                     if (ready && r.flag('text'))

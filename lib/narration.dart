@@ -73,6 +73,9 @@ class Narration {
   final Uint8List rank;
   int at(int ms) => floorIndex(times.length, (i) => times[i] <= ms);
   int openingWord = -1;
+  // First independently located sequence in the recording. Unlike the
+  // pause-based openingWord it can be thousands of words into the book.
+  int spokenOpening = -1;
   Int32List evidence = Int32List(0);
 
   // One bit per printed word, only when we have a local passage match.
@@ -105,6 +108,11 @@ class Narration {
         ms >= selectedAt + 350) {
       selected = -1;
     }
+    if (selected < 0 &&
+        spokenOpening >= 0 &&
+        ms < times[spokenOpening] &&
+        (evidence.isEmpty || ms < times[evidence.first]))
+      return -1;
     if (selected < 0 &&
         openingWord >= 0 &&
         ms < times[openingWord] &&
@@ -910,7 +918,10 @@ class Narration {
               }
               found = pos;
             }
-            if (found >= 0 && found >= cursor && rare != 0) best = found;
+            if (found >= 0 && found >= cursor && rare != 0) {
+              best = found;
+              tied = false;
+            }
           }
           if (best < 0 || tied) {
             if (acoustic ||
@@ -1616,6 +1627,19 @@ class Narration {
         }
       }
     }
+    // Recognition and timing confidence are separate. A silence can
+    // lower the ranks of words the decoder heard in the right order.
+    // Keep only the 64 opening candidates and their lookahead.
+    final acousticOpening = windows.any(
+      (w) => w['audioLocated'] == true && w['recovered'] == true,
+    );
+    bool measured(int i) =>
+        rank[i] == 3 || rank[i] == 4 || acousticOpening && rank[i] == 9;
+    final heard = <int, int>{};
+    for (int j = 0; j < size && heard.length < 76; j++) {
+      final i = accepted[j];
+      if (measured(i)) heard[i] = times[i];
+    }
     bool locked(int i) => rank[i] >= 5 || fixedAnchors.contains(starts[i]);
     int repair = 0;
     for (int p = 0; p < pauses.length; p++) {
@@ -1808,6 +1832,85 @@ class Narration {
       for (int j = 0; j < size; j++)
         if (rank[accepted[j]] >= 2) accepted[j],
     ]);
+    // An isolated name in the credits, estimated text or a repeated refrain
+    // cannot authorize skipping ahead. Verify an ordered, distinctive run
+    // against the whole book while the word index is still available.
+    if (hasWords && heard.length >= 8) {
+      for (final first in heard.keys.take(64)) {
+        if (!measured(first)) continue;
+        final hits = <int>[], distinct = <int>{};
+        int seed = first, run = 0, longest = 0;
+        for (int j = first; j < count && j < first + 12; j++) {
+          if (!heard.containsKey(j)) {
+            run = 0;
+            continue;
+          }
+          if (hits.isNotEmpty &&
+              (heard[j]! <= heard[hits.last]! ||
+                  heard[j]! - heard[hits.last]! > 2200))
+            break;
+          if (ends[j] - starts[j] >= 4) distinct.add(keys[j]);
+          if (ends[j] - starts[j] > ends[seed] - starts[seed]) seed = j;
+          hits.add(j);
+          longest = math.max(longest, ++run);
+        }
+        if (hits.length < 8 ||
+            longest < 4 ||
+            distinct.length < 3 ||
+            heard[hits.last]! - heard[first]! < 105 * (hits.last - first))
+          continue;
+        var unique = true;
+        int visits = 0;
+        // The occurrence list has been reused for interpolation weights.
+        // Only scan the packed keys for this single candidate.
+        for (
+          int k = keys.indexOf(keys[seed]);
+          k >= 0;
+          k = keys.indexOf(keys[seed], k + 1)
+        ) {
+          final shift = k - seed;
+          if (shift == 0 || first + shift < 0 || hits.last + shift >= count)
+            continue;
+          if (++visits > 512 || hits.every((i) => keys[i + shift] == keys[i])) {
+            unique = false;
+            break;
+          }
+        }
+        if (!unique) break;
+        // Follow across the pause only between still-measured endpoints.
+        // The interior words keep their lower ranks and dotted underline.
+        final last = hits.lastWhere(measured);
+        if (last - first >= 7 && hits.any((i) => rank[i] == 1)) {
+          markPassage(first, last);
+        }
+        // Missed names can split a sentence. Once a unique run locates it,
+        // include earlier measured phrases of that same sentence. Never
+        // promote guesses, isolated credits or a previous paragraph.
+        var opening = first, next = first;
+        final boundary = RegExp(r'[.!?…]|\n\s*\n');
+        final earlier = <int>[];
+        for (int j = first - 1; j >= 0 && first - j <= 36; j--) {
+          if (boundary.hasMatch(text.substring(ends[j], starts[j + 1]))) break;
+          if (!measured(j)) continue;
+          final span = times[next] - times[j];
+          if (span < 65 * (next - j) ||
+              span > 5500 ||
+              next - j > 12 ||
+              times[first] - times[j] > 16000)
+            break;
+          earlier.removeWhere((i) => i - j >= 8);
+          earlier.add(j);
+          if (earlier.length >= 3 &&
+              earlier.any((i) => ends[i] - starts[i] >= 4) &&
+              times[first] - times[j] >= 105 * (first - j)) {
+            opening = j;
+          }
+          next = j;
+        }
+        index.spokenOpening = opening;
+        break;
+      }
+    }
     return index;
   }
 

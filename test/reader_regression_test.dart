@@ -1,8 +1,12 @@
+import 'dart:ui' as ui;
+
 import 'package:alessandria/main.dart';
 import 'package:alessandria/documents.dart';
 import 'package:alessandria/narration.dart';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/services.dart' show FontLoader, rootBundle;
 import 'package:html/parser.dart' as html;
 import 'package:material_ui/material_ui.dart' hide Row;
 
@@ -16,6 +20,77 @@ class _MemoryStore extends Store {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('italic strokes extend past the right advance into the margin', (
+    t,
+  ) async {
+    await t.runAsync(() async {
+      await (FontLoader('Ink overhang')..addFont(
+            rootBundle.load('assets/fonts/InstrumentSerif-Italic.ttf'),
+          ))
+          .load();
+    });
+    final s = NativeSession()
+      ..current = {'id': 'ink'}
+      ..state = {'ink': <String, dynamic>{}, 'marks': <String, dynamic>{}}
+      ..reader = {'tool': 'read', 'chrome': false, 'layout': 'width'};
+    addTearDown(s.dispose);
+    final section = chapter(
+      html.parse('<p align="right"><i>ff</i></p>'),
+      '',
+      (_) => null,
+      (_) => null,
+    ).single;
+    final doc = ReaderDocument('', [section], true);
+    addTearDown(doc.dispose);
+    final key = GlobalKey();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: RepaintBoundary(
+            key: key,
+            child: ColoredBox(
+              color: Colors.white,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: SizedBox(
+                  width: 240,
+                  height: 160,
+                  child: LeafView(
+                    s,
+                    doc,
+                    const Leaf(0, 0, 2),
+                    const TextStyle(
+                      fontFamily: 'Ink overhang',
+                      fontSize: 70,
+                      color: Colors.black,
+                    ),
+                    const Size(240, 160),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final pixels = await t.runAsync(() async {
+      final boundary =
+          key.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      final image = await boundary.toImage();
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      var ink = 0;
+      for (int y = 0; y < image.height; y++) {
+        for (int x = 273; x < image.width; x++) {
+          if (bytes!.getUint8(4 * (y * image.width + x)) < 128) ink++;
+        }
+      }
+      image.dispose();
+      return ink;
+    });
+    expect(pixels, greaterThan(0));
+    await t.pumpWidget(const SizedBox());
+  });
   testWidgets('standalone title and subtitle share the page center', (t) async {
     final doc = html.parse(
       '<body><h1>Title</h1><p class="subtitle">Chapter</p></body>',

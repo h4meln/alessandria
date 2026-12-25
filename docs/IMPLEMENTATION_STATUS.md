@@ -1,5 +1,13 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.22 · Linked reading and EPUB layout
+
+The reader checks for a unique phrase before skipping unspoken front matter. The matching words survive timing adjustments at silence boundaries. Retimed words retain the estimated style. A fresh start measures continuous coverage from the spoken passage while the recording stays paused. A manual page turn pauses narration. Automatic page turns keep playing.
+
+On a Redmi 23030RAC7Y, the isolated Android test app used the bundled Whisper CPU backend with a local Italian EPUB and its 8 h 16 min MP3. The recording omits printed introductory material. On a fresh run, Play now became available after about 27 seconds. Automatic playback started after 54 seconds with 51 seconds of continuous support. Both a fresh run and a replay joined the same word at 17.00 seconds. The fresh run crossed the two previous interruptions at 47 seconds and 1:42 and turned two pages automatically. A manual swipe paused the recording at 2:27.9. This check covers the opening of the recording.
+
+The Flutter suite covers the localized library filters, a single resume action group, paragraph reconstruction, chapter artwork, phrase matching and buffer ownership. Two private EPUBs were also checked at three layout widths. The test media and device screenshots stay outside the repository.
+
 ## Flutter 0.6.21 · Library, reader and updates
 
 The stable Android build includes the personalized Material 3 library, linked player, chapter illustrations and drawing overlays. The flat bookshelf uses equal-height spines. Generated covers share one dune scene with a palette chosen from the title and author. Reader search keeps its header in place when the keyboard opens.

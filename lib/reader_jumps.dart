@@ -103,9 +103,10 @@ typedef PhraseBounds = ({int first, int last});
 /// Offsets in Narration are global UTF-16 offsets. Page and annotation
 /// positions are relative to the original, unmodified section.
 class ReadingMap {
-  ReadingMap(this.doc, this.track);
+  ReadingMap(this.doc, this.track, {this.openingReached});
   final ReaderDocument doc;
   final Narration track;
+  final bool Function(int ms)? openingReached;
   static final _stop = RegExp(r'[!?…。！？\n\r]');
   static final _abbr = RegExp(
     r'^(?:sig|sigg|dott|prof|avv|mr|mrs|ms|dr|st|es|ecc|etc)$',
@@ -137,7 +138,15 @@ class ReadingMap {
     final base = track.bases[section], text = doc.sections[section].text;
     final from = track.ends[i - 1] - base, to = track.starts[i] - base;
     if (from < 0 || to > text.length || from >= to) return false;
-    final gap = text.substring(from, to);
+    var gap = text.substring(from, to);
+    if (gap.contains('\n')) {
+      // The unmodified source retains hard wraps for annotation offsets.
+      // A line joined in the reader is also joined for phrase navigation.
+      final blocks = doc.sections[section].paragraphs;
+      final j = floorIndex(blocks.length, (j) => blocks[j].start <= from);
+      if (j >= 0 && blocks[j].reflow && to < blocks[j].end)
+        gap = gap.replaceAll('\n', ' ');
+    }
     if (_stop.hasMatch(gap)) return true;
     if (!gap.contains('.')) return false;
     final previous = text.substring(track.starts[i - 1] - base, from);
@@ -177,7 +186,13 @@ class ReadingMap {
   // opening cue, never promote an interpolated word to verified status.
   JumpPoint? opening(int ms) {
     if (count == 0 || ms < 0) return null;
-    final first = track.openingWord;
+    final heard = track.spokenOpening;
+    final first =
+        heard >= 0 &&
+            (openingReached?.call(track.times[heard]) ??
+                track.times[heard] <= 24000)
+        ? heard
+        : track.openingWord;
     final i =
         first > 0 &&
             first < count &&
@@ -194,6 +209,7 @@ class ReadingMap {
       if (cue == null) return null;
       if (unit != TextJump.page) return cue;
       if (doc.measuring || doc.pages.length < 2) return null;
+      if (page(cue.word) > 0) return cue;
       final next = point(firstWord(1));
       return next != null && next.ms > clockMs ? next : null;
     }
@@ -244,7 +260,8 @@ extension ReadingJumps on NativeSession {
         t.times.isEmpty ||
         d.sections.length != t.bases.length)
       return null;
-    if (_map?.track != t || _map?.doc != d) _map = ReadingMap(d, t);
+    if (_map?.track != t || _map?.doc != d)
+      _map = ReadingMap(d, t, openingReached: repairs.openingReached);
     return _map;
   }
 
