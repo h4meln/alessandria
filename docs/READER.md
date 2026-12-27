@@ -4,7 +4,7 @@
 
 Swipe up from the bottom edge to reveal Android’s Back, Home and Recents buttons. They hide again automatically. The status bar stays visible outside the page reader. Android can also show the buttons while the keyboard is open.
 
-Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
+Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. In Settings the lighthouse is in the top bar. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
 
 Tap **Books** and **Audio** together to see both in the library. Tap a selected filter again to remove it. With no filters selected, the full library and **Last opened** return. **More** offers additional filters.
 
@@ -50,13 +50,17 @@ Use the down arrow to hide the controls and uncover the page. Tap the tool name 
 
 Book details groups your pinned reading tool with **Read** or **Continue**. When one recording is linked, **Listen** opens it directly. With multiple recordings, choose one from the linked titles.
 
-**Listen** opens the player. **Read along** opens the linked book. Use **Last opened** to return to a paused recording or its linked book. The same card holds the play, pause and stop controls. If the transcript was showing in the player for this recording, it opens again.
+Select **Audio** in the library and tap Play beside a recording to listen without an ebook. Enable **Settings → Library → Start in Audio** to open this view on launch. Tap a title to see its bookmarks and details. Changing the listening status leaves your saved position intact. When an ebook is linked, **Read** opens the text and **Read along** opens both.
 
-Tap the cover or its expand icon to switch between the large cover and listening tools. Tap the current transcript line to read the surrounding lines. In landscape on wide screens, playback controls sit alongside the book.
+On the listening card, tap the cover for details, tap the title to return to the player or hold the card to stop playback. The player remembers the transcript view for the current recording. Tap the cover in the player to change its size.
+
+The top bar shows progress through the whole recording. For an M4B with a supported chapter index, tap the chapter name to open the list. The lower slider seeks within that chapter and shows a wave during playback. A recording without an index uses one continuous track. The sleep timer can pause at a chapter boundary or after a chosen duration.
+
+**Settings → Listening** controls the standalone player's skip interval and automatic rewind. Rewind applies when you resume after a pause of at least 30 seconds. **Playback speed** adjusts the rate from 0.5× to 2× and updates the remaining time.
 
 In the expanded linked reader, drag the full-width track to preview the word at a position when timing data is available. Release to seek. A dotted underline marks estimated timings. Tap elapsed time for fine adjustments. Tap the end time to see how much listening time remains at the selected speed.
 
-Open **Jumps** in the linked reader or the audio player. You can also use **Audiobook tools → Choose jumps**. When you have no saved preference, the default is **15 s** and **Phrase**. Select up to two time steps and two text steps. The choice takes effect immediately.
+For linked reading, open **Jumps** in the reader or use **Settings → Listening → Choose jumps**. When you have no saved preference, the default is **15 s** and **Phrase**. Select up to two time steps and two text steps. The choice takes effect immediately.
 
 | Selection | Controls around Play |
 | --- | --- |
@@ -65,7 +69,7 @@ Open **Jumps** in the linked reader or the audio player. You can also use **Audi
 | Word, Phrase and 15 s | Six targets. The inner buttons have 15 s above Word. The outside buttons move by Phrase. |
 | Word, Phrase, 15 s and 1 min | Four buttons split horizontally into eight targets. Times are on top. Text steps are below. |
 
-On narrow screens with enlarged text, the targets can form columns to keep labels readable. Compact mode remains available throughout and takes effect again when you return to one step. **Start folded** controls how the bar opens. The standalone player uses time steps and can jump between transcript lines when available. Word and page jumps need the linked text.
+On narrow screens with enlarged text, the targets can form columns to keep labels readable. Compact mode remains available throughout and takes effect again when you return to one step. **Start folded** controls how the bar opens. The transcript view can jump between timed lines. Word and page jumps need the linked text.
 
 The player and expanded reader use a centered **Play** button. The illustrated transcript and folded reader use a scalloped button. Turning off **Follow narration** keeps the displayed lines in place. Turn it back on to follow the current line. Playback starts as soon as the player is ready. The brief animation shows that the tap registered. You can tap again to pause while it animates. Android's reduced-motion setting skips the animation.
 
@@ -93,13 +97,11 @@ During linked reading with automatic matching, the player pauses and the reader 
 
 When a few words are missing inside an otherwise matched phrase, the reader can bridge the gap using the verified words on both sides. A dotted underline marks those estimates. A long gap, a one-sided estimate, or a stale transcript alone in forced alignment mode cannot carry the highlight onto an unrelated page. If the reader cannot find the passage, playback stays paused. This can happen in opening credits, songs, or material missing from one edition.
 
-### Optional forced alignment
+### Word synchronization
 
-Open **Settings → Data and storage → Word synchronization → Download and enable** to try [CavaAlign v1](https://huggingface.co/cava-reader/cavaalign-v1). Alessandria downloads 16 MB of model weights from Hugging Face and checks their SHA-256 digest. The APK does not contain the weights. The model runs on your device. It receives short sections of the audio and text while automatic transcription is enabled, the reader is open, and playback is following the text. Books and recordings stay local.
+Open **Settings → Data and storage → Word synchronization** to see how Alessandria distinguishes verified words from estimates. Whisper Tiny is bundled with the app and runs on the device. Standard transcription works offline without an additional model download.
 
-The model needs additional RAM and CPU time. The app skips new requests if the device reports low memory or overheating. When the wording differs, a passage repeats, or speech runs ahead of recognition, the reader can still show estimates. A dotted underline marks those words. Manual corrections take priority.
-
-Turn off **Forced alignment** to use the previous synchronization method. **Remove alignment model** also frees the space occupied by the model. The latest 32 matched windows per recording can be reused after re-enabling. They are separate from transcription checkpoints, manual corrections and reading positions.
+If you installed CavaAlign v1 in an earlier release, you can still switch **Forced alignment** on or off. **Remove alignment model** frees 16 MB. This version cannot download the model again. Removing it preserves transcripts, manual corrections and reading positions.
 
 The reader uses pauses in the audio to correct provisional pacing. A newly decoded phrase can move the highlight back into sync. Saved acoustic timings can follow layout changes if several distinctive words identify the same passage. Ambiguous phrases stay unconfirmed. Manually entered word times take priority.
 
@@ -115,7 +117,7 @@ Avoid clearing Android app data or uninstalling to free space. Either action can
 
 ## Appearance and updates
 
-Open **Settings → Customize → Themes** to choose system, light, dark or OLED, a palette and contrast. On supported Android phones, **Settings → Customize → System colors** follows the phone's palette independently of brightness. Turn the switch off to return to the last manual palette. Changing **Reading font** sets the app typeface and the reading default. You can still choose a different font in an individual book. The palette with the eyedropper accepts a six-digit RGB color. The language selector sets the app locale. Some reader commands and messages are still in English.
+Use **Settings → Appearance** to select system, light or dark mode and a palette. Enable pure black for OLED screens. Open **Themes** in the same section to adjust contrast. On supported Android phones, **Settings → Customize → System colors** follows the phone's palette independently of brightness. Turn the switch off to return to the last manual palette. Changing **Reading font** sets the app typeface and the reading default. You can still choose a different font in an individual book. The palette with the eyedropper accepts a six-digit RGB color. The language selector sets the app locale. Some reader commands and messages are still in English.
 
 Install the complete APK over your existing version. Keep the current app installed if Android rejects the package. Clearing app data or uninstalling can remove your private files.
 

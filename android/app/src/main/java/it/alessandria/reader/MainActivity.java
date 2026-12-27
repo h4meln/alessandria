@@ -273,6 +273,22 @@ public final class MainActivity extends FlutterActivity {
                     Boolean.TRUE.equals(call.argument("bufferWord")) ? "cue" : control,
                     number(call,"value").longValue(),number(call,"serial").longValue());
                 reply.success(null);return;
+            case "audioChapters":
+                background(io,reply,()->{
+                    try(var asset=getContentResolver().openAssetFileDescriptor(source(src),"r")){
+                        if(asset==null)return java.util.List.of();
+                        return AudioChapters.read(asset.getLength(),(dst,offset)->{
+                            try{
+                                return android.system.Os.pread(asset.getFileDescriptor(),dst,0,dst.length,
+                                    asset.getStartOffset()+offset);
+                            }catch(android.system.ErrnoException e){throw new IOException(e);}
+                        });
+                    }
+                });return;
+            case "audioPositions":
+                // Use the same checkpoints as ReaderSession.prepare, including notification pauses.
+                reply.success(getSharedPreferences("audio",0).getAll());
+                return;
             case "resetTime":getSharedPreferences("audio",0).edit().remove(id).apply();reply.success(null);return;
             case "version":reply.success(BuildConfig.VERSION_NAME);return;
             case "updatePermission":
@@ -285,8 +301,6 @@ public final class MainActivity extends FlutterActivity {
                 background(updates,reply,()->AppUpdates.check(this,Boolean.TRUE.equals(call.argument("previews")),Boolean.TRUE.equals(call.argument("manual"))));return;
             case "getAlignmentPack":
                 background(io,reply,()->AlignmentPack.file(getFilesDir()).length() == AlignmentPack.SIZE);return;
-            case "installAlignmentPack":
-                background(updates,reply,()->AlignmentPack.install(getFilesDir()));return;
             case "removeAlignmentPack":
                 background(io,reply,()->AlignmentPack.remove(getFilesDir()));return;
             case "storage":background(io, reply, () -> LibraryStorage.measure(this));return;

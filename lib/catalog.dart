@@ -262,6 +262,12 @@ extension Catalog on NativeSession {
       await store.load();
       final saved = store.index;
       prefs = saved['prefs'];
+      if (Platform.isAndroid &&
+          saved.rows('books').any((b) => b['kind'] == 'audio')) {
+        final positions = await platform('audioPositions');
+        if (positions is Map)
+          restoreAudioPositions(saved.rows('books'), positions);
+      }
       if (prefs.flag('compactAlignment') &&
           await platform('getAlignmentPack') != true) {
         prefs.remove('compactAlignment');
@@ -284,8 +290,11 @@ extension Catalog on NativeSession {
       rebuildLibrary();
       ready = true;
       announce();
-      if (prefs.flag('resume') && byId.containsKey(saved['last']))
-        await open(byId[saved['last']]!);
+      final last = byId[saved['last']];
+      if (prefs.flag('resume') && !prefs.flag('audioFirst') && last != null) {
+        // Combined reading records the ebook ID. A recording ID belongs to the standalone player.
+        await open(last, audioOnly: last['kind'] == 'audio');
+      }
       final pending = books
           .where(
             (b) =>
@@ -747,6 +756,15 @@ extension Catalog on NativeSession {
         }
         store.index.items('tags').removeWhere((t) => t['name'] == id);
         store.index.items('tags').add(value);
+      case 'listeningState':
+        if (b == null ||
+            b['kind'] != 'audio' ||
+            value is! int ||
+            value < 0 ||
+            value > 2)
+          return;
+        // A catalog label must never seek, erase a checkpoint or affect a paired book.
+        b['listeningState'] = value;
       case 'favorite':
         b!['favorite'] = value;
       case 'save':
@@ -831,6 +849,7 @@ extension Catalog on NativeSession {
               'Reset position',
             ))
           return;
+        b.remove('listeningState');
         b.remove('displayPosition');
         b.addAll({'page': 0, 'pageOffset': 0, 'time': 0});
         if (sound == b) media('stop');
@@ -995,4 +1014,16 @@ Future<List<Data>> unpackRar(
   if (items.isEmpty) throw const FormatException('No supported files');
   if (items.first['id'] != parent['id']) await file.delete();
   return items;
+}
+
+// A cold start can follow a pause while the library was already in the foreground.
+// The native clock is newer than the last library edit. Never move a text page.
+void restoreAudioPositions(List<Data> books, Map positions) {
+  for (final b in books) {
+    if (b['kind'] != 'audio') continue;
+    final ms = positions[b['id']];
+    if (ms is! int || ms < 0) continue;
+    final duration = b.number('duration');
+    b['time'] = duration > 0 ? math.min(ms / 1000, duration) : ms / 1000;
+  }
 }

@@ -29,7 +29,7 @@ const _translations = <String, String>{
   'History options': 'Opzioni cronologia',
   'Books, annotations and speech recognition stay on this device.': 'I libri, le annotazioni e il riconoscimento vocale restano su questo dispositivo.',
   'Optional connections': 'Connessioni facoltative',
-  'Update checks contact GitHub. Optional speech models come from Hugging Face.': 'La ricerca di aggiornamenti contatta GitHub. I modelli vocali facoltativi provengono da Hugging Face.',
+  'Update checks contact GitHub. Whisper is included in the app.': 'La ricerca di aggiornamenti contatta GitHub. Whisper è incluso nell’app.',
   'Sharing': 'Condivisione',
   'External links open in your browser. You choose where to share the app link.': 'I collegamenti esterni si aprono nel browser. Decidi tu dove condividere il link all’app.',
   'Redo stroke': 'Ripristina tratto',
@@ -615,17 +615,18 @@ const _translations = <String, String>{
   'Word synchronization': 'Sincronizzazione delle parole',
   'Forced alignment': 'Allineamento forzato',
   'Standard timing': 'Sincronizzazione standard',
-  'Download and enable': 'Scarica e attiva',
+  'Whisper Tiny is included and works on this device.': 'Whisper Tiny è incluso nell’app e funziona sul dispositivo.',
+  'Word highlighting': 'Evidenziazione delle parole',
+  'Verified word': 'Parola verificata',
+  'Estimated word': 'Parola stimata',
+  'Optional alignment': 'Allineamento facoltativo',
   'Use the audio to time the printed words.':
       'Usa l’audio per sincronizzare le parole del testo.',
-  'Downloading and verifying…': 'Scaricamento e verifica…',
   'Removing model…': 'Rimozione del modello…',
   'Remove alignment model': 'Rimuovi il modello di allineamento',
   'Remove alignment model?': 'Rimuovere il modello di allineamento?',
   'Your books, transcripts and corrections will stay on this device.':
       'Libri, trascrizioni e correzioni rimarranno sul dispositivo.',
-  'Could not download and verify the model.':
-      'Impossibile scaricare e verificare il modello.',
   'Could not remove the model.': 'Impossibile rimuovere il modello.',
   'Enable transcription for new alignment work.':
       'Attiva la trascrizione per allineare nuovi passaggi.',
@@ -1322,8 +1323,13 @@ Widget _swatch(BuildContext c, Session s, String name) {
         clipBehavior: Clip.antiAlias,
         style: FilledButton.styleFrom(
           shapeVariant: ButtonShapeVariant.round,
-          fixedSize: const Size.square(48),
-          minimumSize: const Size.square(48),
+          shape: MaterialShapeBorder(
+            shape: selected
+                ? MaterialShapes.cookie9Sided
+                : MaterialShapes.circle,
+          ),
+          fixedSize: const Size.square(54),
+          minimumSize: const Size.square(54),
           padding: EdgeInsets.zero,
         ),
         onPressed: () =>
@@ -1364,18 +1370,21 @@ Widget _swatch(BuildContext c, Session s, String name) {
               Center(
                 child: CircleAvatar(
                   radius: 12,
-                  backgroundColor: colors(c).surface,
-                  foregroundColor: colors(c).onSurface,
+                  backgroundColor: colors(c).primaryContainer,
+                  foregroundColor: colors(c).onPrimaryContainer,
                   child: const Icon(Icons.check_rounded, size: 17),
                 ),
               )
-            else if (custom)
+            else if (custom || name == "System colors")
               Center(
                 child: CircleAvatar(
                   radius: 12,
                   backgroundColor: Colors.white,
                   foregroundColor: Colors.black,
-                  child: Icon(Icons.colorize, size: 15),
+                  child: Icon(
+                    custom ? Icons.colorize : Icons.auto_awesome,
+                    size: 15,
+                  ),
                 ),
               ),
           ],

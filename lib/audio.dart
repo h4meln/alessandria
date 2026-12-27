@@ -59,6 +59,9 @@ Widget _playButton(
                 translation: Offset(-2 / 48 * (1 - v), 0),
                 child: AnimatedIcon(
                   icon: AnimatedIcons.play_pause,
+                  color: tonal
+                      ? colors(context).onSecondaryContainer
+                      : colors(context).onPrimary,
                   progress: AlwaysStoppedAnimation(v),
                 ),
               ),
@@ -1048,6 +1051,36 @@ class _EndTimeState extends State<_EndTime> {
   }
 }
 
+Widget _transcriptionProgress(BuildContext c, Session s, Data a) {
+  final status = a.flag('workPaused')
+      ? 'Transcription paused'
+      : a.str('status', 'Transcription');
+  return Row(
+    children: [
+      const SizedBox(width: 12),
+      Icon(Icons.graphic_eq, size: 18, color: colors(c).primary),
+      const SizedBox(width: 6),
+      Expanded(
+        child: Text(
+          status.contains('·') || a.str('label').isEmpty
+              ? status
+              : status + ' · ' + a.str('label'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+
+      action(
+        a.flag('workPaused') ? 'Resume transcription' : 'Pause transcription',
+        a.flag('workPaused')
+            ? Icons.play_circle_outline
+            : Icons.pause_circle_outline,
+        () => s.send('pauseWork'),
+      ),
+    ],
+  );
+}
+
 class Transport extends StatefulWidget {
   const Transport(
     this.s,
@@ -1079,9 +1112,6 @@ class _TransportState extends State<Transport> {
         : a.number('time');
     final paused = a.flag('paused');
     final speed = a.number('rate', 1);
-    final status = a.flag('workPaused')
-        ? 'Transcription paused'
-        : a.str('status', 'Transcription');
     final screen = _Style(_Area.player, s);
     final illustrated = widget.showingText || screen.layout == 0;
     final tools = _playerTools(c, screen, speed, {
@@ -1094,32 +1124,7 @@ class _TransportState extends State<Transport> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (a.flag('busy') || a.flag('workPaused'))
-          Row(
-            children: [
-              const SizedBox(width: 12),
-              Icon(Icons.graphic_eq, size: 18, color: colors(c).primary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  status.contains('·') || a.str('label').isEmpty
-                      ? status
-                      : status + ' · ' + a.str('label'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (a.flag('busy') || a.flag('workPaused'))
-                action(
-                  a.flag('workPaused')
-                      ? 'Resume transcription'
-                      : 'Pause transcription',
-                  a.flag('workPaused')
-                      ? Icons.play_circle_outline
-                      : Icons.pause_circle_outline,
-                  () => s.send('pauseWork'),
-                ),
-            ],
-          ),
+          _transcriptionProgress(c, s, a),
         if (illustrated) tools,
         if (length > 0) ...[
           Padding(
@@ -1227,31 +1232,6 @@ int _rateKey(double value) => (value * 100).round();
 String _rateLabel(double value) {
   final speed = _rateKey(value);
   return '${speed % 100 == 0 ? speed ~/ 100 : speed / 100}×';
-}
-
-void _speedPicker(BuildContext c, Session s, double speed) {
-  sheet(
-    c,
-    'Playback speed',
-    (ctx) => [
-      for (final v in const [0.75, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0])
-        ListTile(
-          selected: _rateKey(speed) == _rateKey(v),
-          trailing: Icon(
-            _rateKey(speed) == _rateKey(v)
-                ? Icons.radio_button_checked
-                : Icons.radio_button_unchecked,
-          ),
-          title: Text(
-            _rateLabel(v) + (v == 1 ? ' · ' + tr(ctx, 'Normal') : ''),
-          ),
-          onTap: () {
-            Navigator.pop(ctx);
-            s.send('speed', value: v);
-          },
-        ),
-    ],
-  );
 }
 
 void _fineSeek(BuildContext c, Session s) {
@@ -1433,25 +1413,35 @@ class _AudioScreenState extends State<AudioScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        leading: action(
-          tr(c, 'Library'),
-          Icons.arrow_back,
-          () => s.send('close'),
-        ),
-        titleSpacing: 8,
-        title: Text(
-          tr(
-            c,
-            MediaQuery.sizeOf(c).width < 360 ||
-                    MediaQuery.textScalerOf(c).scale(14) > 19
-                ? 'Audio'
-                : 'Audiobook',
+        leading: Center(
+          child: IconButton.filledTonal(
+            style: IconButton.styleFrom(shape: const CircleBorder()),
+            tooltip: tr(c, 'Library'),
+            icon: const Icon(Icons.expand_more_rounded),
+            onPressed: () => s.send('close'),
           ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: transcript ? displayType(c, 27) : null,
         ),
         actions: [
+          if (!transcript)
+            ValueListenableBuilder(
+              valueListenable: s.audio,
+              builder: (ctx, a, _) {
+                final sections = _sections(a);
+                if (sections.isEmpty) return const SizedBox.shrink();
+                return IconButton.filledTonal(
+                  style: IconButton.styleFrom(shape: const CircleBorder()),
+                  tooltip: _it(ctx, 'Capitoli', 'Chapters'),
+                  icon: const Icon(Icons.view_list_outlined),
+                  onPressed: () => _chapterList(
+                    c,
+                    s,
+                    a,
+                    sections,
+                    _sectionAt(sections, a.number('time')),
+                  ),
+                );
+              },
+            ),
           if (!style.pins.contains(_Pin.transcript))
             ValueListenableBuilder(
               valueListenable: s.audio,
@@ -1465,497 +1455,235 @@ class _AudioScreenState extends State<AudioScreen> {
                     )
                   : const SizedBox.shrink(),
             ),
-          action(
-            tr(c, 'Bookmark audio'),
-            Icons.bookmark_add_outlined,
-            ready ? () => s.send('bookmark') : null,
+          IconButton.filledTonal(
+            style: IconButton.styleFrom(shape: const CircleBorder()),
+            tooltip: tr(c, 'Bookmark audio'),
+            icon: const Icon(Icons.bookmark_add_outlined),
+            onPressed: ready ? () => s.send('bookmark') : null,
           ),
-          action(
-            tr(c, 'Audiobook tools'),
-            Icons.more_vert,
-            ready
-                ? () => sheet(
+          IconButton.filledTonal(
+            style: IconButton.styleFrom(shape: const CircleBorder()),
+            tooltip: tr(c, 'Audiobook tools'),
+            icon: const Icon(Icons.more_vert),
+            onPressed: ready
+                ? () => _audioSheet(
                     c,
-                    'Audiobook tools',
-                    (ctx) => [
-                      group(ctx, [
-                        if (!style.pins.contains(_Pin.speed))
-                          tile(Icons.speed, tr(ctx, 'Playback speed'), () {
-                            Navigator.pop(ctx);
-                            _speedPicker(c, s, s.audio.value.number('rate', 1));
-                          }),
-                        if (!style.pins.contains(_Pin.bookmarks))
-                          tile(
-                            Icons.bookmarks_outlined,
-                            tr(ctx, 'Bookmarks'),
-                            () {
-                              Navigator.pop(ctx);
-                              pages(c, s);
-                            },
-                          ),
-                        tile(
-                          Icons.menu_book_outlined,
-                          tr(
-                            ctx,
-                            b['link'] == null ? 'Link ebook' : 'Read along',
-                          ),
-                          () {
-                            Navigator.pop(ctx);
-                            readAlong();
-                          },
-                          info: s.byId[b['link']]?.str('title'),
-                        ),
-                        tile(
-                          Icons.tune_rounded,
-                          tr(ctx, 'Choose jumps'),
-                          () {
-                            Navigator.pop(ctx);
-                            _jumpPicker(c, s);
-                          },
-                          info: ReaderJumps(s.prefs).steps
-                              .map((step) => step.label(ctx))
-                              .join(' · '),
-                        ),
-                        if (!style.pins.contains(_Pin.fine))
-                          tile(
-                            Icons.av_timer_rounded,
-                            tr(ctx, 'Fine seek'),
-                            () {
-                              Navigator.pop(ctx);
-                              _fineSeek(c, s);
-                            },
-                            info: s.audio.value.number('duration') <= 0
-                                ? tr(ctx, 'Waiting for duration')
-                                : null,
-                          ),
-                        tile(
-                          Icons.link,
-                          tr(
-                            ctx,
-                            b['link'] == null ? 'Link ebook' : 'Linked ebook',
-                          ),
-                          () async {
-                            Navigator.pop(ctx);
-                            await linkBook(c, s, b);
-                          },
-                        ),
-                      ]),
-                      eyebrow('Word timings'),
-                      group(ctx, [
-                        tile(
-                          Icons.file_open_outlined,
-                          tr(ctx, 'Import timing JSON'),
-                          s.audio.value.flag('busy')
-                              ? null
-                              : () {
-                                  Navigator.pop(ctx);
-                                  _handoff(c, s, 'alignment', book: b);
-                                },
-                        ),
-                        tile(
-                          Icons.graphic_eq,
-                          tr(ctx, 'Transcribe on device'),
-                          s.audio.value.flag('busy')
-                              ? null
-                              : () {
-                                  Navigator.pop(ctx);
-                                  s.send('transcribe');
-                                },
-                        ),
-                        tile(Icons.history, tr(ctx, 'Library activity'), () {
-                          Navigator.pop(ctx);
-                          activity(c, s);
-                        }, info: tr(ctx, 'All titles and background work')),
-                      ]),
-                    ],
-                    listen: s.audio,
+                    (ctx) {
+                      void leave(VoidCallback call) {
+                        Navigator.pop(ctx);
+                        call();
+                      }
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _audioSummary(ctx, s, b),
+                          _statusButtons(ctx, s, b),
+                          const SizedBox(height: 18),
+                          _audioRows(ctx, [
+                            _audioAction(
+                              ctx,
+                              Icons.bookmarks_outlined,
+                              tr(ctx, 'Bookmarks'),
+                              () => leave(() => pages(c, s)),
+                            ),
+                            _audioAction(
+                              ctx,
+                              Icons.tune_rounded,
+                              tr(ctx, 'Choose jumps'),
+                              () => leave(() => _audioInterval(c, s)),
+                              info: '${_skipSeconds(s)} s',
+                            ),
+                            _audioAction(
+                              ctx,
+                              Icons.av_timer_rounded,
+                              tr(ctx, 'Fine seek'),
+                              () => leave(() => _fineSeek(c, s)),
+                            ),
+                            _audioAction(
+                              ctx,
+                              Icons.history,
+                              tr(ctx, 'Library activity'),
+                              () => leave(() => activity(c, s)),
+                            ),
+                          ]),
+                          const SizedBox(height: 16),
+                          _audioRows(ctx, [
+                            _audioAction(
+                              ctx,
+                              Icons.info_outline,
+                              tr(ctx, 'Details'),
+                              () => leave(() => details(c, s, b)),
+                            ),
+                            if (b['link'] != null)
+                              _audioAction(
+                                ctx,
+                                Icons.menu_book_outlined,
+                                _it(c, 'Leggi e ascolta', 'Read along'),
+                                () => leave(readAlong),
+                                info: s.byId[b['link']]?.str('title'),
+                              ),
+                            ExpansionTile(
+                              leading: const _AudioActionIcon(
+                                Icons.subtitles_outlined,
+                              ),
+                              tilePadding: const EdgeInsets.fromLTRB(
+                                14,
+                                6,
+                                14,
+                                6,
+                              ),
+                              title: Text(
+                                tr(ctx, 'Transcription'),
+                                style: Theme.of(ctx)
+                                    .textTheme
+                                    .titleMediumEmphasized,
+                              ),
+                              children: [
+                                if (hasText(s.audio.value))
+                                  tile(
+                                    Icons.subtitles,
+                                    tr(
+                                      c,
+                                      transcript
+                                          ? 'Show cover'
+                                          : 'Show transcript',
+                                    ),
+                                    () {
+                                      Navigator.pop(ctx);
+                                      showText();
+                                    },
+                                  ),
+                                tile(
+                                  Icons.file_open_outlined,
+                                  tr(ctx, 'Import timing JSON'),
+                                  s.audio.value.flag('busy')
+                                      ? null
+                                      : () {
+                                          Navigator.pop(ctx);
+                                          _handoff(c, s, 'alignment', book: b);
+                                        },
+                                ),
+                                tile(
+                                  Icons.graphic_eq,
+                                  tr(ctx, 'Transcribe on device'),
+                                  s.audio.value.flag('busy')
+                                      ? null
+                                      : () {
+                                          Navigator.pop(ctx);
+                                          s.send('transcribe');
+                                        },
+                                ),
+                              ],
+                            ),
+                          ]),
+                        ],
+                      );
+                    },
+                    listen: Listenable.merge([s, s.audio]),
+                    inset: 16,
                   )
                 : null,
           ),
+          const SizedBox(width: 8),
         ],
       ),
-      body: SafeArea(
-        child: ValueListenableBuilder(
-          valueListenable: s.audio,
-          builder: (ctx, a, _) {
-            if (!ready || a['id'] != b['id'])
-              return const Center(child: LoadingIndicator());
-            return LayoutBuilder(
-              builder: (ctx, box) {
-                final wide =
-                    box.maxWidth >= 560 && box.maxWidth > box.maxHeight;
-                final text = transcript && hasText(a);
-                final body = text && a.integer('segments') > 0
-                    ? Transcript(
-                        s,
-                        a,
-                        key: ValueKey(a['id']),
-                        readAlong: b['link'] == null ? null : readAlong,
-                      )
-                    : text
-                    ? SingleChildScrollView(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          a.str('preview'),
-                          style: const TextStyle(
-                            fontFamily: 'serif',
-                            fontSize: 19,
-                            height: 1.55,
-                          ),
-                        ),
-                      )
-                    : _ListeningCard(s, b, a, readAlong, showText);
-                final transport = SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
-                  child: Transport(
-                    s,
-                    a,
-                    key: ValueKey(a['id']),
-                    onTranscript: showText,
-                    showingText: transcript,
-                  ),
-                );
-                return Center(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: wide ? 1120 : 620),
-                    child: wide
-                        ? Row(
-                            children: [
-                              Expanded(
-                                flex: box.maxWidth < 700 ? 4 : 5,
-                                child: body,
-                              ),
-                              Expanded(
-                                flex: box.maxWidth < 700 ? 6 : 5,
-                                child: transport,
-                              ),
-                            ],
-                          )
-                        : Column(
-                            children: [
-                              Expanded(child: body),
-                              ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxHeight: box.maxHeight * .60,
-                                ),
-                                child: transport,
-                              ),
-                            ],
-                          ),
-                  ),
-                );
-              },
-            );
-          },
-        ),
-      ),
-    );
-  }
-}
-
-// The audio clock rebuilds this view often. Only animate an actual change
-// of line or layout, never an ordinary tick.
-String _listeningLine(Session s, Data a) {
-  if (s is! NativeSession || s.sound?['id'] != a['id']) return '';
-  final index = a.integer('index', -1);
-  if (index < 0 || index >= s.segments.length) return '';
-  final row = s.segments[index] as Data;
-  if (row.number('end') > 0 && a.number('time') >= row.number('end')) return '';
-  return (s.soundState['edits']?['segment-$index'] ?? row.str('text'))
-      .toString()
-      .trim();
-}
-
-class _ListeningCard extends StatelessWidget {
-  const _ListeningCard(this.s, this.b, this.a, this.readAlong, this.showText);
-  final Session s;
-  final Data b, a;
-  final VoidCallback readAlong, showText;
-
-  @override
-  Widget build(BuildContext c) {
-    final style = _ScreenStyle.of(c)!;
-    final cs = colors(c), type = Theme.of(c).textTheme;
-    final linked = s.byId[b['link']];
-    final line = _listeningLine(s, a);
-    final full = style.layout == 0;
-    final title = b.str('title');
-    void toggle() => style.save(s, {'layout': full ? 1 : 0});
-    Widget jacket(double height) {
-      final corners = BorderRadius.circular(_corner(c, 9));
-      return DecoratedBox(
+      body: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: corners,
-          boxShadow: style.paper
+          gradient: _plain(c)
               ? null
-              : [
-                  BoxShadow(
-                    color: cs.shadow.withValues(alpha: .21),
-                    offset: const Offset(0, 6),
-                    blurRadius: 11,
-                  ),
-                ],
-        ),
-        child: SizedBox(
-          width: height * 2 / 3,
-          height: height,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Cover(s, b, radius: 9),
-              Material(
-                color: Colors.transparent,
-                child: Tooltip(
-                  message: tr(c, 'Switch player layout'),
-                  excludeFromSemantics: true,
-                  child: InkWell(
-                    borderRadius: corners,
-                    onTap: toggle,
-                    // The expand button exposes this same action to TalkBack.
-                    excludeFromSemantics: true,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    Widget heading({bool centered = false, bool narrow = false}) => Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: centered
-          ? CrossAxisAlignment.center
-          : CrossAxisAlignment.start,
-      children: [
-        if (!centered) ...[
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 28),
-            child: Text(
-              tr(
-                c,
-                linked == null ? 'Audiobook' : 'Linked audio',
-              ).toUpperCase(),
-              style: type.labelSmall?.copyWith(
-                color: cs.primary,
-                letterSpacing: .9,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-        ],
-        Text(
-          title,
-          maxLines: centered ? 2 : 3,
-          overflow: TextOverflow.ellipsis,
-          textAlign: centered ? TextAlign.center : TextAlign.start,
-          style: displayType(
-            c,
-            narrow
-                ? 27
-                : title.length > 18
-                ? 30
-                : 37,
-          ).copyWith(color: cs.onSurface, height: 1.04),
-        ),
-        if (b.str('author').isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Text(
-            b.str('author'),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            textAlign: centered ? TextAlign.center : TextAlign.start,
-            style: type.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
-          ),
-        ],
-      ],
-    );
-    Widget lineCard() => Material(
-      color: style.paper ? cs.surface : cs.primaryContainer,
-      borderRadius: BorderRadius.circular(_radius(s) * .7),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: showText,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-          child: IconTheme.merge(
-            data: IconThemeData(
-              color: style.paper ? cs.primary : cs.onPrimaryContainer,
-              size: 21,
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.graphic_eq_rounded),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: _motion(c, 180),
-                    child: Align(
-                      key: ValueKey(line),
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
-                        line,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: 'serif',
-                          fontSize: 17,
-                          height: 1.35,
-                          color: style.paper
-                              ? cs.onSurface
-                              : cs.onPrimaryContainer,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                const Icon(Icons.chevron_right_rounded),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    Widget destination(
-      IconData icon,
-      String name,
-      VoidCallback run, [
-      String? detail,
-    ]) => tile(
-      icon,
-      tr(c, name),
-      run,
-      info: detail,
-      end: const Icon(Icons.chevron_right_rounded),
-    );
-    return LayoutBuilder(
-      builder: (c, box) {
-        final dense = style.compact || box.maxHeight < 432;
-        final card = Material(
-          color: style.paper
-              ? cs.surface
-              : full
-              ? cs.primaryContainer
-              : cs.surfaceContainer,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(_radius(s) * .88),
-            side: style.paper
-                ? BorderSide(color: cs.outlineVariant)
-                : BorderSide.none,
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: CustomPaint(
-            painter: style.paper ? null : _Landscape(cs.primary),
-            child: Padding(
-              padding: EdgeInsets.all(
-                full
-                    ? 20
-                    : dense
-                    ? 12
-                    : 16,
-              ),
-              child: full
-                  ? Center(
-                      child: jacket(
-                        (box.maxHeight -
-                                (line.isNotEmpty && !dense ? 240 : 166))
-                            .clamp(128.0, 352.0)
-                            .toDouble(),
-                      ),
-                    )
-                  : Row(
-                      children: [
-                        jacket(
-                          box.maxWidth < 270
-                              ? 85
-                              : dense
-                              ? 117
-                              : 150,
-                        ),
-                        SizedBox(width: box.maxWidth < 270 ? 10 : 16),
-                        Expanded(child: heading(narrow: box.maxWidth < 315)),
-                      ],
-                    ),
-            ),
-          ),
-        );
-        return SingleChildScrollView(
-          key: PageStorageKey('player-${b['id']}-$full'),
-          padding: const EdgeInsets.fromLTRB(16, 3, 16, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _Enter(
-                child: Stack(
-                  children: [
-                    card,
-                    PositionedDirectional(
-                      top: 3,
-                      end: 3,
-                      child: IconButton(
-                        tooltip: tr(c, 'Switch player layout'),
-                        icon: Icon(
-                          full
-                              ? Icons.close_fullscreen_rounded
-                              : Icons.open_in_full_rounded,
-                          size: 19,
-                        ),
-                        color: full && !style.paper
-                            ? cs.onPrimaryContainer
-                            : cs.primary,
-                        onPressed: toggle,
-                      ),
-                    ),
+              : LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    colors(c).surface,
+                    colors(c).primaryContainer,
+                    colors(c).surface,
                   ],
                 ),
-              ),
-              if (full) ...[
-                const SizedBox(height: 12),
-                heading(centered: true),
-              ],
-              if (line.isNotEmpty && !style.compact && (!dense || !full)) ...[
-                const SizedBox(height: 10),
-                lineCard(),
-              ],
-              if (!full) ...[
-                eyebrow('Listening tools'),
-                group(c, [
-                  destination(
-                    Icons.menu_book_outlined,
-                    linked == null ? 'Link ebook' : 'Read along',
-                    readAlong,
-                    linked == null ? null : _positionOf(linked, c),
-                  ),
-                  if (s is NativeSession)
-                    destination(
-                      Icons.graphic_eq_rounded,
-                      'Word timings',
-                      () => _alignmentOptions(c, s as NativeSession),
-                      tr(c, 'On this device'),
+        ),
+        child: SafeArea(
+          child: ValueListenableBuilder(
+            valueListenable: s.audio,
+            builder: (ctx, a, _) {
+              if (!ready || a['id'] != b['id'])
+                return const Center(child: LoadingIndicator());
+              return LayoutBuilder(
+                builder: (ctx, box) {
+                  final wide =
+                      box.maxWidth >= 560 && box.maxWidth > box.maxHeight;
+                  final text = transcript && hasText(a);
+                  if (!text)
+                    return _ListeningPlayer(
+                      s,
+                      b,
+                      a,
+                      onTranscript: showText,
+                      key: ValueKey(a['id']),
+                    );
+                  final body = a.integer('segments') > 0
+                      ? Transcript(
+                          s,
+                          a,
+                          key: ValueKey(a['id']),
+                          readAlong: b['link'] == null ? null : readAlong,
+                        )
+                      : SingleChildScrollView(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            a.str('preview'),
+                            style: const TextStyle(
+                              fontFamily: 'serif',
+                              fontSize: 19,
+                              height: 1.55,
+                            ),
+                          ),
+                        );
+                  final transport = SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+                    child: Transport(
+                      s,
+                      a,
+                      key: ValueKey(a['id']),
+                      onTranscript: showText,
+                      showingText: transcript,
                     ),
-                  if (linked != null)
-                    destination(
-                      Icons.link_rounded,
-                      'Linked book',
-                      () => details(c, s, linked),
-                      '${linked.str('title')} · ${_formatOf(linked)}',
+                  );
+                  return Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: wide ? 1120 : 620),
+                      child: wide
+                          ? Row(
+                              children: [
+                                Expanded(
+                                  flex: box.maxWidth < 700 ? 4 : 5,
+                                  child: body,
+                                ),
+                                Expanded(
+                                  flex: box.maxWidth < 700 ? 6 : 5,
+                                  child: transport,
+                                ),
+                              ],
+                            )
+                          : Column(
+                              children: [
+                                Expanded(child: body),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxHeight: box.maxHeight * .60,
+                                  ),
+                                  child: transport,
+                                ),
+                              ],
+                            ),
                     ),
-                  if (a.integer('segments') == 0 &&
-                      a.str('preview').isEmpty &&
-                      !style.pins.contains(_Pin.transcript))
-                    destination(
-                      Icons.subtitles_outlined,
-                      'Transcription',
-                      showText,
-                    ),
-                ]),
-              ],
-            ],
+                  );
+                },
+              );
+            },
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -2160,10 +1888,13 @@ class _MaterialWave extends StatefulWidget {
     this.value,
     this.paused, {
     this.circular = false,
+    this.activeColor,
+    this.trackColor,
   });
   final Session session;
   final double value;
   final bool paused, circular;
+  final Color? activeColor, trackColor;
   @override
   State<_MaterialWave> createState() => _MaterialWaveState();
 }
@@ -2174,8 +1905,8 @@ class _MaterialWaveState extends State<_MaterialWave> {
 
   List<Object> get values => [
     (widget.value * 10000).round(),
-    colors(context).primary.toARGB32(),
-    colors(context).surfaceContainerHighest.toARGB32(),
+    (widget.activeColor ?? colors(context).primary).toARGB32(),
+    (widget.trackColor ?? colors(context).surfaceContainerHighest).toARGB32(),
     !widget.paused &&
         !MediaQuery.disableAnimationsOf(context) &&
         TickerMode.valuesOf(context).enabled,
@@ -2195,7 +1926,11 @@ class _MaterialWaveState extends State<_MaterialWave> {
     if (!_hasWave(widget.session)) {
       return widget.circular
           ? CircularProgressIndicator(value: widget.value, strokeWidth: 5)
-          : LinearProgressIndicator(value: widget.value);
+          : LinearProgressIndicator(
+              value: widget.value,
+              color: widget.activeColor,
+              backgroundColor: widget.trackColor,
+            );
     }
     refresh();
     return ExcludeSemantics(

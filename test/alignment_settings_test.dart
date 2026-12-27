@@ -4,12 +4,11 @@ import 'package:material_ui/material_ui.dart';
 
 class _AlignmentSession extends NativeSession {
   final requests = <String>[];
-  bool failInstall = false;
+  bool installed = false;
   @override
   Future<dynamic> platform(String op, [Data args = const {}]) async {
     requests.add(op);
-    if (op == 'getAlignmentPack') return false;
-    if (op == 'installAlignmentPack') return !failInstall;
+    if (op == 'getAlignmentPack') return installed;
     if (op == 'removeAlignmentPack') return true;
     throw StateError(op);
   }
@@ -28,47 +27,59 @@ class _AlignmentSession extends NativeSession {
 }
 
 void main() {
-  testWidgets('alignment is opt-in and can be disabled or removed', (
-    tester,
-  ) async {
-    final s = _AlignmentSession();
-    addTearDown(s.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(useMaterial3: true),
-        home: Scaffold(
-          body: Builder(
-            builder: (c) => TextButton(
-              onPressed: () => settings(c, s),
-              child: const Text('Open'),
+  for (final existing in [false, true]) {
+    testWidgets(
+      existing
+          ? 'Existing alignment can be disabled or removed'
+          : 'Whisper works without an additional model download',
+      (tester) async {
+        final s = _AlignmentSession()..installed = existing;
+        addTearDown(s.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            home: Scaffold(
+              body: Builder(
+                builder: (c) => TextButton(
+                  onPressed: () => settings(c, s),
+                  child: const Text('Open'),
+                ),
+              ),
             ),
           ),
-        ),
-      ),
-    );
-    Future<void> tap(String label) async {
-      final item = find.text(label);
-      await tester.ensureVisible(item);
-      await tester.pumpAndSettle();
-      await tester.tap(item);
-      await tester.pumpAndSettle();
-    }
+        );
+        Future<void> tap(String label) async {
+          final item = label == 'Forced alignment'
+              ? find.widgetWithText(SwitchListTile, label)
+              : find.text(label);
+          await tester.ensureVisible(item);
+          await tester.pumpAndSettle();
+          await tester.tap(item);
+          await tester.pumpAndSettle();
+        }
 
-    await tap('Open');
-    await tap('Data and storage');
-    await tap('Word synchronization');
-    expect(s.requests, ['getAlignmentPack']);
-    s.failInstall = true;
-    await tap('Download and enable');
-    expect(s.prefs.flag('compactAlignment'), isFalse);
-    s.failInstall = false;
-    await tap('Download and enable');
-    expect(s.prefs.flag('compactAlignment'), isTrue);
-    await tap('Forced alignment');
-    expect(s.prefs.flag('compactAlignment'), isFalse);
-    await tap('Remove alignment model');
-    expect(s.requests.last, 'removeAlignmentPack');
-    expect(find.text('Download and enable'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+        await tap('Open');
+        await tap('Data and storage');
+        await tap('Word synchronization');
+        expect(s.requests, ['getAlignmentPack']);
+        expect(find.textContaining('Whisper Tiny'), findsOneWidget);
+        expect(find.text('Download and enable'), findsNothing);
+        expect(find.text('Verified word'), findsOneWidget);
+        expect(find.text('Estimated word'), findsOneWidget);
+        if (existing) {
+          await tap('Forced alignment');
+          expect(s.prefs.flag('compactAlignment'), isTrue);
+          await tap('Forced alignment');
+          expect(s.prefs.flag('compactAlignment'), isFalse);
+          await tap('Remove alignment model');
+          expect(s.requests.last, 'removeAlignmentPack');
+        }
+        expect(find.text('Download and enable'), findsNothing);
+        expect(find.text('CavaAlign v1'), findsNothing);
+        expect(find.text('Forced alignment'), findsNothing);
+        expect(s.requests, isNot(contains('installAlignmentPack')));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

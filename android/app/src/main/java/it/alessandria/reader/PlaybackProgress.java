@@ -26,6 +26,7 @@ final class PlaybackProgress implements PlatformView {
         }
     }
 
+    private final View view;
     private final BaseProgressIndicator<?> indicator;
     private final int amplitude;
     private final BasicMessageChannel<Object> channel;
@@ -37,6 +38,17 @@ final class PlaybackProgress implements PlatformView {
         boolean circular = values.size() > 4 && Boolean.TRUE.equals(values.get(4));
         indicator = (BaseProgressIndicator<?>) LayoutInflater.from(themed)
             .inflate(circular ? R.layout.update_progress : R.layout.playback_progress, null, false);
+        // The native linear indicator draws at the top when forced into Flutter's
+        // taller platform-view slot. Let Material measure its own wave and center it.
+        if (circular) view = indicator;
+        else {
+            var frame = new android.widget.FrameLayout(themed);
+            frame.addView(indicator, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER_VERTICAL));
+            view = frame;
+        }
         amplitude = indicator.getWaveAmplitude();
         indicator.setWaveSpeed(0);
         update(values);
@@ -60,7 +72,7 @@ final class PlaybackProgress implements PlatformView {
         if (indicator.getWaveSpeed() != speed) indicator.setWaveSpeed(speed);
         indicator.setProgressCompat(((Number) values.get(0)).intValue(), false);
     }
-    @Override public View getView() { return indicator; }
+    @Override public View getView() { return view; }
     @Override public void dispose() {
         channel.setMessageHandler(null);
         indicator.setWaveSpeed(0);

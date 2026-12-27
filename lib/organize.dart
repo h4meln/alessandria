@@ -853,25 +853,24 @@ Widget _detailsShortcuts(
 }
 
 void details(BuildContext context, Session s, Data original) {
+  if (original['kind'] == 'audio') {
+    _audioDetails(context, s, original);
+    return;
+  }
   final id = original.str('id');
   final full3D = s.prefs['shelfMode'] == 'Full 3D';
-  final title = _isImage(original)
-      ? 'Image details'
-      : original['kind'] == 'audio'
-      ? 'Audiobook'
-      : 'Book details';
+  final title = _isImage(original) ? 'Image details' : 'Book details';
   List<Widget> contents(BuildContext c) {
     final b = s.byId[id] ?? original;
-    final linked = s.byId[b['link']];
     final recordings = recordingsFor(s, b).toList();
-    final paired = linked != null || recordings.isNotEmpty;
+    final paired = recordings.isNotEmpty;
 
     void open() {
       Navigator.popUntil(c, (r) => r.isFirst);
-      s.send(linked != null ? 'player' : 'open', id: id);
+      s.send('open', id: id);
     }
 
-    final mainTitle = linked != null ? 'Open player' : _openLabel(b);
+    final mainTitle = _openLabel(b);
     Widget remove(BuildContext ctx) => TextButton.icon(
       style: TextButton.styleFrom(foregroundColor: colors(ctx).error),
       icon: const Icon(Icons.delete_outline),
@@ -972,22 +971,9 @@ void details(BuildContext context, Session s, Data original) {
           onPressed: open,
         ),
       ],
-      if (linked != null)
-        TextButton.icon(
-          icon: const Icon(Icons.headphones_outlined),
-          label: Text(tr(c, 'Open player')),
-          onPressed: open,
-        ),
       const SizedBox(height: 10),
       group(c, [
-        if (b['kind'] == 'audio')
-          tile(
-            Icons.link,
-            tr(c, linked == null ? 'Link an ebook' : 'Linked ebook'),
-            () => linkBook(c, s, b),
-            info: linked?.str('title') ?? tr(c, 'Read along while listening'),
-          )
-        else if (canNarrate(b))
+        if (canNarrate(b))
           tile(
             Icons.headphones_rounded,
             tr(

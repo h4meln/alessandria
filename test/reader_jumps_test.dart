@@ -493,16 +493,19 @@ void main() {
         expect(find.text(label), findsOneWidget);
         await t.tap(find.byTooltip('Playback speed'));
         await t.pumpAndSettle();
-        final checked = find.ancestor(
-          of: find.byIcon(Icons.radio_button_checked),
-          matching: find.byType(ListTile),
+        final checked = find.byWidgetPredicate(
+          (w) => w is FilledButton && w.isSelected == true,
         );
-        expect(checked, findsOneWidget);
+        final preset = [0.75, 1.0, 1.25, 1.5, 2.0].contains(value);
+        expect(checked, preset ? findsOneWidget : findsNothing);
         expect(
-          find.descendant(of: checked, matching: find.textContaining(label)),
-          findsOneWidget,
+          t.widget<Text>(find.byKey(const ValueKey('rate-display'))).data,
+          '${value}×',
         );
-        expect(t.widget<ListTile>(checked).selected, isTrue);
+        expect(
+          t.widget<Slider>(find.byType(Slider).last).value,
+          closeTo(value, .001),
+        );
         await t.binding.handlePopRoute();
         await t.pumpAndSettle();
       }

@@ -435,8 +435,11 @@ void main() {
       };
       s.show({...s.byId['a']!, 'ready': true});
       await t.pumpAndSettle();
+      expect(find.text('−01:00 · 1.5×'), findsOneWidget);
+      await tapStyle(t, find.byTooltip('Total duration'));
+      expect(find.text('02:00'), findsOneWidget);
       await tapStyle(t, find.byTooltip('Time remaining'));
-      expect(find.text('−01:00'), findsOneWidget);
+      expect(find.text('−01:00 · 1.5×'), findsOneWidget);
       await tapStyle(t, find.byTooltip('Switch player layout'));
       expect(s.prefs['screenStyles']['player']['layout'], 0);
       expect(find.text('Listening tools'), findsNothing);
@@ -444,10 +447,10 @@ void main() {
       await t.pumpAndSettle();
       expect(
         t.getCenter(find.byType(Cover)).dx,
-        lessThan(t.getCenter(find.byType(Transport)).dx),
+        lessThan(t.getCenter(find.byType(Slider)).dx),
       );
       await tapStyle(t, find.byTooltip('Customize jumps'));
-      expect(find.text('Choose jumps'), findsOneWidget);
+      expect(find.text('Skip and resume'), findsOneWidget);
       expect(s.events.where((v) => v != 'settings'), isEmpty);
       expect(t.takeException(), isNull);
     },
@@ -483,9 +486,9 @@ void main() {
       expect(primary(mini), expected);
       await tapStyle(t, mini);
       expect(s.events.last, 'player');
-      expect(primary(key('audio-fifteen-1')), expected);
+      expect(primary(key('audio-forward')), expected);
       expect(find.byTooltip('Show transcript'), findsNothing);
-      await tapStyle(t, key('audio-five--1'));
+      await tapStyle(t, key('audio-back'));
       expect(s.events.last, 'seek');
       await tapStyle(t, key('pin-player-transcript'));
       expect(find.text('Spoken passage'), findsOneWidget);
@@ -863,7 +866,7 @@ void main() {
       };
       s.show({...s.byId['a']!, 'ready': true});
       await t.pumpAndSettle();
-      expect(find.text('Listening tools'), findsOneWidget);
+      expect(find.bySemanticsLabel('Listening tools'), findsOneWidget);
       await tapStyle(t, key('pin-player-transcript'));
       expect(find.text('Spoken passage'), findsOneWidget);
       await tapStyle(t, key('pin-player-fine'));

@@ -168,82 +168,172 @@ void _licenseDetail(BuildContext c, String name, List<LicenseEntry> entries) {
   );
 }
 
-Widget _settingsPins(BuildContext c, Session s) =>
-    _pinBar(c, _Style(_Area.settings, s), {
-      _Pin.themes: () => themes(c, s),
-      _Pin.storage: () => _data(c, s),
-      _Pin.font: () => _font(c, s),
-      _Pin.language: () => languages(c, s),
-    });
-void settings(BuildContext context, Session s) => _page(
-  context,
-  s,
-  'Settings',
-  (c) => _settingsContent(c, s),
-  area: _Area.settings,
-  footer: (c) => _settingsPins(c, s),
-);
-List<Widget> _settingsContent(BuildContext c, Session s) => [
-  eyebrow('App'),
-  _destinations(c, s, [
-    (
-      Icons.dashboard_customize_outlined,
-      'Customize',
-      () => customize(c, s),
-      '${_paletteName(c, s)} · ${tr(c, s.prefs.str('brightness', 'System'))}',
-    ),
-    if (!_Style(_Area.settings, s).pins.contains(_Pin.language))
-      (
-        _Pin.language.icon,
-        'Language',
-        () => languages(c, s),
-        _languages[s.prefs['locale']]?.$1 ??
-            '${tr(c, 'System language')} · ${_deviceLanguage(c)}',
+List<Widget> _settingsActions(
+  BuildContext c,
+  Session s,
+  ValueChanged<_LibraryAction>? onNavigate,
+) {
+  final style = _Style(_Area.settings, s);
+  final actions = <_Pin, VoidCallback>{
+    _Pin.themes: () => themes(c, s),
+    _Pin.storage: () => _data(c, s),
+    _Pin.font: () => _font(c, s),
+    _Pin.language: () => languages(c, s),
+  };
+  return [
+    // Only explicitly pinned shortcuts occupy toolbar space. Appearance always
+    // provides the full theme editor, including after a personalization reset.
+    if (style.raw.items('pins').isNotEmpty)
+      for (final pin in style.pins)
+        IconButton(
+          key: ValueKey('pin-settings-${pin.name}'),
+          tooltip: tr(c, pin.label),
+          onPressed: actions[pin],
+          icon: Icon(pin.icon),
+        ),
+    if (onNavigate != null)
+      PopupMenuButton<_LibraryAction>(
+        key: const ValueKey('lighthouse'),
+        tooltip: tr(c, 'Main menu'),
+        position: PopupMenuPosition.under,
+        icon: CustomPaint(
+          size: const Size.square(27),
+          painter: _Lighthouse(colors(c).primary),
+        ),
+        onSelected: onNavigate,
+        itemBuilder: (ctx) => [
+          for (final item in _LibraryAction.values)
+            if (item != _LibraryAction.settings)
+              PopupMenuItem(
+                value: item,
+                key: ValueKey('menu-${item.name}'),
+                child: Row(
+                  children: [
+                    Icon(item.icon),
+                    const SizedBox(width: 16),
+                    Flexible(child: Text(tr(ctx, item.label))),
+                  ],
+                ),
+              ),
+        ],
       ),
-    if (!_Style(_Area.settings, s).pins.contains(_Pin.storage))
-      (_Pin.storage.icon, 'Data and storage', () => _data(c, s), null),
-    (
-      Icons.system_update_rounded,
-      'Updates',
-      () => _updates(c, s),
-      'Alessandria ${s.update.value.str('version')}',
+    const SizedBox(width: 8),
+  ];
+}
+
+void settings(BuildContext context, Session s) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) => ListenableBuilder(
+      listenable: Listenable.merge([s, s.update]),
+      builder: (_, __) => _Surface(
+        s,
+        _Area.settings,
+        (c) =>
+            Scaffold(body: _settingsScroll(c, s, () => Navigator.of(c).pop())),
+      ),
     ),
-  ]),
-  eyebrow('Reading defaults'),
-  _cluster(s, [
-    _switch(
-      c,
-      s,
-      Icons.wb_sunny_outlined,
-      'keepScreenOn',
-      'Keep screen on',
-      info: 'While Alessandria is open. Uses more battery.',
+  ),
+);
+
+Widget _settingsScroll(
+  BuildContext c,
+  Session s,
+  VoidCallback back, {
+  ValueChanged<_LibraryAction>? onNavigate,
+}) {
+  final actions = _settingsActions(c, s, onNavigate);
+  final cs = colors(c);
+  return DecoratedBox(
+    decoration: BoxDecoration(
+      gradient: _plain(c)
+          ? null
+          : LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [cs.primaryContainer, cs.surface, cs.tertiaryContainer],
+            ),
     ),
-    _switch(c, s, Icons.history, 'resume', 'Open last book at launch'),
-    _switch(
-      c,
-      s,
-      Icons.light_mode_outlined,
-      'whitePage',
-      'White reading pages',
+    child: SafeArea(
+      top: false,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 620),
+          child: CustomScrollView(
+            key: const PageStorageKey('alessandria-settings'),
+            slivers: [
+              SliverAppBar(
+                systemOverlayStyle:
+                    (cs.brightness == Brightness.light
+                            ? SystemUiOverlayStyle.dark
+                            : SystemUiOverlayStyle.light)
+                        .copyWith(statusBarColor: Colors.transparent),
+                leading: BackButton(onPressed: back),
+                actions: actions,
+                backgroundColor: Colors.transparent,
+                scrolledUnderElevation: 0,
+                expandedHeight: 118,
+                pinned: true,
+                flexibleSpace: LayoutBuilder(
+                  builder: (c, b) {
+                    final open = b.maxHeight > MediaQuery.paddingOf(c).top + 74;
+                    return ColoredBox(
+                      color: open ? Colors.transparent : cs.surface,
+                      child: SafeArea(
+                        bottom: false,
+                        child: Align(
+                          alignment: AlignmentDirectional.bottomStart,
+                          child: Padding(
+                            padding: EdgeInsetsDirectional.fromSTEB(
+                              open ? 16 : 56,
+                              0,
+                              open ? 16 : 8.0 + 48 * (actions.length - 1),
+                              open ? 8 : 12,
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                tr(c, 'Settings'),
+                                style: displayType(c, open ? 39 : 28),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: Text(
+                          _it(
+                            c,
+                            'Personalizza Alessandria',
+                            'Make Alessandria yours',
+                          ),
+                          style: Theme.of(c).textTheme.titleMedium
+                              ?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                      ..._settingsContent(c, s),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     ),
-    _switch(c, s, Icons.nightlight_outlined, 'night', 'Warm night colors'),
-    _switch(c, s, Icons.menu_book, 'rtl', 'Read manga right to left'),
-    _switch(c, s, Icons.draw_outlined, 'stylus', 'Draw with stylus only'),
-  ]),
-  eyebrow('Library and support'),
-  _cluster(s, [
-    _row(
-      c,
-      s,
-      Icons.folder_copy_outlined,
-      'Folders and tags',
-      () => organize(c, s),
-    ),
-    _row(c, s, Icons.info_outline, 'About', () => _about(c, s)),
-    _row(c, s, Icons.forum_outlined, 'Contact', () => _contact(c, s)),
-  ]),
-];
+  );
+}
+
 Widget _link(
   BuildContext c,
   Session s,
@@ -371,7 +461,7 @@ void _privacy(BuildContext c, Session s) => sheet(
         () => _updates(ctx, s),
         info: tr(
           ctx,
-          'Update checks contact GitHub. Optional speech models come from Hugging Face.',
+          'Update checks contact GitHub. Whisper is included in the app.',
         ),
       ),
       tile(
@@ -675,35 +765,27 @@ Future<void> _alignmentOptions(BuildContext context, NativeSession s) async {
   s.alignmentInstalled = installed;
   _page(context, s, 'Word synchronization', (c) {
     final active = s.alignmentInstalled && s.prefs.flag('compactAlignment');
-    Future<void> changePack(bool install) async {
+    Future<void> removePack() async {
       if (s.alignmentBusy) return;
-      if (!install &&
-          !await s.confirmAction(
-            tr(c, 'Remove alignment model?'),
-            tr(
-              c,
-              'Your books, transcripts and corrections will stay on this device.',
-            ),
-            tr(c, 'Remove'),
-          ))
+      if (!await s.confirmAction(
+        tr(c, 'Remove alignment model?'),
+        tr(
+          c,
+          'Your books, transcripts and corrections will stay on this device.',
+        ),
+        tr(c, 'Remove'),
+      ))
         return;
       if (!c.mounted || s.alignmentBusy) return;
-      final failure = tr(
-        c,
-        install
-            ? 'Could not download and verify the model.'
-            : 'Could not remove the model.',
-      );
+      final failure = tr(c, 'Could not remove the model.');
       s.alignmentBusy = true;
       s.announce();
       try {
-        final ok = await s.platform(
-          install ? 'installAlignmentPack' : 'removeAlignmentPack',
-        );
+        final ok = await s.platform('removeAlignmentPack');
         if (s.disposed) return;
         if (ok != true) throw StateError('Alignment pack unavailable');
-        s.alignmentInstalled = install;
-        s.setPref('compactAlignment', install);
+        s.alignmentInstalled = false;
+        s.setPref('compactAlignment', false);
       } catch (_) {
         if (!s.disposed) s.notice(failure);
       } finally {
@@ -720,25 +802,32 @@ Future<void> _alignmentOptions(BuildContext context, NativeSession s) async {
           Icons.timer_outlined,
           'Current timing mode',
           null,
-          info:
-              '${tr(c, active ? 'Forced alignment' : 'Standard timing')} · ${active ? 'On' : 'Default'}',
+          info: tr(c, active ? 'Forced alignment' : 'Standard timing'),
+        ),
+        _row(
+          c,
+          s,
+          Icons.transcribe,
+          'Transcription',
+          null,
+          info: tr(c, 'Whisper Tiny is included and works on this device.'),
         ),
       ]),
-      eyebrow('Word highlighting'),
+      eyebrow(tr(c, 'Word highlighting')),
       Wrap(
         spacing: 16,
         runSpacing: 8,
         children: [
           Text(
-            'Verified word',
+            tr(c, 'Verified word'),
             style: TextStyle(
               backgroundColor: colors(c).primaryContainer,
               color: colors(c).onPrimaryContainer,
             ),
           ),
-          const Text(
-            'Estimated word',
-            style: TextStyle(
+          Text(
+            tr(c, 'Estimated word'),
+            style: const TextStyle(
               decoration: TextDecoration.underline,
               decorationStyle: TextDecorationStyle.dotted,
               decorationThickness: 2,
@@ -748,77 +837,65 @@ Future<void> _alignmentOptions(BuildContext context, NativeSession s) async {
       ),
       const SizedBox(height: 8),
       Text(tr(c, 'Dotted underlines identify estimates.')),
-      eyebrow('Optional alignment'),
-      _cluster(s, [
-        if (s.alignmentBusy)
-          _row(
-            c,
-            s,
-            Icons.graphic_eq,
-            'Word synchronization',
-            null,
-            info: tr(
+      // Retain controls for models installed by previous versions.
+      if (s.alignmentInstalled) ...[
+        eyebrow(tr(c, 'Optional alignment')),
+        _cluster(s, [
+          if (s.alignmentBusy)
+            _row(
               c,
-              s.alignmentInstalled
-                  ? 'Removing model…'
-                  : 'Downloading and verifying…',
+              s,
+              Icons.graphic_eq,
+              'Word synchronization',
+              null,
+              info: tr(c, 'Removing model…'),
+              end: const LoadingIndicator.contained(),
+            )
+          else ...[
+            _switch(
+              c,
+              s,
+              Icons.graphic_eq,
+              'compactAlignment',
+              'Forced alignment',
+              selected: active,
+              info: 'Check short clips during linked reading, even when transcription is paused.',
             ),
-            end: const LoadingIndicator.contained(),
-          )
-        else if (!s.alignmentInstalled)
+            _row(
+              c,
+              s,
+              Icons.delete_outline,
+              'Remove alignment model',
+              removePack,
+              info: '16 MB',
+            ),
+          ],
+        ]),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(
+            tr(
+              c,
+              'Alignment runs on this device alongside transcription. It needs extra memory. Turn it off to use the original word timings.',
+            ),
+            style: Theme.of(c).textTheme.bodyMedium,
+          ),
+        ),
+        const SizedBox(height: 16),
+        _cluster(s, [
           _row(
             c,
             s,
-            Icons.download_outlined,
-            'Download and enable',
-            () => changePack(true),
-            info: 'CavaAlign v1 · 16 MB · Hugging Face',
-            primary: true,
-          )
-        else ...[
-          _switch(
-            c,
-            s,
-            Icons.graphic_eq,
-            'compactAlignment',
-            'Forced alignment',
-            selected: active,
-            info: 'Check short clips during linked reading, even when transcription is paused.',
+            Icons.open_in_new,
+            'CavaAlign v1',
+            () => s.send(
+              'external',
+              value: 'https://huggingface.co/cava-reader/cavaalign-v1',
+            ),
+            info: 'Cava Reader · AGPL-3.0',
           ),
-          _row(
-            c,
-            s,
-            Icons.delete_outline,
-            'Remove alignment model',
-            () => changePack(false),
-            info: '16 MB',
-          ),
-        ],
-      ]),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Text(
-          tr(
-            c,
-            'Alignment runs on this device alongside transcription. It needs extra memory. Turn it off to use the original word timings.',
-          ),
-          style: Theme.of(c).textTheme.bodyMedium,
-        ),
-      ),
-      const SizedBox(height: 16),
-      _cluster(s, [
-        _row(
-          c,
-          s,
-          Icons.open_in_new,
-          'CavaAlign v1',
-          () => s.send(
-            'external',
-            value: 'https://huggingface.co/cava-reader/cavaalign-v1',
-          ),
-          info: 'Cava Reader · AGPL-3.0',
-        ),
-      ]),
+        ]),
+      ],
     ];
   });
 }

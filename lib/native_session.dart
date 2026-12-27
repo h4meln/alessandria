@@ -631,6 +631,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
     highlight.value = i;
   }
 
+  DateTime? _pausedAt;
+  String? _pausedRecording;
   Future<void> media(
     String action, [
     num value = 0,
@@ -639,6 +641,25 @@ class NativeSession extends Session with WidgetsBindingObserver {
   ]) async {
     if (sound == null) return;
     final wasPlaying = !audio.value.flag('paused');
+    if (action == 'pause' || action == 'toggle' && wasPlaying) {
+      _pausedAt = DateTime.now();
+      _pausedRecording = sound?['id'];
+    } else if (action == 'play' || action == 'toggle') {
+      final last = _pausedAt;
+      _pausedAt = null;
+      final rewind = prefs.integer('audioRewind');
+      if (!linked &&
+          last != null &&
+          rewind > 0 &&
+          _pausedRecording == sound?['id'] &&
+          DateTime.now().difference(last).inSeconds >= 30) {
+        final id = sound?['id'];
+        await media('seek', math.max(0, sample - rewind * 1000));
+        if (id != sound?['id']) return;
+      }
+    } else if (action == 'stop' || action == 'seek' || action == 'word') {
+      _pausedAt = null;
+    }
     if ([
       'seek',
       'back',
@@ -863,9 +884,26 @@ class NativeSession extends Session with WidgetsBindingObserver {
     }
   }
 
-  Future<void> open(Data selected, {bool audioOnly = false}) async {
+  Future<void> _chaptersFor(Data a, String src, int token) async {
+    try {
+      final result = await platform('audioChapters', {'src': src});
+      if (token != generation || sound != a || result is! List) return;
+      final rows = [for (final item in result) Map<String, dynamic>.from(item)];
+      audioInfo({'chapters': rows});
+    } on PlatformException {
+      // A stream without random access still works as one track.
+    }
+  }
+
+  Future<void> open(
+    Data selected, {
+    bool audioOnly = false,
+    bool textOnly = false,
+  }) async {
     final token = ++generation;
-    final a = selected['kind'] == 'audio'
+    final a = textOnly
+        ? null
+        : selected['kind'] == 'audio'
         ? selected
         : recordingsFor(this, selected).firstOrNull;
     // An explicit player launch must not detach the paired ebook or update its page.
@@ -892,6 +930,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       state = details;
       current = b;
       if (a != null) {
+        if (sound?['id'] != a['id']) sleepAfter(null);
         playerRecording = linkedBook ? null : a.str('id');
         if (sound?['id'] != a['id']) transcriptRecording = null;
         sound = a;
@@ -908,6 +947,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
         audioInfo();
         final src = await source(a);
         if (token != generation) return;
+        unawaited(_chaptersFor(a, src, token));
         await platform('prepare', {
           'id': a['id'],
           'src': src,
@@ -1225,6 +1265,10 @@ class NativeSession extends Session with WidgetsBindingObserver {
             audio.value.flag('paused')) {
           await media('play');
         }
+      case 'readText':
+        final book = byId[id];
+        if (book != null && book['kind'] != 'audio')
+          await open(book, textOnly: true);
       case 'player':
         final recording = byId[id];
         if (recording != null && recording['kind'] == 'audio')

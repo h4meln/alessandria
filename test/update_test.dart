@@ -213,6 +213,11 @@ void main() {
       );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Updates')),
+        alignment: .5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Updates'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Check now'));

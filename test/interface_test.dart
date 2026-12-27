@@ -491,6 +491,11 @@ void main() {
       await t.pumpAndSettle();
       await useMainMenu(t, 'settings');
       await t.pumpAndSettle();
+      await Scrollable.ensureVisible(
+        t.element(find.text('Customize')),
+        alignment: .5,
+      );
+      await t.pumpAndSettle();
       await t.tap(find.text('Customize'));
       await t.pumpAndSettle();
       await t.tap(find.text('System colors'));
@@ -602,6 +607,11 @@ void main() {
     expect(find.text('Canti'), findsWidgets);
     await useMainMenu(t, 'settings');
     await t.pumpAndSettle();
+    await Scrollable.ensureVisible(
+      t.element(find.text('Customize')),
+      alignment: .5,
+    );
+    await t.pumpAndSettle();
     await t.tap(find.text('Customize'));
     await t.pumpAndSettle();
     await t.tap(find.text('Themes'));
@@ -704,9 +714,11 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('Playback speed'));
     await t.pumpAndSettle();
-    await t.tap(find.text('1.25×'));
+    await t.tap(find.text('1.25'));
     await t.pumpAndSettle();
     expect(sent.last['value'], 1.25);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
     sent.clear();
     final playerButton = find.descendant(
       of: find.byType(Transport),
@@ -799,7 +811,7 @@ void main() {
     final fine = find.byKey(const ValueKey('pin-player-fine'));
     final bookmarks = find.byKey(const ValueKey('pin-player-bookmarks'));
     final track = find.descendant(
-      of: find.byType(Transport),
+      of: find.byType(AudioScreen),
       matching: find.byType(Slider),
     );
     for (final transcript in [false, true]) {
@@ -808,10 +820,16 @@ void main() {
         await t.pumpAndSettle();
       }
       expect(t.getCenter(speed).dx, lessThan(t.getCenter(fine).dx));
-      expect(t.getCenter(fine).dx, lessThan(t.getCenter(bookmarks).dx));
+      expect(
+        t.getCenter(fine).dx,
+        transcript
+            ? lessThan(t.getCenter(bookmarks).dx)
+            : greaterThan(t.getCenter(bookmarks).dx),
+      );
+      expect(t.getCenter(speed).dx, lessThan(t.getCenter(bookmarks).dx));
       expect(
         t.getCenter(play).dx,
-        closeTo(t.getCenter(find.byType(Transport)).dx, 1),
+        closeTo(t.getCenter(find.byType(AudioScreen)).dx, 1),
       );
       expect(t.getCenter(track).dy, lessThan(t.getCenter(play).dy));
       expect(
@@ -1076,10 +1094,12 @@ void main() {
       expect(find.byType(EditableText), findsNothing);
       await t.tap(find.text('Cancel'));
       await t.pumpAndSettle();
+      await t.ensureVisible(find.byTooltip('Playback speed'));
+      await t.pumpAndSettle();
       await t.tap(find.byTooltip('Playback speed'));
       await t.pumpAndSettle();
-      expect(find.text('1× · Normal'), findsOneWidget);
-      await t.tap(find.text('1.25×'));
+      expect(find.text('1.0×'), findsOneWidget);
+      await t.tap(find.text('1.25'));
       await t.pumpAndSettle();
       expect(sent.last, containsPair('value', 1.25));
       expect(sent.where((e) => e['op'] == 'seek'), isEmpty);
@@ -1226,16 +1246,25 @@ void main() {
     await load(t);
     final recording = s.byId['a']!;
     for (final (label, operation) in [
-      ('Open player', 'player'),
-      ('Continue', 'open'),
+      ('Listen', 'resumeAudio'),
+      ('Read along', 'open'),
+      ('Read', 'readText'),
     ]) {
       details(t.element(find.byType(LibraryScreen)), s, recording);
       await t.pumpAndSettle();
-      await t.ensureVisible(find.text(label));
+      final choice = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text(label),
+      );
+      await Scrollable.ensureVisible(t.element(choice), alignment: .5);
       await t.pumpAndSettle();
-      await t.tap(find.text(label));
+      await t.tap(choice);
       await t.pumpAndSettle();
-      expect(sent.last, {'op': operation, 'id': 'a', 'value': null});
+      expect(sent.last, {
+        'op': operation,
+        'id': operation == 'readText' ? 'b' : 'a',
+        'value': null,
+      });
       expect(recording['link'], 'b');
     }
     expect(sent.where((e) => e['op'] == 'link'), isEmpty);

@@ -1,5 +1,11 @@
 # Linked reading validation on Android
 
+## Flutter 0.6.23 · Audiobooks and settings
+
+On the Android 16 VoiceReview emulator, the updated library retained its connected folder, five existing titles and an ebook pairing. Rescanning found a sixth title. The standalone player reopened the test M4B at 1:09:34 in chapter three, with the selected 1.25× speed. Marking the title finished and returning it to in progress preserved the listening position.
+
+The chapter parser handled six chapters in both Nero and QuickTime fixtures. A recording without an index remained seekable as a single track. Widget tests cover narrow screens, chapter seeking, the sleep timer, theme shapes, settings navigation and management of previously installed alignment models.
+
 ## Flutter 0.6.22 · Linked reading and EPUB layout
 
 The reader checks for a unique phrase before skipping unspoken front matter. The matching words survive timing adjustments at silence boundaries. Retimed words retain the estimated style. A fresh start measures continuous coverage from the spoken passage while the recording stays paused. A manual page turn pauses narration. Automatic page turns keep playing.

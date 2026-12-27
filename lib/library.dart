@@ -291,6 +291,7 @@ class _LibraryState extends State<LibraryScreen> {
     kinds.addAll(
       filters.where((k) => old.items('kinds').contains(k) || old['kind'] == k),
     );
+    if (old.isEmpty && s.prefs.flag('audioFirst')) kinds.add('Audio');
     filter = old.str('filter');
     field = old.str('field');
     folder = old['folder'];
@@ -507,20 +508,31 @@ class _LibraryState extends State<LibraryScreen> {
       filtered.sort(
         (a, b) => b.integer('opened').compareTo(a.integer('opened')),
       );
-    final mode = s.prefs.str('shelfMode', switch (kind) {
-      'Images' => 'Covers',
-      'Recent' || 'Audio' => 'List',
-      _ => 'Shelves',
-    });
+    final mode = kind == 'Audio'
+        ? s.prefs.str('audioShelfMode', 'List')
+        : s.prefs.str('shelfMode', switch (kind) {
+            'Images' => 'Covers',
+            'Recent' || 'Audio' => 'List',
+            _ => 'Shelves',
+          });
     final empty = s.books.isEmpty;
     final hero =
         !searching &&
         !empty &&
         recent.isNotEmpty &&
-        kinds.isEmpty &&
+        (kinds.isEmpty ||
+            kind == 'Audio' && recent.any((r) => r['kind'] == 'audio')) &&
         folder == null &&
         field == '' &&
         mode != 'Full 3D';
+    final audioList = kind == 'Audio' && mode == 'List' && !searching;
+    final pinned = hero && audioList
+        ? (s.byId[s.audio.value['id']] ??
+              recent.firstWhere((b) => b['kind'] == 'audio'))
+        : null;
+    final remaining = audioList
+        ? visible.where((b) => b['id'] != pinned?['id']).toList()
+        : <Data>[];
     final cs = colors(context);
     const layouts = {
       'Shelves': Icons.view_week_outlined,
@@ -547,22 +559,36 @@ class _LibraryState extends State<LibraryScreen> {
           });
       },
       child: Scaffold(
-        appBar: tab != 0
+        appBar: tab == 2
+            ? null
+            : tab != 0
             ? AppBar(
                 leading: BackButton(onPressed: () => setState(() => tab = 0)),
                 title: Text(
-                  tr(context, tab == 1 ? 'Activity' : 'Settings'),
-                  style: tab == 1
-                      ? displayType(context, 34)
-                      : Theme.of(context).textTheme.headlineSmallEmphasized,
+                  tr(context, 'Activity'),
+                  style: displayType(context, 34),
                 ),
-                flexibleSpace: tab == 1 && !_plain(context)
+                flexibleSpace: !_plain(context)
                     ? CustomPaint(painter: _Landscape(cs.primary))
                     : null,
               )
             : AppBar(
                 titleSpacing: 16,
                 toolbarHeight: searching ? 76 : null,
+                actions: searching
+                    ? null
+                    : [
+                        action(
+                          tr(context, 'Search'),
+                          Icons.search_rounded,
+                          () => _navigate(context, _LibraryAction.search),
+                        ),
+                        action(
+                          tr(context, 'Settings'),
+                          Icons.settings_outlined,
+                          () => _navigate(context, _LibraryAction.settings),
+                        ),
+                      ],
                 title: searching
                     ? SearchBar(
                         controller: search,
@@ -614,37 +640,22 @@ class _LibraryState extends State<LibraryScreen> {
                     ? _LibraryAction.search
                     : _LibraryAction.library,
               ),
-        bottomNavigationBar: tab != 2
-            ? null
-            : SafeArea(
-                top: false,
-                child: Center(
-                  heightFactor: 1,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 620),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
-                      child: Row(
-                        children: [
-                          Expanded(child: _settingsPins(context, s)),
-                          const SizedBox(width: 12),
-                          _LibraryMenu(
-                            s,
-                            (action) => _navigate(context, action),
-                            current: _LibraryAction.settings,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
         body: _Enter(
           key: ValueKey(tab),
           child: SafeArea(
             top: false,
             bottom: activeSearch,
-            child: tab != 0
+            child: tab == 2
+                ? ListenableBuilder(
+                    listenable: s.update,
+                    builder: (c, _) => _settingsScroll(
+                      c,
+                      s,
+                      () => setState(() => tab = 0),
+                      onNavigate: (action) => _navigate(context, action),
+                    ),
+                  )
+                : tab != 0
                 ? Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 620),
@@ -653,9 +664,7 @@ class _LibraryState extends State<LibraryScreen> {
                         builder: (c, _) => ListView(
                           key: PageStorageKey('destination-$tab'),
                           padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
-                          children: tab == 1
-                              ? _activityContent(c, s, embedded: true)
-                              : _settingsContent(c, s),
+                          children: _activityContent(c, s, embedded: true),
                         ),
                       ),
                     ),
@@ -819,6 +828,32 @@ class _LibraryState extends State<LibraryScreen> {
                                         valueListenable: s.audio,
                                         builder: (c, a, _) {
                                           final active = s.byId[a['id']];
+                                          if (active != null &&
+                                              active['kind'] == 'audio' &&
+                                              (kind == 'Audio' ||
+                                                  s.playerRecording ==
+                                                      active['id'] ||
+                                                  s.byId[active['link']] ==
+                                                      null))
+                                            return _listeningNow(
+                                              c,
+                                              s,
+                                              active,
+                                              a,
+                                            );
+                                          final latest = kind == 'Audio'
+                                              ? recent.firstWhere(
+                                                  (r) => r['kind'] == 'audio',
+                                                )
+                                              : recent.first;
+                                          if (active == null &&
+                                              latest['kind'] == 'audio')
+                                            return _listeningNow(
+                                              c,
+                                              s,
+                                              latest,
+                                              {},
+                                            );
                                           final title =
                                               s.byId[active?['link']] ??
                                               active ??
@@ -952,7 +987,9 @@ class _LibraryState extends State<LibraryScreen> {
                                                       onTap: () {
                                                         Navigator.pop(c);
                                                         s.setPref(
-                                                          'shelfMode',
+                                                          kind == 'Audio'
+                                                              ? 'audioShelfMode'
+                                                              : 'shelfMode',
                                                           entry.key,
                                                         );
                                                       },
@@ -968,7 +1005,66 @@ class _LibraryState extends State<LibraryScreen> {
                                 ),
                               ),
                             ),
-                            if (visible.isEmpty)
+                            if (audioList && visible.isNotEmpty) ...[
+                              for (final section in [
+                                (
+                                  _it(context, 'In corso', 'In progress'),
+                                  remaining
+                                      .where((b) => _audioStatus(b) == 1)
+                                      .toList(),
+                                ),
+                                (
+                                  _it(
+                                    context,
+                                    'Non ancora iniziato',
+                                    'Not started',
+                                  ),
+                                  remaining
+                                      .where((b) => _audioStatus(b) == 0)
+                                      .toList(),
+                                ),
+                                (
+                                  _it(context, 'Completati', 'Finished'),
+                                  remaining
+                                      .where((b) => _audioStatus(b) == 2)
+                                      .toList(),
+                                ),
+                              ])
+                                if (section.$2.isNotEmpty) ...[
+                                  SliverToBoxAdapter(
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        20,
+                                        18,
+                                        20,
+                                        10,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              section.$1,
+                                              style: displayType(context, 26),
+                                            ),
+                                          ),
+                                          Badge.count(
+                                            count: section.$2.length,
+                                            backgroundColor:
+                                                cs.secondaryContainer,
+                                            textColor: cs.onSecondaryContainer,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  SliverPadding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                    ),
+                                    sliver: _bookList(s, section.$2),
+                                  ),
+                                ],
+                            ] else if (visible.isEmpty)
                               SliverToBoxAdapter(child: noMatches(context))
                             else
                               SliverPadding(
@@ -1199,7 +1295,9 @@ Widget _bookList(
                 subtitle: recent
                     ? _recentSummary(c, items[i])
                     : _bookSummary(c, items[i]),
-                trailing: const Icon(Icons.chevron_right),
+                trailing: items[i]['kind'] == 'audio'
+                    ? _audioPlay(s, items[i])
+                    : const Icon(Icons.chevron_right),
               ),
             )
           : Material(
@@ -1212,11 +1310,13 @@ Widget _bookList(
                 items[i],
                 () => details(c, s, items[i]),
                 subtitle: recent ? _recentSummary(c, items[i]) : null,
-                trailing: Icon(
-                  items[i].flag('favorite')
-                      ? Icons.star_rounded
-                      : Icons.chevron_right,
-                ),
+                trailing: items[i]['kind'] == 'audio'
+                    ? _audioPlay(s, items[i])
+                    : Icon(
+                        items[i].flag('favorite')
+                            ? Icons.star_rounded
+                            : Icons.chevron_right,
+                      ),
               ),
             ),
     ),
@@ -1257,6 +1357,17 @@ class _ReadingProgress extends StatelessWidget {
       semanticsLabel: tr(context, 'Progress'),
     );
   }
+}
+
+Future<void> _stopListening(BuildContext context, Session s, String id) async {
+  if (await confirm(
+        context,
+        'Stop audiobook?',
+        'Your listening position will be saved.',
+        'Stop playback',
+      ) &&
+      s.audio.value['id'] == id)
+    s.send('media', value: 'stop');
 }
 
 class ContinueCard extends StatelessWidget {
@@ -1378,16 +1489,7 @@ class ContinueCard extends StatelessWidget {
                     foregroundColor: colors(context).primary,
                   ),
                   icon: const Icon(Icons.stop_rounded),
-                  onPressed: () async {
-                    if (await confirm(
-                          context,
-                          'Stop audiobook?',
-                          'Your listening position will be saved.',
-                          'Stop playback',
-                        ) &&
-                        s.audio.value['id'] == id)
-                      s.send('media', value: 'stop');
-                  },
+                  onPressed: () => _stopListening(context, s, id),
                 ),
               ),
             ],
@@ -1798,7 +1900,10 @@ class _Volume extends StatelessWidget {
     final ground = base.computeLuminance() > .16 ? dark : base;
     final ink = ground.computeLuminance() > .175 ? Colors.black : Colors.white;
     void inspect() => details(c, s, book);
-    void open() => s.send('open', id: book.str('id'));
+    void open() => s.send(
+      book['kind'] == 'audio' ? 'resumeAudio' : 'open',
+      id: book.str('id'),
+    );
     return Semantics(
       onTap: inspect,
       onLongPress: open,

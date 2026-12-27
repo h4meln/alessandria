@@ -8,6 +8,11 @@ class _ReviewSession extends NativeSession {
   @override
   Future<dynamic> platform(String op, [Data args = const {}]) async {
     switch (op) {
+      case 'audioChapters':
+        return [
+          {'start': 0.0, 'title': 'Part I'},
+          {'start': 321.0, 'title': 'Part II'},
+        ];
       case 'prepare':
         prepared.add(args);
       case 'pick':
@@ -77,6 +82,7 @@ void main() {
       await s.store.record(book, notes);
       await s.dispatch('player', 'audio', null);
       expect(s.prepared.single['time'], 121250);
+      expect(s.audio.value.rows('chapters').last['start'], 321.0);
       expect(s.reader['kind'], 'audio');
       expect(s.playerRecording, 'audio');
       expect(s.reader['ready'], true);
@@ -104,6 +110,14 @@ void main() {
       expect(book['cover'], 1);
     },
   );
+  test('catalog status preserves the audio point and the book page', () async {
+    for (final n in [2, 0, 1]) {
+      await s.editCatalog('listeningState', 'audio', n);
+      expect(audio['listeningState'], n);
+      expect(audio['time'], 121.25);
+      expect(book['page'], 16);
+    }
+  });
   test('hiding and restoring a title keeps its saved page', () async {
     await s.editCatalog('hide', 'book', null);
     expect(s.recent, isEmpty);
