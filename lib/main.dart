@@ -23,6 +23,7 @@ import 'narration.dart' hide Row;
 
 part 'session.dart';
 part 'design.dart';
+part 'surfaces.dart';
 part 'illustrations.dart';
 part 'components.dart';
 part 'book_model.dart';
@@ -211,7 +212,15 @@ class _AppState extends State<Alessandria> with WidgetsBindingObserver {
         await sheet(
           ctx,
           'Book note',
-          (_) => [
+          (c) => [
+            if (s.reader['page'] != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  '${tr(c, 'Page')} ${s.reader.integer('page') + 1}',
+                  style: Theme.of(c).textTheme.labelLarge,
+                ),
+              ),
             SelectableText(
               data.str('value'),
               style: const TextStyle(fontSize: 19, height: 1.55),
@@ -228,6 +237,9 @@ class _AppState extends State<Alessandria> with WidgetsBindingObserver {
               (_) => EditTextDialog(
                 data.str('value'),
                 segment: data.flag('segment'),
+                page: s.reader['page'] == null
+                    ? null
+                    : s.reader.integer('page') + 1,
               ),
             ),
           ),
@@ -339,7 +351,8 @@ class _AppState extends State<Alessandria> with WidgetsBindingObserver {
 }
 
 class EditTextDialog extends StatefulWidget {
-  const EditTextDialog(this.text, {super.key, this.segment = false});
+  const EditTextDialog(this.text, {super.key, this.segment = false, this.page});
+  final int? page;
   final bool segment;
   final String text;
   @override
@@ -391,13 +404,39 @@ class _EditTextState extends State<EditTextDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (MediaQuery.viewInsetsOf(context).bottom == 0)
+              if (MediaQuery.viewInsetsOf(context).bottom == 0 &&
+                  MediaQuery.sizeOf(context).height > 520) ...[
+                if (widget.text.trim().isNotEmpty)
+                  Card.filled(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            [
+                              _it(context, 'Originale', 'Original'),
+                              if (!widget.segment && widget.page != null)
+                                '${tr(context, 'Page')} ${widget.page}',
+                            ].join(' · '),
+                            style: Theme.of(context).textTheme.labelLarge,
+                          ),
+                          Text(
+                            widget.text,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 16),
                   child: Text(
                     widget.segment ? 'Only this transcript segment changes.' : 'This edits the whole section in your local copy. Review highlights before saving.',
                   ),
                 ),
+              ],
               Expanded(
                 child: TextField(
                   controller: text,

@@ -1512,6 +1512,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     final d = doc!, hits = <Data>[];
     if (!ink && query.isEmpty) return hits;
     final pattern = RegExp(RegExp.escape(query), caseSensitive: false);
+    String chapter = '';
     for (int i = 0; i < d.sections.length && (ink || hits.length < 300); i++) {
       if (d.pdfFile != null &&
           d.sections[i].text.isEmpty &&
@@ -1521,6 +1522,13 @@ class NativeSession extends Session with WidgetsBindingObserver {
         d.sections[i] = Section(content?.fullText ?? '');
       }
       final text = d.sections[i].text;
+      final previousChapter = chapter;
+      final headings = d.sections[i].openings.where(
+        (h) => h.start >= 0 && h.start < h.end && h.end <= text.length,
+      );
+      String heading(ChapterOpening h) =>
+          text.substring(h.start, h.end).replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (headings.isNotEmpty) chapter = heading(headings.last);
       void add(int start, int end, [String? color]) {
         if (start < 0 ||
             end > text.length ||
@@ -1546,7 +1554,10 @@ class NativeSession extends Session with WidgetsBindingObserver {
           if (right > end && text.codeUnitAt(right - 1) & 0xfc00 == 0xd800)
             right--;
         }
+        final opening = headings.where((h) => h.start <= start).lastOrNull;
+        final label = opening == null ? previousChapter : heading(opening);
         hits.add({
+          if (label.isNotEmpty) 'chapter': label,
           'page': i,
           'displayPage': d.pageAt(i, start),
           if (ink) 'color': markerHex(color),

@@ -28,7 +28,7 @@ void _licenses(BuildContext c) {
       builder: (_) => themes.wrap(
         Builder(
           builder: (context) => Scaffold(
-            appBar: AppBar(title: Text(tr(context, 'Open-source licenses'))),
+            appBar: _pageBar(context, tr(context, 'Open-source licenses')),
             body: SafeArea(
               child: FutureBuilder(
                 future: licenses,
@@ -55,6 +55,9 @@ void _licenses(BuildContext c) {
                           Padding(
                             padding: const EdgeInsets.all(14),
                             child: SearchBar(
+                              shape: const WidgetStatePropertyAll(
+                                StadiumBorder(),
+                              ),
                               hintText: tr(c, 'Find a package'),
                               leading: const Icon(Icons.search),
                               onChanged: (v) =>
@@ -103,61 +106,70 @@ void _licenseDetail(BuildContext c, String name, List<LicenseEntry> entries) {
       builder: (_) => themes.wrap(
         Builder(
           builder: (c) => Scaffold(
-            appBar: AppBar(title: Text(name)),
+            appBar: _pageBar(c, name),
             body: SafeArea(
-              child: StatefulBuilder(
-                builder: (c, set) => Column(
-                  children: [
-                    if (entries.length > 1)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          action(
-                            'Previous license',
-                            Icons.chevron_left,
-                            current == 0 ? null : () => set(() => current--),
-                          ),
-                          Text('License ${current + 1} of ${entries.length}'),
-                          action(
-                            'Next license',
-                            Icons.chevron_right,
-                            current + 1 == entries.length
-                                ? null
-                                : () => set(() => current++),
-                          ),
-                        ],
-                      ),
-                    Expanded(
-                      child: SelectionArea(
-                        child: ListView(
-                          key: ValueKey(current),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 22,
-                            vertical: 12,
-                          ),
-                          children: [
-                            for (final p in entries[current].paragraphs)
-                              Padding(
-                                padding: EdgeInsetsDirectional.only(
-                                  start: p.indent.clamp(0, 5) * 10.0,
-                                  bottom: 14,
-                                ),
-                                child: Text(
-                                  p.text,
-                                  textAlign:
-                                      p.indent ==
-                                          LicenseParagraph.centeredIndent
-                                      ? TextAlign.center
-                                      : TextAlign.start,
-                                  style: Theme.of(c).textTheme.bodyMedium
-                                      ?.copyWith(height: 1.55),
-                                ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: StatefulBuilder(
+                    builder: (c, set) => Column(
+                      children: [
+                        if (entries.length > 1)
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              action(
+                                'Previous license',
+                                Icons.chevron_left,
+                                current == 0
+                                    ? null
+                                    : () => set(() => current--),
                               ),
-                          ],
+                              Text(
+                                'License ${current + 1} of ${entries.length}',
+                              ),
+                              action(
+                                'Next license',
+                                Icons.chevron_right,
+                                current + 1 == entries.length
+                                    ? null
+                                    : () => set(() => current++),
+                              ),
+                            ],
+                          ),
+                        Expanded(
+                          child: SelectionArea(
+                            child: ListView(
+                              key: ValueKey(current),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 22,
+                                vertical: 12,
+                              ),
+                              children: [
+                                for (final p in entries[current].paragraphs)
+                                  Padding(
+                                    padding: EdgeInsetsDirectional.only(
+                                      start: p.indent.clamp(0, 5) * 10.0,
+                                      bottom: 14,
+                                    ),
+                                    child: Text(
+                                      p.text,
+                                      textAlign:
+                                          p.indent ==
+                                              LicenseParagraph.centeredIndent
+                                          ? TextAlign.center
+                                          : TextAlign.start,
+                                      style: Theme.of(c).textTheme.bodyMedium
+                                          ?.copyWith(height: 1.55),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -168,11 +180,7 @@ void _licenseDetail(BuildContext c, String name, List<LicenseEntry> entries) {
   );
 }
 
-List<Widget> _settingsActions(
-  BuildContext c,
-  Session s,
-  ValueChanged<_LibraryAction>? onNavigate,
-) {
+List<Widget> _settingsActions(BuildContext c, Session s) {
   final style = _Style(_Area.settings, s);
   final actions = <_Pin, VoidCallback>{
     _Pin.themes: () => themes(c, s),
@@ -191,32 +199,6 @@ List<Widget> _settingsActions(
           onPressed: actions[pin],
           icon: Icon(pin.icon),
         ),
-    if (onNavigate != null)
-      PopupMenuButton<_LibraryAction>(
-        key: const ValueKey('lighthouse'),
-        tooltip: tr(c, 'Main menu'),
-        position: PopupMenuPosition.under,
-        icon: CustomPaint(
-          size: const Size.square(27),
-          painter: _Lighthouse(colors(c).primary),
-        ),
-        onSelected: onNavigate,
-        itemBuilder: (ctx) => [
-          for (final item in _LibraryAction.values)
-            if (item != _LibraryAction.settings)
-              PopupMenuItem(
-                value: item,
-                key: ValueKey('menu-${item.name}'),
-                child: Row(
-                  children: [
-                    Icon(item.icon),
-                    const SizedBox(width: 16),
-                    Flexible(child: Text(tr(ctx, item.label))),
-                  ],
-                ),
-              ),
-        ],
-      ),
     const SizedBox(width: 8),
   ];
 }
@@ -239,9 +221,13 @@ Widget _settingsScroll(
   BuildContext c,
   Session s,
   VoidCallback back, {
-  ValueChanged<_LibraryAction>? onNavigate,
+  bool reserve = false,
 }) {
-  final actions = _settingsActions(c, s, onNavigate);
+  final compact =
+      MediaQuery.sizeOf(c).width < 380 ||
+      MediaQuery.sizeOf(c).height < 850 ||
+      MediaQuery.textScalerOf(c).scale(1) > 1.05;
+  final actions = _settingsActions(c, s);
   final cs = colors(c);
   return DecoratedBox(
     decoration: BoxDecoration(
@@ -258,75 +244,79 @@ Widget _settingsScroll(
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 620),
-          child: CustomScrollView(
-            key: const PageStorageKey('alessandria-settings'),
-            slivers: [
-              SliverAppBar(
-                systemOverlayStyle:
-                    (cs.brightness == Brightness.light
-                            ? SystemUiOverlayStyle.dark
-                            : SystemUiOverlayStyle.light)
-                        .copyWith(statusBarColor: Colors.transparent),
-                leading: BackButton(onPressed: back),
-                actions: actions,
-                backgroundColor: Colors.transparent,
-                scrolledUnderElevation: 0,
-                expandedHeight: 118,
-                pinned: true,
-                flexibleSpace: LayoutBuilder(
-                  builder: (c, b) {
-                    final open = b.maxHeight > MediaQuery.paddingOf(c).top + 74;
-                    return ColoredBox(
-                      color: open ? Colors.transparent : cs.surface,
-                      child: SafeArea(
-                        bottom: false,
-                        child: Align(
-                          alignment: AlignmentDirectional.bottomStart,
-                          child: Padding(
-                            padding: EdgeInsetsDirectional.fromSTEB(
-                              open ? 16 : 56,
-                              0,
-                              open ? 16 : 8.0 + 48 * (actions.length - 1),
-                              open ? 8 : 12,
-                            ),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                tr(c, 'Settings'),
-                                style: displayType(c, open ? 39 : 28),
+          child: Padding(
+            padding: EdgeInsets.only(bottom: reserve && compact ? 80 : 0),
+            child: CustomScrollView(
+              key: const PageStorageKey('alessandria-settings'),
+              slivers: [
+                SliverAppBar(
+                  systemOverlayStyle:
+                      (cs.brightness == Brightness.light
+                              ? SystemUiOverlayStyle.dark
+                              : SystemUiOverlayStyle.light)
+                          .copyWith(statusBarColor: Colors.transparent),
+                  leading: BackButton(onPressed: back),
+                  actions: actions,
+                  backgroundColor: Colors.transparent,
+                  scrolledUnderElevation: 0,
+                  expandedHeight: 118,
+                  pinned: true,
+                  flexibleSpace: LayoutBuilder(
+                    builder: (c, b) {
+                      final open =
+                          b.maxHeight > MediaQuery.paddingOf(c).top + 74;
+                      return ColoredBox(
+                        color: open ? Colors.transparent : cs.surface,
+                        child: SafeArea(
+                          bottom: false,
+                          child: Align(
+                            alignment: AlignmentDirectional.bottomStart,
+                            child: Padding(
+                              padding: EdgeInsetsDirectional.fromSTEB(
+                                open ? 16 : 56,
+                                0,
+                                open ? 16 : 8.0 + 48 * (actions.length - 1),
+                                open ? 8 : 12,
+                              ),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  tr(c, 'Settings'),
+                                  style: displayType(c, open ? 39 : 28),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 20),
-                        child: Text(
-                          _it(
-                            c,
-                            'Personalizza Alessandria',
-                            'Make Alessandria yours',
-                          ),
-                          style: Theme.of(c).textTheme.titleMedium
-                              ?.copyWith(color: cs.onSurfaceVariant),
-                        ),
-                      ),
-                      ..._settingsContent(c, s),
-                    ],
+                      );
+                    },
                   ),
                 ),
-              ),
-            ],
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 104),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 20),
+                          child: Text(
+                            _it(
+                              c,
+                              'Personalizza Alessandria',
+                              'Make Alessandria yours',
+                            ),
+                            style: Theme.of(c).textTheme.titleMedium
+                                ?.copyWith(color: cs.onSurfaceVariant),
+                          ),
+                        ),
+                        ..._settingsContent(c, s),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -422,7 +412,8 @@ void _about(BuildContext context, Session s) => _page(
       _link(c, s, Icons.menu_book, 'User guide', '/blob/main/docs/READER.md'),
       if (!_Style(_Area.about, s).pins.contains(_Pin.contact))
         _row(c, s, _Pin.contact.icon, 'Contact', () => _contact(c, s)),
-      if (!_Style(_Area.about, s).pins.contains(_Pin.privacy))
+      if (_Style(_Area.about, s).raw.items('pins').isEmpty ||
+          !_Style(_Area.about, s).pins.contains(_Pin.privacy))
         _row(c, s, _Pin.privacy.icon, 'Privacy', () => _privacy(c, s)),
       _row(
         c,
@@ -435,11 +426,13 @@ void _about(BuildContext context, Session s) => _page(
     ]),
   ],
   area: _Area.about,
-  footer: (c) => _pinBar(c, _Style(_Area.about, s), {
-    _Pin.privacy: () => _privacy(c, s),
-    _Pin.licenses: () => _licenses(c),
-    _Pin.contact: () => _contact(c, s),
-  }),
+  footer: _Style(_Area.about, s).raw.items('pins').isEmpty
+      ? null
+      : (c) => _pinBar(c, _Style(_Area.about, s), {
+          _Pin.privacy: () => _privacy(c, s),
+          _Pin.licenses: () => _licenses(c),
+          _Pin.contact: () => _contact(c, s),
+        }),
 );
 void _privacy(BuildContext c, Session s) => sheet(
   c,
@@ -485,11 +478,18 @@ void _contact(BuildContext context, Session s) => _page(
   s,
   'Contact',
   (c) => [
-    eyebrow('Public GitHub issues'),
-    const Text(
-      'Remove private book details and notifications from screenshots before posting.',
-    ),
-    const SizedBox(height: 12),
+    _Island(_it(c, 'Segnalazioni pubbliche', 'Public GitHub issues'), [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Text(
+          _it(
+            c,
+            'Prima di inviare uno screenshot su GitHub, nascondi i titoli privati e le notifiche.',
+            'Hide private book titles and notifications before sharing a screenshot on GitHub.',
+          ),
+        ),
+      ),
+    ], role: 2),
     _cluster(s, [
       _link(
         c,
@@ -706,9 +706,7 @@ List<Widget> _updateContents(BuildContext c, Session s) {
             FilledButton.icon(
               style: FilledButton.styleFrom(
                 minimumSize: const Size(0, 52),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(_corner(c, 18)),
-                ),
+                shape: const StadiumBorder(),
               ),
               icon: Icon(
                 busy
@@ -737,25 +735,27 @@ List<Widget> _updateContents(BuildContext c, Session s) {
       ),
     ),
     const SizedBox(height: 16),
-    _cluster(s, [
-      _switch(
-        c,
-        s,
-        Icons.update,
-        'automaticUpdates',
-        'Automatic updates',
-        fallback: true,
-        info: tr(c, 'Check daily and tell me when an update is available.'),
-      ),
-      _switch(
-        c,
-        s,
-        Icons.science_outlined,
-        'prereleases',
-        'Include prereleases',
-        fallback: true,
-      ),
-    ]),
+    _Island(_it(c, 'Preferenze di aggiornamento', 'Update preferences'), [
+      _cluster(s, [
+        _switch(
+          c,
+          s,
+          Icons.update,
+          'automaticUpdates',
+          'Automatic updates',
+          fallback: true,
+          info: tr(c, 'Check daily and tell me when an update is available.'),
+        ),
+        _switch(
+          c,
+          s,
+          Icons.science_outlined,
+          'prereleases',
+          'Include prereleases',
+          fallback: true,
+        ),
+      ]),
+    ], role: 2),
   ];
 }
 
@@ -813,30 +813,65 @@ Future<void> _alignmentOptions(BuildContext context, NativeSession s) async {
           info: tr(c, 'Whisper Tiny is included and works on this device.'),
         ),
       ]),
-      eyebrow(tr(c, 'Word highlighting')),
-      Wrap(
-        spacing: 16,
-        runSpacing: 8,
-        children: [
-          Text(
-            tr(c, 'Verified word'),
-            style: TextStyle(
-              backgroundColor: colors(c).primaryContainer,
-              color: colors(c).onPrimaryContainer,
+      _Island(tr(c, 'Word highlighting'), [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 2, 12, 16),
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: _it(c, 'Il ', 'The ')),
+                TextSpan(
+                  text: _it(c, 'faro', 'lighthouse'),
+                  style: TextStyle(
+                    backgroundColor: colors(c).primaryContainer,
+                    color: colors(c).onPrimaryContainer,
+                  ),
+                ),
+                TextSpan(text: _it(c, ' era ancora ', ' was still ')),
+                TextSpan(
+                  text: _it(c, 'acceso', 'lit'),
+                  style: const TextStyle(
+                    decoration: TextDecoration.underline,
+                    decorationStyle: TextDecorationStyle.dotted,
+                    decorationThickness: 2,
+                  ),
+                ),
+                const TextSpan(text: '.'),
+              ],
             ),
+            style: displayType(c, 27),
           ),
-          Text(
-            tr(c, 'Estimated word'),
-            style: const TextStyle(
-              decoration: TextDecoration.underline,
-              decorationStyle: TextDecorationStyle.dotted,
-              decorationThickness: 2,
-            ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Wrap(
+            spacing: 16,
+            runSpacing: 8,
+            children: [
+              Text(
+                tr(c, 'Verified word'),
+                style: TextStyle(
+                  backgroundColor: colors(c).primaryContainer,
+                  color: colors(c).onPrimaryContainer,
+                ),
+              ),
+              Text(
+                tr(c, 'Estimated word'),
+                style: const TextStyle(
+                  decoration: TextDecoration.underline,
+                  decorationStyle: TextDecorationStyle.dotted,
+                  decorationThickness: 2,
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-      const SizedBox(height: 8),
-      Text(tr(c, 'Dotted underlines identify estimates.')),
+        ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(tr(c, 'Dotted underlines identify estimates.')),
+        ),
+      ], role: 2),
       // Retain controls for models installed by previous versions.
       if (s.alignmentInstalled) ...[
         eyebrow(tr(c, 'Optional alignment')),
@@ -906,7 +941,8 @@ void _data(BuildContext context, Session s) => _page(
   'Data and storage',
   (c) {
     final p = s.prefs, depth = p.integer('depth', 3);
-    final pins = _Style(_Area.storage, s).pins;
+    final style = _Style(_Area.storage, s);
+    final pins = style.raw.items('pins').isEmpty ? <_Pin>[] : style.pins;
     return [
       if (s is NativeSession) ...[
         _destinations(c, s, [
@@ -938,55 +974,61 @@ void _data(BuildContext context, Session s) => _page(
             s,
             Icons.cleaning_services_outlined,
             'Clear temporary files',
-            () => _clean(s),
+            () => _clean(c, s),
           ),
         ]),
       ],
-      _cluster(s, [
-        _switch(
-          c,
-          s,
-          Icons.copy_all_outlined,
-          'copyFolderBooks',
-          'Keep local copies of new folder books',
-          info: 'Leave off to read from the original folder.',
-        ),
-        _switch(
-          c,
-          s,
-          Icons.link,
-          'linkFiles',
-          'Link individual files',
-          info: 'Read single files from their original location. Archives and image sets are copied.',
-        ),
-        _switch(
-          c,
-          s,
-          Icons.transcribe,
-          'autoSpeech',
-          'Automatic transcription',
-          fallback: true,
-          info: 'Start or resume recognition with a linked audiobook.',
-        ),
-        if (s is NativeSession)
+      _Island(_it(c, 'File e cartelle', 'Files and folders'), [
+        _cluster(s, [
+          _switch(
+            c,
+            s,
+            Icons.copy_all_outlined,
+            'copyFolderBooks',
+            'Keep local copies of new folder books',
+            info: 'Leave off to read from the original folder.',
+          ),
+          _switch(
+            c,
+            s,
+            Icons.link,
+            'linkFiles',
+            'Link individual files',
+            info: 'Read single files from their original location. Archives and image sets are copied.',
+          ),
           _row(
             c,
             s,
-            Icons.graphic_eq,
-            'Word synchronization',
-            () => _alignmentOptions(c, s),
-            info: s.prefs.flag('compactAlignment')
-                ? 'Forced alignment'
-                : 'Standard timing',
+            Icons.folder_copy_outlined,
+            'Folders and tags',
+            () => organize(c, s),
           ),
-        _row(
-          c,
-          s,
-          Icons.folder_copy_outlined,
-          'Folders and tags',
-          () => organize(c, s),
-        ),
-      ]),
+        ]),
+      ], role: 1),
+      _Island(_it(c, 'Ascolto e testo', 'Listening and text'), [
+        _cluster(s, [
+          _switch(
+            c,
+            s,
+            Icons.transcribe,
+            'autoSpeech',
+            'Automatic transcription',
+            fallback: true,
+            info: 'Start or resume recognition with a linked audiobook.',
+          ),
+          if (s is NativeSession)
+            _row(
+              c,
+              s,
+              Icons.graphic_eq,
+              'Word synchronization',
+              () => _alignmentOptions(c, s),
+              info: s.prefs.flag('compactAlignment')
+                  ? 'Forced alignment'
+                  : 'Standard timing',
+            ),
+        ]),
+      ], role: 2),
       ListTile(
         title: Text(tr(c, 'Nested ZIP depth')),
         trailing: Text('$depth'),
@@ -1002,15 +1044,17 @@ void _data(BuildContext context, Session s) => _page(
     ];
   },
   area: _Area.storage,
-  footer: (c) => _pinBar(c, _Style(_Area.storage, s), {
-    if (s is NativeSession) ...{
-      _Pin.device: () => storageSheet(c, s),
-      _Pin.imports: () => _imports(c, s),
-      _Pin.checkpoints: () => _checkpoints(c, s),
-    },
-    _Pin.formats: () =>
-        _page(c, s, 'Import formats', (ctx) => _formats(ctx, s)),
-  }),
+  footer: _Style(_Area.storage, s).raw.items('pins').isEmpty
+      ? null
+      : (c) => _pinBar(c, _Style(_Area.storage, s), {
+          if (s is NativeSession) ...{
+            _Pin.device: () => storageSheet(c, s),
+            _Pin.imports: () => _imports(c, s),
+            _Pin.checkpoints: () => _checkpoints(c, s),
+          },
+          _Pin.formats: () =>
+              _page(c, s, 'Import formats', (ctx) => _formats(ctx, s)),
+        }),
 );
 
 List<Widget> _formats(BuildContext c, Session s) {
@@ -1104,18 +1148,34 @@ void _changeFormat(Session s, String format, bool on) {
   s.setPref('formats', next.toList());
 }
 
-Future<void> _clean(NativeSession s) async {
+Future<void> _clean(BuildContext c, NativeSession s) async {
   if (s.importing || s.reading) {
     s.notice('Close the book and let imports finish first.');
     return;
   }
+  final count = await s.platform('cachedSourceCount') as int;
+  if (!c.mounted || s.importing || s.reading) return;
+  if (count == 0) {
+    s.notice(
+      _it(
+        c,
+        'Nessuna copia temporanea da eliminare.',
+        'No temporary copies to clear.',
+      ),
+    );
+    return;
+  }
   if (!await s.confirmAction(
-    'Clear temporary files?',
-    'Remove unused reading copies from the cache. Saved books, annotations and transcriptions will stay in place.',
-    'Clear',
+    _it(c, 'Eliminare i file temporanei?', 'Clear temporary files?'),
+    _it(
+      c,
+      'Copie temporanee da eliminare · $count. Libri, note e trascrizioni resteranno sul dispositivo.',
+      'Temporary copies to clear · $count. Books, notes and transcripts will stay on this device.',
+    ),
+    _it(c, 'Elimina', 'Clear'),
   ))
     return;
-  if (s.importing || s.reading) return;
+  if (s.importing || s.reading || s.disposed) return;
   final bytes = await s.platform('cleanCache') as int;
   PaintingBinding.instance.imageCache.clear();
   s.notice('Freed ' + storageAmount(bytes));
@@ -1158,41 +1218,67 @@ void _checkpoints(BuildContext context, NativeSession s) {
                     Text(storageAmount(e.value)),
                   ],
                 ),
-                info:
-                    '${storageAmount(e.value)} · ${s.byId.containsKey(e.key) ? 'Saved progress' : 'Unmatched checkpoint'}',
+                info: [
+                  storageAmount(e.value),
+                  if (s.byId[e.key] case final b?)
+                    '${_it(ctx, 'Ascolto', 'Playback')} ${clock(b.number('time'))}',
+                  if (s.speech.book?['id'] == e.key)
+                    _it(ctx, 'In corso', 'In progress')
+                  else if (s.byId.containsKey(e.key))
+                    _it(ctx, 'Progresso salvato', 'Saved progress')
+                  else
+                    _it(ctx, 'Titolo assente', 'Unmatched checkpoint'),
+                ].join(' · '),
                 end: s.speech.book?['id'] == e.key
                     ? action('Pause', Icons.pause, () async {
                         await s.speech.stop();
                         report = s.platform('checkpoints');
                         s.announce();
                       })
-                    : action('Remove checkpoint', Icons.delete_outline, () async {
-                        if (!await s.confirmAction(
-                          'Remove checkpoint?',
-                          '${s.byId[e.key]?.str('title') ?? 'ID …${e.key.substring(math.max(0, e.key.length - 6))}'} · ${storageAmount(e.value)}. Recognition will restart from the beginning. Your book, listening position and annotations will stay in place.',
-                          'Remove',
-                        ))
-                          return;
-                        if (s.speech.book?['id'] == e.key) return;
-                        final b = s.byId[e.key];
-                        if (await s.platform('removeCheckpoint', {
-                              'id': e.key,
-                            }) !=
-                            true) {
-                          s.notice('Checkpoint still in use.');
-                          return;
-                        }
-                        if (b != null && !b.flag('transcriptComplete')) {
-                          b['transcriptionPaused'] = true;
-                          final record = await s.stateOf(b);
-                          record.remove('continuousTranscript');
-                          record.remove('through');
-                          await s.store.record(b, record);
-                          await s.store.save();
-                        }
-                        report = s.platform('checkpoints');
-                        s.announce();
-                      }),
+                    : PopupMenuButton<String>(
+                        tooltip: tr(ctx, 'More actions'),
+                        icon: const Icon(Icons.more_vert),
+                        itemBuilder: (menu) => [
+                          PopupMenuItem(
+                            value: 'remove',
+                            child: Text(
+                              _it(
+                                ctx,
+                                'Rimuovi punto di ripresa',
+                                'Remove checkpoint',
+                              ),
+                              style: TextStyle(color: colors(ctx).error),
+                            ),
+                          ),
+                        ],
+                        onSelected: (_) async {
+                          if (!await s.confirmAction(
+                            'Remove checkpoint?',
+                            '${s.byId[e.key]?.str('title') ?? 'ID …${e.key.substring(math.max(0, e.key.length - 6))}'} · ${storageAmount(e.value)}. Recognition will restart from the beginning. Your book, listening position and annotations will stay in place.',
+                            'Remove',
+                          ))
+                            return;
+                          if (s.speech.book?['id'] == e.key) return;
+                          final b = s.byId[e.key];
+                          if (await s.platform('removeCheckpoint', {
+                                'id': e.key,
+                              }) !=
+                              true) {
+                            s.notice('Checkpoint still in use.');
+                            return;
+                          }
+                          if (b != null && !b.flag('transcriptComplete')) {
+                            b['transcriptionPaused'] = true;
+                            final record = await s.stateOf(b);
+                            record.remove('continuousTranscript');
+                            record.remove('through');
+                            await s.store.record(b, record);
+                            await s.store.save();
+                          }
+                          report = s.platform('checkpoints');
+                          s.announce();
+                        },
+                      ),
               ),
           ]);
         },
@@ -1432,7 +1518,13 @@ void storageSheet(BuildContext context, NativeSession session) {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(storageAmount(total), style: displayType(c, 42)),
-              Text('Private app files · $links linked titles'),
+              Text(
+                _it(
+                  c,
+                  'Dati dell’app · $links titoli collegati',
+                  'Private app files · $links linked titles',
+                ),
+              ),
               const SizedBox(height: 12),
               group(c, [
                 for (final item in storageCategories.entries)
@@ -1440,15 +1532,32 @@ void storageSheet(BuildContext context, NativeSession session) {
                       item.key == 'imports' ||
                       item.key == 'records')
                     ListTile(
-                      title: Text(item.value),
+                      title: Text(tr(c, item.value)),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 10, bottom: 6),
+                        child: LinearProgressIndicator(
+                          value: total == 0
+                              ? 0
+                              : (counts[item.key] ?? 0) / total,
+                          minHeight: 6,
+                          borderRadius: BorderRadius.circular(12),
+                          color: item.key == 'cache'
+                              ? colors(c).tertiary
+                              : colors(c).primary,
+                        ),
+                      ),
                       trailing: Text(storageAmount(counts[item.key] ?? 0)),
                     ),
               ]),
               if (counts['incomplete'] == 1)
                 Text(tr(c, 'Some files changed or could not be counted.')),
               const SizedBox(height: 12),
-              const Text(
-                'This total excludes the installed APK and original files in linked folders. Android may report a different size on disk.',
+              Text(
+                _it(
+                  c,
+                  'Il totale include le copie locali e i file temporanei. Non include l’APK e i file originali delle cartelle collegate.',
+                  'This total excludes the installed APK and original files in linked folders. Android may report a different size on disk.',
+                ),
               ),
               if ((counts['legacy'] ?? 0) > 0)
                 const Padding(
@@ -1479,7 +1588,11 @@ Future<List<(Data, int)>> _importSizes(NativeSession s) async {
     }
     list.add((b, bytes));
   }
-  return list..sort((a, b) => b.$2.compareTo(a.$2));
+  return list..sort((a, b) {
+    final left = _linkedSource(a.$1), right = _linkedSource(b.$1);
+    if (left != right) return left ? 1 : -1;
+    return b.$2.compareTo(a.$2);
+  });
 }
 
 void _imports(BuildContext context, NativeSession s) {
@@ -1508,7 +1621,11 @@ void _imports(BuildContext context, NativeSession s) {
                     c,
                     s,
                     Text(
-                      '$originals originals · ${rows.length - originals} local copies',
+                      _it(
+                        c,
+                        '${rows.length - originals} copie locali · $originals collegati',
+                        '$originals originals · ${rows.length - originals} local copies',
+                      ),
                       style: displayType(c, 26),
                     ),
                   ),
@@ -1537,31 +1654,52 @@ void _imports(BuildContext context, NativeSession s) {
                 bytes > 0 &&
                 b.integer('parts', 1) == 1 &&
                 !b.flag('loose');
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 3),
-              child: ClipRRect(
-                borderRadius: _corners(_radius(s), index, rows.length),
-                child: _row(
-                  c,
-                  s,
-                  _formatIcon(b),
-                  b.str('title'),
-                  canLink
-                      ? () async {
-                          try {
-                            if (await _linkOriginal(s, b, bytes)) {
-                              report = _importSizes(s);
-                              s.announce();
+            final groupStart = linked ? rows.length - originals : 0;
+            final groupSize = linked ? originals : rows.length - originals;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (index == groupStart)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 14, 8, 10),
+                    child: Text(
+                      linked
+                          ? _it(c, 'File collegati', 'Linked files')
+                          : _it(c, 'Copie locali', 'Local copies'),
+                      style: displayType(c, 24),
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 3),
+                  child: ClipRRect(
+                    borderRadius: _corners(
+                      _radius(s),
+                      index - groupStart,
+                      groupSize,
+                    ),
+                    child: _row(
+                      c,
+                      s,
+                      _formatIcon(b),
+                      b.str('title'),
+                      canLink
+                          ? () async {
+                              try {
+                                if (await _linkOriginal(s, b, bytes)) {
+                                  report = _importSizes(s);
+                                  s.announce();
+                                }
+                              } catch (e) {
+                                s.notice('Could not link the file. $e');
+                              }
                             }
-                          } catch (e) {
-                            s.notice('Could not link the file. $e');
-                          }
-                        }
-                      : null,
-                  info:
-                      '${_formatOf(b)} · ${linked ? 'Original' : storageAmount(bytes)} · ${index + 1}/${rows.length}',
+                          : null,
+                      info:
+                          '${_formatOf(b)} · ${linked ? tr(c, 'Original file') : storageAmount(bytes)} · ${index - groupStart + 1}/$groupSize',
+                    ),
+                  ),
                 ),
-              ),
+              ],
             );
           },
         );

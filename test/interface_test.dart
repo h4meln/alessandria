@@ -616,7 +616,9 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Themes'));
     await t.pumpAndSettle();
-    await t.tap(find.byTooltip('Dark'));
+    await t.ensureVisible(find.text('Dark'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Dark'));
     await t.pumpAndSettle();
     expect(sent.last['value'], {'brightness': 'Dark'});
     await t.pageBack();
@@ -634,6 +636,12 @@ void main() {
     (t) async {
       await load(t);
       Future<void> tap(Finder item) async {
+        if (item.evaluate().isEmpty)
+          await t.scrollUntilVisible(
+            item,
+            210,
+            scrollable: find.byType(Scrollable).first,
+          );
         await t.ensureVisible(item);
         await t.pumpAndSettle();
         await t.tap(item);
@@ -656,15 +664,21 @@ void main() {
       await tap(find.text('Carattere di lettura'));
       await tap(find.text('Instrument Serif'));
       expect(s.prefs['bookFont'], 'Instrument Serif');
+      await t.drag(find.byType(Scrollable).first, const Offset(0, 800));
+      await t.pumpAndSettle();
       await tap(find.text('Temi'));
-      expect(find.byTooltip('Sistema'), findsOneWidget);
-      expect(find.byTooltip('Chiaro'), findsOneWidget);
-      await tap(find.byTooltip('Scuro'));
+      expect(find.text('Sistema'), findsOneWidget);
+      expect(find.text('Chiaro'), findsOneWidget);
+      await tap(find.text('Scuro'));
+      expect(s.prefs['brightness'], 'Dark');
       expect(
-        t
-            .widget<IconButton>(find.byKey(const ValueKey('mode-Dark')))
-            .isSelected,
-        true,
+        find.descendant(
+          of: find
+              .ancestor(of: find.text('Scuro'), matching: find.byType(InkWell))
+              .first,
+          matching: find.byIcon(Icons.check),
+        ),
+        findsOneWidget,
       );
       await tap(find.byTooltip('Laguna'));
       expect(
@@ -673,8 +687,7 @@ void main() {
             .isSelected,
         true,
       );
-      expect(find.byIcon(Icons.check), findsNothing);
-      await tap(find.text('OLED'));
+      await tap(find.text('Nero puro'));
       await tap(find.text('Alto'));
       expect(themeFor(s.prefs, true).scaffoldBackgroundColor, Colors.black);
       expect(s.prefs['contrast'], 'High');
@@ -1291,7 +1304,7 @@ void main() {
 
     organize(c, s);
     await t.pumpAndSettle();
-    await tap(find.text('Remove folder'));
+    await tap(find.byTooltip('Remove folder'));
     expect(find.textContaining('Books/Stories'), findsWidgets);
     await tap(find.text('Cancel').last);
     await tap(find.text('Add folder'));

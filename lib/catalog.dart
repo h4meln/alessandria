@@ -741,6 +741,17 @@ extension Catalog on NativeSession {
       case 'forget':
         store.index.items('hidden').add(id);
         store.index.items('folders').removeWhere((f) => f['id'] == id);
+      case 'removeTag':
+        if (id == null || id.isEmpty) return;
+        for (final entry in store.index.rows('books')) {
+          if (entry.items('tags').contains(id)) {
+            entry['tags'] = entry
+                .items('tags')
+                .where((tag) => tag != id)
+                .toList();
+          }
+        }
+        store.index.items('tags').removeWhere((tag) => tag['name'] == id);
       case 'tag':
         final name = value['name'].toString().trim();
         if (name.isEmpty) throw const FormatException('Enter a tag name');

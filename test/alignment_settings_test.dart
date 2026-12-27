@@ -52,6 +52,13 @@ void main() {
           final item = label == 'Forced alignment'
               ? find.widgetWithText(SwitchListTile, label)
               : find.text(label);
+          if (item.evaluate().isEmpty) {
+            await tester.scrollUntilVisible(
+              item,
+              240,
+              scrollable: find.byType(Scrollable).first,
+            );
+          }
           await tester.ensureVisible(item);
           await tester.pumpAndSettle();
           await tester.tap(item);

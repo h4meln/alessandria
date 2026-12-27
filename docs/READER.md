@@ -4,9 +4,9 @@
 
 Swipe up from the bottom edge to reveal Android’s Back, Home and Recents buttons. They hide again automatically. The status bar stays visible outside the page reader. Android can also show the buttons while the keyboard is open.
 
-Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. In Settings the lighthouse is in the top bar. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
+Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. In Settings the button leaves room for the controls as you scroll. It reappears at the top and bottom of the page. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
 
-Tap **Books** and **Audio** together to see both in the library. Tap a selected filter again to remove it. With no filters selected, the full library and **Last opened** return. **More** offers additional filters.
+Tap **Books** and **Audio** together to see both in the library. Tap a selected filter again to remove it. With no filters selected, the full library and **Last opened** return. **More** offers additional filters. Once the library contains audio, you can also turn on **Start in Audio** here.
 
 ## Add a book or audiobook
 
@@ -54,9 +54,9 @@ Select **Audio** in the library and tap Play beside a recording to listen withou
 
 On the listening card, tap the cover for details, tap the title to return to the player or hold the card to stop playback. The player remembers the transcript view for the current recording. Tap the cover in the player to change its size.
 
-The top bar shows progress through the whole recording. For an M4B with a supported chapter index, tap the chapter name to open the list. The lower slider seeks within that chapter and shows a wave during playback. A recording without an index uses one continuous track. The sleep timer can pause at a chapter boundary or after a chosen duration.
+The top bar shows progress through the whole recording. For an M4B with a supported chapter index, tap the chapter name to open the list. For books with more than ten chapters, search by title or chapter number. The lower slider seeks within that chapter and shows a wave during playback. A recording without an index uses one continuous track. The sleep timer can pause at a chapter boundary or after a chosen duration.
 
-**Settings → Listening** controls the standalone player's skip interval and automatic rewind. Rewind applies when you resume after a pause of at least 30 seconds. **Playback speed** adjusts the rate from 0.5× to 2× and updates the remaining time.
+**Settings → Listening** controls the standalone player's skip interval and automatic rewind. Rewind applies when you resume after a pause of at least 30 seconds. The hollow circle marks the pause and the solid dot shows where playback will restart. **Playback speed** adjusts the rate from 0.5× to 2× and updates the remaining time.
 
 In the expanded linked reader, drag the full-width track to preview the word at a position when timing data is available. Release to seek. A dotted underline marks estimated timings. Tap elapsed time for fine adjustments. Tap the end time to see how much listening time remains at the selected speed.
 
@@ -110,14 +110,14 @@ The reader uses pauses in the audio to correct provisional pacing. A newly decod
 **Settings → Data and storage → Storage on this device** shows app files separately from the APK. Linked originals live outside this total. Imported audio often accounts for the largest part of app data.
 
 * **Imports** shows copies and linked titles. For a single local copy, pick its identical original file and confirm the change. The original must remain accessible. Alessandria keeps the existing title, annotations and resume position.
-* **Clear temporary files** clears unused working copies of linked books. It leaves recordings, annotations, completed transcripts and the previous library intact.
+* **Clear temporary files** shows how many working copies of linked books it can remove before you confirm. It leaves recordings, annotations, completed transcripts and the previous library intact.
 * **Checkpoints** lists partial recognition work. Pause a running job before removing its checkpoint. Removing one discards partial progress for that title. The next transcription starts from the beginning.
 
 Avoid clearing Android app data or uninstalling to free space. Either action can erase private books and annotations.
 
 ## Appearance and updates
 
-Use **Settings → Appearance** to select system, light or dark mode and a palette. Enable pure black for OLED screens. Open **Themes** in the same section to adjust contrast. On supported Android phones, **Settings → Customize → System colors** follows the phone's palette independently of brightness. Turn the switch off to return to the last manual palette. Changing **Reading font** sets the app typeface and the reading default. You can still choose a different font in an individual book. The palette with the eyedropper accepts a six-digit RGB color. The language selector sets the app locale. Some reader commands and messages are still in English.
+Use **Settings → Appearance** to select system, light or dark mode. Under **Color scheme**, choose a palette or enable pure black for OLED screens. Open **Themes** there to adjust contrast. On supported Android phones, **Settings → Customize → System colors** follows the phone's palette independently of brightness. Turn the switch off to return to the last manual palette. Changing **Reading font** sets the app typeface and the reading default. You can still choose a different font in an individual book. The palette with the eyedropper accepts a six-digit RGB color. The language selector sets the app locale. Some reader commands and messages are still in English.
 
 Install the complete APK over your existing version. Keep the current app installed if Android rejects the package. Clearing app data or uninstalling can remove your private files.
 

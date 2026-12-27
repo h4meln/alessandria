@@ -104,13 +104,13 @@ Widget _sheetHeading(
   final motif = _plain(c) ? null : _sheetMotif(text);
   final cs = colors(c);
   final illustrated = motif != null;
-  final ink = illustrated ? cs.onPrimaryContainer : cs.onSurface;
+  final ink = fullPage && illustrated ? cs.onPrimaryContainer : cs.onSurface;
   final dense = short || _dense(c);
-  final artwork = illustrated && !short;
+  final artwork = illustrated && !short && fullPage;
   final top = fullPage ? MediaQuery.paddingOf(c).top : 0.0;
   return Material(
     key: const ValueKey('sheet-masthead'),
-    color: illustrated ? cs.primaryContainer : Colors.transparent,
+    color: artwork ? cs.primaryContainer : Colors.transparent,
     child: CustomPaint(
       painter: artwork
           ? _Panorama(
@@ -191,14 +191,13 @@ Widget _sheetHeading(
 
 // Measure translated headings at the user's font size. An ordinary title
 // keeps the standard toolbar, with an extra line only when it needs one.
-AppBar _pageBar(BuildContext c, String label, {TextStyle? style}) {
+AppBar _pageBar(BuildContext c, String label) {
   final type = Theme.of(c).textTheme;
   final screen = MediaQuery.sizeOf(c);
   final padding = MediaQuery.paddingOf(c);
   final width = math.max(1.0, screen.width - padding.horizontal - 56 - 32);
   final scaler = MediaQuery.textScalerOf(c);
-  TextStyle selected =
-      style ?? type.titleLarge ?? const TextStyle(fontSize: 22);
+  TextStyle selected = displayType(c, 30);
   double height = 0;
   bool fits() {
     final text = TextPainter(
@@ -222,6 +221,8 @@ AppBar _pageBar(BuildContext c, String label, {TextStyle? style}) {
     fits();
   }
   return AppBar(
+    backgroundColor: Colors.transparent,
+    scrolledUnderElevation: 0,
     centerTitle: false,
     titleSpacing: 16,
     toolbarHeight: math.max(kToolbarHeight, height + 12),
@@ -250,46 +251,36 @@ Future<T?> _task<T>(
     to: Navigator.of(context).context,
   );
   Widget build(BuildContext route) {
-    Widget page(BuildContext c) => Scaffold(
-      appBar: _pageBar(
-        c,
-        tr(c, title),
-        style:
-            const {
-              'Book details',
-              'Image details',
-              'Edit book details',
-              'Page appearance',
-              'Audiobook',
-              'Imports',
-            }.contains(title)
-            ? displayType(c, 30)
-            : null,
-      ),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 620),
-            child: Column(
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: contents(c),
+    Widget page(BuildContext c) => _screenPaper(
+      c,
+      Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: _pageBar(c, tr(c, title)),
+        body: SafeArea(
+          top: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 620),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: contents(c),
+                      ),
                     ),
                   ),
-                ),
-                if (footer != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-                    child: footer(c),
-                  ),
-              ],
+                  if (footer != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+                      child: footer(c),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -646,25 +637,7 @@ class _NavigationCardState extends State<_NavigationCard> {
                   children: [
                     Row(
                       children: [
-                        AnimatedContainer(
-                          duration: duration,
-                          curve: Curves.easeOutCubic,
-                          width: dense ? 34 : 40,
-                          height: dense ? 34 : 40,
-                          decoration: BoxDecoration(
-                            color: pressed ? strong : scheme.primaryContainer,
-                            borderRadius: BorderRadius.circular(
-                              _corner(c, pressed ? 10 : 21),
-                            ),
-                          ),
-                          child: Icon(
-                            icon,
-                            color: pressed
-                                ? scheme.onPrimary
-                                : scheme.onPrimaryContainer,
-                            size: dense ? 20 : 22,
-                          ),
-                        ),
+                        _badge(c, icon),
                         const Spacer(),
                         Icon(
                           external
@@ -795,13 +768,14 @@ Widget _emptyPanel(
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(_radius(s)),
     ),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        CustomPaint(
-          painter: _plain(c) ? null : _Landscape(cs.primary),
-          child: Padding(
+    child: _illustratedPanel(
+      c,
+      _Motif.shelf,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
             padding: EdgeInsets.fromLTRB(
               16,
               short ? 8 : 24,
@@ -823,34 +797,34 @@ Widget _emptyPanel(
               ),
             ),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(22, 16, 22, 22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (title != null) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 16, 22, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (title != null) ...[
+                  Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: displayType(c, 30),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Text(
-                  title,
+                  hint,
                   textAlign: TextAlign.center,
-                  style: Theme.of(c).textTheme.titleLarge,
+                  style: Theme.of(c).textTheme.bodyMedium
+                      ?.copyWith(color: cs.onSurfaceVariant),
                 ),
-                const SizedBox(height: 8),
+                if (actions.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  ...actions,
+                ],
               ],
-              Text(
-                hint,
-                textAlign: TextAlign.center,
-                style: Theme.of(c).textTheme.bodyMedium
-                    ?.copyWith(color: cs.onSurfaceVariant),
-              ),
-              if (actions.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                ...actions,
-              ],
-            ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
 }

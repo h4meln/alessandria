@@ -200,6 +200,7 @@ public final class MainActivity extends FlutterActivity {
             case "share":
                 startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,src),null));
                 reply.success(null);return;
+            case "cachedSourceCount":background(io,reply,()->LibraryStorage.cachedSourceCount(this));return;
             case "cleanCache":background(io,reply,()->LibraryStorage.cleanCache(this));return;
             case "checkpoints":background(io,reply,()->LibraryStorage.checkpoints(this));return;
             case "retainSource":

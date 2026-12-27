@@ -339,9 +339,24 @@ void main() {
           art.bottom,
           lessThanOrEqualTo(t.getTopLeft(find.text('Shelves')).dy),
         );
+        expect(t.getRect(key('sheet-artwork')), sheet);
         expect(
           t.widget<Material>(key('sheet-masthead')).color,
-          isNot(Colors.transparent),
+          Colors.transparent,
+        );
+        expect(
+          find.descendant(
+            of: key('sheet-artwork'),
+            matching: find.byType(ImageFiltered),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.ancestor(
+            of: find.text('Shelves'),
+            matching: find.byType(ImageFiltered),
+          ),
+          findsNothing,
         );
         await t.drag(key('sheet-masthead'), const Offset(0, 400));
         await t.pumpAndSettle();
@@ -366,6 +381,7 @@ void main() {
         t.widget<Material>(key('sheet-masthead')).color,
         Colors.transparent,
       );
+      expect(key('sheet-artwork'), findsNothing);
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       editTag(t.element(find.byType(Scaffold).first), s, '');
@@ -373,7 +389,11 @@ void main() {
       await t.enterText(find.byType(EditableText), 'Astronomia');
       t.view.viewInsets = const FakeViewPadding(bottom: 390);
       await t.pumpAndSettle();
-      expect(find.text('Astronomia'), findsOneWidget);
+      expect(
+        t.widget<EditableText>(find.byType(EditableText)).controller.text,
+        'Astronomia',
+      );
+      expect(find.widgetWithText(Chip, 'Astronomia'), findsOneWidget);
       t.view.resetViewInsets();
       await t.pumpAndSettle();
       await t.binding.handlePopRoute();

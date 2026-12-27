@@ -265,22 +265,6 @@ class _SystemBars extends StatelessWidget {
   }
 }
 
-// Material 3 Expressive applies its selected shape and semantics when
-// isSelected is non-null. Keep the same button mounted during a toggle.
-Widget _choice({
-  required Widget label,
-  required bool selected,
-  required ValueChanged<bool> onSelected,
-  IconData? icon,
-  Key? key,
-}) => FilledButton.tonalIcon(
-  key: key,
-  isSelected: selected,
-
-  onPressed: () => onSelected(!selected),
-  icon: icon == null ? null : Icon(icon),
-  label: label,
-);
 TextStyle displayType(BuildContext c, double size, {bool italic = false}) =>
     TextStyle(
       fontFamily: Theme.of(c).textTheme.displaySmall?.fontFamily,
@@ -308,10 +292,14 @@ Widget tile(
   String? info,
   Widget? end,
 }) => ListTile(
-  leading: Icon(icon),
-  title: Text(name),
+  leading: Builder(builder: (c) => _badge(c, icon)),
+  title: Builder(
+    builder: (c) =>
+        Text(name, style: Theme.of(c).textTheme.titleMediumEmphasized),
+  ),
   subtitle: info == null || info.isEmpty ? null : Text(info),
-  trailing: end,
+  trailing:
+      end ?? (onTap == null ? null : const Icon(Icons.chevron_right_rounded)),
   onTap: onTap,
 );
 Widget action(String label, IconData icon, VoidCallback? call) =>
@@ -331,7 +319,7 @@ Widget group(
           padding: const EdgeInsets.only(bottom: 2),
           child: Card.filled(
             margin: EdgeInsets.zero,
-            color: colors(context).surfaceContainer,
+            color: colors(context).surface.withValues(alpha: .86),
             clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
               borderRadius: _corners(_corner(context, 24), i, children.length),
@@ -362,7 +350,7 @@ Future<T?> sheet<T>(
     elevation: liveSurface == null ? null : 0,
     clipBehavior: liveSurface == null ? Clip.antiAlias : Clip.none,
     builder: (ctx) {
-      Widget body(BuildContext c) {
+      Widget sheetContent(BuildContext c) {
         final bottom = MediaQuery.viewInsetsOf(c).bottom;
         return Padding(
           padding: EdgeInsets.only(bottom: bottom),
@@ -414,6 +402,11 @@ Future<T?> sheet<T>(
         );
       }
 
+      Widget body(BuildContext c) => _illustratedPanel(
+        c,
+        _sheetMotif(title) ?? _Motif.horizon,
+        sheetContent(c),
+      );
       if (liveSurface != null) return liveSurface(body);
       return listen == null
           ? body(ctx)

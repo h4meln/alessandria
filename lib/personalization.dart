@@ -465,8 +465,8 @@ void _personalize(BuildContext context, Session s) {
               borderRadius: BorderRadius.circular(_corner(c, 20)),
             ),
             side: BorderSide(color: scheme.outlineVariant),
-            selectedColor: scheme.secondaryContainer,
-            checkmarkColor: scheme.onSecondaryContainer,
+            selectedColor: scheme.primaryContainer,
+            checkmarkColor: scheme.onPrimaryContainer,
             backgroundColor: scheme.surface,
             disabledColor: scheme.surface,
             labelStyle: Theme.of(c).textTheme.labelLarge,
@@ -477,11 +477,7 @@ void _personalize(BuildContext context, Session s) {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      tr(c, area.group),
-                      style: Theme.of(c).textTheme.titleSmall
-                          ?.copyWith(color: scheme.primary),
-                    ),
+                    child: Text(tr(c, area.group), style: displayType(c, 24)),
                   ),
                   Text('${current.pins.length} / 2'),
                 ],
@@ -753,6 +749,13 @@ void _compareLayouts(BuildContext context, Session s, _Style current) {
                     ChoiceChip(
                       visualDensity: VisualDensity.standard,
                       label: Text(tr(c, area.layouts[i])),
+                      showCheckmark: true,
+                      side: BorderSide(
+                        width: i == index ? 2 : 1,
+                        color: i == index
+                            ? colors(c).primary
+                            : colors(c).outlineVariant,
+                      ),
                       selected: i == index,
                       onSelected: (_) {
                         if (i == index) return;

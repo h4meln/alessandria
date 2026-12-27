@@ -107,7 +107,7 @@ void _jumpPicker(BuildContext context, Session s) {
             ),
           );
           final palette = _ReaderPalette.of(c);
-          Widget chip(JumpStep v) {
+          Widget chip(JumpStep v, {bool first = false, bool last = false}) {
             final selected = jumps.steps.contains(v);
             return FilterChip(
               visualDensity: VisualDensity.standard,
@@ -116,8 +116,9 @@ void _jumpPicker(BuildContext context, Session s) {
               showCheckmark: false,
               padding: const EdgeInsets.symmetric(horizontal: 2),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(
-                  _corner(c, selected ? 12 : 19),
+                borderRadius: BorderRadiusDirectional.horizontal(
+                  start: Radius.circular(first || selected ? 32 : 8),
+                  end: Radius.circular(last || selected ? 32 : 8),
                 ),
               ),
               labelPadding: const EdgeInsets.symmetric(horizontal: 1),
@@ -193,15 +194,31 @@ void _jumpPicker(BuildContext context, Session s) {
                   JumpStep.values.where((v) => v.seconds != null).skip(4),
                 ])
                   Row(
-                    spacing: 6,
-                    children: [for (final v in group) Expanded(child: chip(v))],
+                    spacing: 2,
+                    children: [
+                      for (final v in group)
+                        Expanded(
+                          child: chip(
+                            v,
+                            first: v == group.first,
+                            last: v == group.last,
+                          ),
+                        ),
+                    ],
                   ),
                 title('Text'),
                 Row(
-                  spacing: 6,
+                  spacing: 2,
                   children: [
                     for (final v in JumpStep.values)
-                      if (v.unit != null) Expanded(child: chip(v)),
+                      if (v.unit != null)
+                        Expanded(
+                          child: chip(
+                            v,
+                            first: v == JumpStep.word,
+                            last: v == JumpStep.page,
+                          ),
+                        ),
                   ],
                 ),
                 const SizedBox(height: 10),

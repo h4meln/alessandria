@@ -587,77 +587,85 @@ void readerMenu(BuildContext c, Session s) {
   }
 
   List<Widget> tools(BuildContext ctx) => [
-    _fitOptions(ctx, s, close: image),
-    eyebrow('Read and annotate'),
-    group(ctx, [
-      tile(
-        Icons.bookmarks_outlined,
-        tr(ctx, image ? 'Image bookmark' : 'Pages and bookmarks'),
-        () => after(ctx, () => pages(c, s)),
-      ),
-      if (image || !_Style(_Area.reader, s).pins.contains(_Pin.draw))
-        tile(
-          Icons.draw_outlined,
-          tr(ctx, 'Annotate'),
-          () => after(ctx, () => _startDrawing(s)),
-        ),
-      if (r.flag('text')) ...[
-        if (!_Style(_Area.reader, s).pins.contains(_Pin.find))
-          tile(
-            Icons.search,
-            tr(ctx, 'Find in book'),
-            () => after(ctx, () => findInBook(c, s)),
-          ),
-        tile(
-          Icons.format_color_fill_outlined,
-          tr(ctx, 'Highlighted phrases'),
-          () => after(ctx, () => findInBook(c, s, highlights: true)),
-        ),
-        tile(
-          Icons.edit_note,
-          tr(ctx, 'Edit section text'),
-          () => after(ctx, () => s.send('editPage')),
-          info: tr(ctx, 'Changes this section locally'),
-        ),
-      ],
-    ]),
-    if (canNarrate(r)) ...[
-      eyebrow('Read along'),
+    _Island(_it(ctx, 'Vista della pagina', 'Page view'), [
+      _fitOptions(ctx, s, close: image),
+    ], role: 1),
+    _Island(_it(ctx, 'Lettura e note', 'Reading and notes'), [
       group(ctx, [
         tile(
-          Icons.headphones_rounded,
-          tr(
-            ctx,
-            r['linked'] == null ? 'Link an audiobook' : 'Linked audiobook',
-          ),
-          () => after(ctx, () => linkRecording(c, s, s.byId[r['id']] ?? r)),
-          info: s.byId[r['linked']]?.str('title'),
+          Icons.bookmarks_outlined,
+          tr(ctx, image ? 'Image bookmark' : 'Pages and bookmarks'),
+          () => after(ctx, () => pages(c, s)),
         ),
-        if (r['linked'] != null) ...[
+        if (image || !_Style(_Area.reader, s).pins.contains(_Pin.draw))
           tile(
-            Icons.tune_rounded,
-            tr(ctx, 'Customize jumps'),
-            () => after(ctx, () => _jumpPicker(c, s)),
+            Icons.draw_outlined,
+            tr(ctx, 'Annotate'),
+            () => after(ctx, () => _startDrawing(s)),
           ),
-          tile(
-            Icons.file_open_outlined,
-            tr(ctx, 'Import word timings'),
-            s.audio.value.flag('busy')
-                ? null
-                : () => after(
-                    ctx,
-                    () =>
-                        _handoff(c, s, 'alignment', book: s.byId[r['linked']]),
-                  ),
-          ),
-          if (!s.audio.value.flag('busy'))
+        if (r.flag('text')) ...[
+          if (!_Style(_Area.reader, s).pins.contains(_Pin.find))
             tile(
-              Icons.graphic_eq,
-              tr(ctx, 'Transcribe on device'),
-              () => after(ctx, () => s.send('transcribe')),
+              Icons.search,
+              tr(ctx, 'Find in book'),
+              () => after(ctx, () => findInBook(c, s)),
             ),
+          tile(
+            Icons.format_color_fill_outlined,
+            tr(ctx, 'Highlighted phrases'),
+            () => after(ctx, () => findInBook(c, s, highlights: true)),
+          ),
+          tile(
+            Icons.edit_note,
+            tr(ctx, 'Edit section text'),
+            () => after(ctx, () => s.send('editPage')),
+            info: tr(ctx, 'Changes this section locally'),
+          ),
         ],
       ]),
+    ], role: 2),
+    if (canNarrate(r)) ...[
+      _Island(_it(ctx, 'Leggi e ascolta', 'Read along'), [
+        group(ctx, [
+          tile(
+            Icons.headphones_rounded,
+            tr(
+              ctx,
+              r['linked'] == null ? 'Link an audiobook' : 'Linked audiobook',
+            ),
+            () => after(ctx, () => linkRecording(c, s, s.byId[r['id']] ?? r)),
+            info: s.byId[r['linked']]?.str('title'),
+          ),
+          if (r['linked'] != null) ...[
+            tile(
+              Icons.tune_rounded,
+              tr(ctx, 'Customize jumps'),
+              () => after(ctx, () => _jumpPicker(c, s)),
+            ),
+            tile(
+              Icons.file_open_outlined,
+              tr(ctx, 'Import word timings'),
+              s.audio.value.flag('busy')
+                  ? null
+                  : () => after(
+                      ctx,
+                      () => _handoff(
+                        c,
+                        s,
+                        'alignment',
+                        book: s.byId[r['linked']],
+                      ),
+                    ),
+            ),
+            if (!s.audio.value.flag('busy'))
+              tile(
+                Icons.graphic_eq,
+                tr(ctx, 'Transcribe on device'),
+                () => after(ctx, () => s.send('transcribe')),
+              ),
+          ],
+        ]),
+      ], role: 1),
       if (r['linked'] != null)
         Padding(
           padding: const EdgeInsets.all(14),
@@ -713,61 +721,92 @@ void appearance(BuildContext context, Session s) {
         ),
         const SizedBox(height: 12),
         group(c, [
-          ListTile(
-            title: Text(tr(c, 'Text size')),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 4,
               children: [
-                action(
-                  tr(c, 'Smaller'),
-                  Icons.remove,
-                  size <= 80
-                      ? null
-                      : () => s.send('appearance', value: 'text-smaller'),
-                ),
-                Text('$size%'),
-                action(
-                  tr(c, 'Larger'),
-                  Icons.add,
-                  size >= 180
-                      ? null
-                      : () => s.send('appearance', value: 'text-larger'),
+                Text(tr(c, 'Text size')),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _roundStep(
+                      c,
+                      false,
+                      size <= 80
+                          ? null
+                          : () => s.send('appearance', value: 'text-smaller'),
+                      tonal: true,
+                      tooltip: tr(c, 'Smaller'),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Text(
+                        '$size%',
+                        style: Theme.of(c).textTheme.titleMediumEmphasized,
+                      ),
+                    ),
+                    _roundStep(
+                      c,
+                      true,
+                      size >= 180
+                          ? null
+                          : () => s.send('appearance', value: 'text-larger'),
+                      tonal: true,
+                      tooltip: tr(c, 'Larger'),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
         ]),
-        eyebrow('Line spacing'),
-        _options<double>(
-          c,
-          {1.4: 'Tight', 1.65: 'Normal', 1.9: 'Wide'},
-          leading,
-          (value) => s.send('appearance', id: 'line-spacing', value: value),
-        ),
-        eyebrow(
-          '${tr(c, 'Side margins')} · ${r.integer('readingMarginX', 20)} dp',
-        ),
-        Scrub(
-          r.number('readingMarginX', 20),
-          0,
-          64,
-          16,
-          (v) => s.send('appearance', id: 'reading-margin-x', value: v),
-          preview: (v) =>
-              s.send('previewMargin', id: 'readingMarginX', value: v),
-        ),
-        eyebrow(
-          '${tr(c, 'Top and bottom margins')} · ${r.integer('readingMarginY', 36)} dp',
-        ),
-        Scrub(
-          r.number('readingMarginY', 36),
-          0,
-          80,
-          20,
-          (v) => s.send('appearance', id: 'reading-margin-y', value: v),
-          preview: (v) =>
-              s.send('previewMargin', id: 'readingMarginY', value: v),
-        ),
+        const SizedBox(height: 12),
+        _Island(tr(c, 'Line spacing'), [
+          _presets<double>(
+            c,
+            [1.4, 1.65, 1.9],
+            leading,
+            (n) => tr(
+              c,
+              n == 1.4
+                  ? 'Tight'
+                  : n == 1.65
+                  ? 'Normal'
+                  : 'Wide',
+            ),
+            (value) => s.send('appearance', id: 'line-spacing', value: value),
+          ),
+        ], role: 1),
+        _Island(_it(c, 'Margini', 'Margins'), [
+          eyebrow(
+            '${tr(c, 'Side margins')} · ${r.integer('readingMarginX', 20)} dp',
+          ),
+          Scrub(
+            r.number('readingMarginX', 20),
+            0,
+            64,
+            16,
+            (v) => s.send('appearance', id: 'reading-margin-x', value: v),
+            preview: (v) =>
+                s.send('previewMargin', id: 'readingMarginX', value: v),
+          ),
+          eyebrow(
+            '${tr(c, 'Top and bottom margins')} · ${r.integer('readingMarginY', 36)} dp',
+          ),
+          Scrub(
+            r.number('readingMarginY', 36),
+            0,
+            80,
+            20,
+            (v) => s.send('appearance', id: 'reading-margin-y', value: v),
+            preview: (v) =>
+                s.send('previewMargin', id: 'readingMarginY', value: v),
+          ),
+        ], role: 2),
         group(c, [
           tile(
             Icons.landscape_outlined,
@@ -919,6 +958,12 @@ class _InkSwatchesState extends State<_InkSwatches> {
                       tooltip: tr(c, markerName(color)),
                       isSelected: chosen,
                       style: IconButton.styleFrom(
+                        shape: MaterialShapeBorder(
+                          shape: chosen
+                              ? MaterialShapes.cookie9Sided
+                              : MaterialShapes.circle,
+                        ),
+                        fixedSize: const Size.square(50),
                         backgroundColor: paint,
                         side: BorderSide(
                           color: colors(c).outline,
@@ -1052,9 +1097,9 @@ Future<void> pages(BuildContext c, Session s) async {
           if (!audio && !image) ...[
             Text(
               '${tr(ctx, 'Current page')} · ${readerPageLabel(s.reader, doc)}',
-              style: Theme.of(ctx).textTheme.titleMedium,
+              style: displayType(ctx, 26),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 18),
             Form(
               key: form,
               child: TextFormField(
@@ -1092,7 +1137,9 @@ Future<void> pages(BuildContext c, Session s) async {
               icon: const Icon(Icons.arrow_forward),
               label: Text(tr(ctx, 'Go to page')),
             ),
-            eyebrow('Bookmarks'),
+            const SizedBox(height: 20),
+            Text(tr(ctx, 'Bookmarks'), style: displayType(ctx, 24)),
+            const SizedBox(height: 10),
           ],
           if (image)
             bookTile(
@@ -1126,12 +1173,15 @@ Future<void> pages(BuildContext c, Session s) async {
                   },
           ),
           if (!image && !pending)
-            for (final m in current)
-              tile(
-                Icons.bookmark_border,
-                audio ? clock(m) : '${tr(ctx, 'Page')} ${m + 1}',
-                () => jump(m),
-              ),
+            _audioRows(ctx, [
+              for (final m in current)
+                _audioAction(
+                  ctx,
+                  Icons.bookmark_border,
+                  audio ? clock(m) : '${tr(ctx, 'Page')} ${m + 1}',
+                  () => jump(m),
+                ),
+            ]),
         ];
       },
       listen: audio ? Listenable.merge([s, s.audio]) : s,
@@ -1211,9 +1261,11 @@ void findInBook(BuildContext c, Session s, {bool highlights = false}) {
       String location(Data m) {
         final index = m.integer('displayPage');
         final number = doc == null ? index + 1 : doc.pageNumber(index);
-        return number == null
-            ? 'Section ${m.integer('page') + 1}'
+        final page = number == null
+            ? '${_it(c, 'Sezione', 'Section')} ${m.integer('page') + 1}'
             : '${tr(c, 'Page')} $number';
+        final chapter = m.str('chapter');
+        return chapter.isEmpty ? page : '$chapter · $page';
       }
 
       final keyboard = MediaQuery.viewInsetsOf(c).bottom;
@@ -1248,6 +1300,11 @@ void findInBook(BuildContext c, Session s, {bool highlights = false}) {
                   children: [
                     if (!highlights)
                       SearchBar(
+                        shape: const WidgetStatePropertyAll(StadiumBorder()),
+                        backgroundColor: WidgetStatePropertyAll(
+                          colors(c).primaryContainer,
+                        ),
+                        elevation: const WidgetStatePropertyAll(0),
                         autoFocus: true,
                         leading: landscapeInput
                             ? BackButton(onPressed: () => Navigator.pop(ctx))
@@ -1407,7 +1464,7 @@ void findInBook(BuildContext c, Session s, {bool highlights = false}) {
                                             ],
                                             Expanded(
                                               child: Text(
-                                                "${location(m)} · ${highlights ? tr(c, markerName(color)) : 'Match ${i + 1}'}",
+                                                "${location(m)} · ${highlights ? tr(c, markerName(color)) : '${_it(c, 'Risultato', 'Match')} ${i + 1}'}",
                                                 style: Theme.of(c)
                                                     .textTheme
                                                     .labelMedium
@@ -1437,6 +1494,10 @@ void findInBook(BuildContext c, Session s, {bool highlights = false}) {
                                               TextSpan(text: m.str('after')),
                                             ],
                                           ),
+                                          maxLines: highlights ? null : 2,
+                                          overflow: highlights
+                                              ? null
+                                              : TextOverflow.ellipsis,
                                           style: highlights
                                               ? Theme.of(c).textTheme.bodyMedium
                                               : Theme.of(c).textTheme.bodyLarge
@@ -1497,7 +1558,7 @@ void findInBook(BuildContext c, Session s, {bool highlights = false}) {
       clipBehavior: Clip.antiAlias,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: panel,
+      builder: (ctx) => _illustratedPanel(ctx, _Motif.pages, panel(ctx)),
     );
     return;
   }

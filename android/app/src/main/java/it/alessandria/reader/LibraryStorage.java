@@ -20,12 +20,19 @@ final class LibraryStorage {
         return result;
     }
 
+    private static File[] cachedSources(Context context) {
+        File[] files=context.getCacheDir().listFiles((dir,name)->
+                name.startsWith("reader-source-") && name.endsWith(".cache"));
+        return files==null?new File[0]:files;
+    }
+
+    static int cachedSourceCount(Context context) {
+        return cachedSources(context).length;
+    }
+
     static long cleanCache(Context context) {
         long bytes=0;
-        File[] files=context.getCacheDir().listFiles();
-        if(files!=null)for(File file:files){
-            String name=file.getName();
-            if(!name.startsWith("reader-source-") || !name.endsWith(".cache"))continue;
+        for(File file:cachedSources(context)){
             long length=file.length();
             if(file.delete())bytes+=length;
         }

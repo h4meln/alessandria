@@ -17,6 +17,7 @@ class _LibraryState extends State<LibraryScreen> {
   String? folder;
   bool searching = false;
   int tab = 0;
+  bool _showMenu = true, _menuTop = true;
   static const filters = [
     'Books',
     'Audio',
@@ -66,6 +67,7 @@ class _LibraryState extends State<LibraryScreen> {
       case _LibraryAction.add:
         importSheet(c, s);
       case _LibraryAction.settings:
+        // The settings scroll position is retained by PageStorage.
         setState(() => tab = 2);
       case _LibraryAction.activity:
         setState(() => tab = 1);
@@ -87,15 +89,39 @@ class _LibraryState extends State<LibraryScreen> {
                 selected: kinds.contains(k),
                 onSelected: (_) => redraw(() => selectKind(k)),
               ),
-            if (kinds.isNotEmpty)
+            if (kinds.isNotEmpty || folder != null || field.isNotEmpty)
               TextButton.icon(
                 icon: const Icon(Icons.filter_alt_off_outlined),
                 label: Text(tr(c, 'Clear filters')),
-                onPressed: () => redraw(() => setState(kinds.clear)),
+                onPressed: () => redraw(
+                  () => setState(() {
+                    kinds.clear();
+                    folder = null;
+                    field = '';
+                    filter = '';
+                  }),
+                ),
               ),
           ],
         ),
       ),
+      if (s.books.any((b) => b['kind'] == 'audio'))
+        ListenableBuilder(
+          listenable: s,
+          builder: (ctx, _) => _islandToggle(
+            ctx,
+            s,
+            'audioFirst',
+            Icons.headphones_rounded,
+            _it(ctx, 'Apri su Audio', 'Start in Audio'),
+            hint: _it(
+              ctx,
+              'Mostra gli audiolibri all’avvio.',
+              'Show audiobooks at launch.',
+            ),
+            role: 2,
+          ),
+        ),
       tile(Icons.folder_outlined, tr(c, 'Browse by folder or tag'), () {
         Navigator.pop(c);
         browse();
@@ -170,6 +196,12 @@ class _LibraryState extends State<LibraryScreen> {
                 onPressed: () => _handoff(c, s, 'files'),
                 icon: const Icon(Icons.add),
                 label: Text(tr(c, 'Choose files')),
+              ),
+            if (kind == 'Audio')
+              OutlinedButton.icon(
+                onPressed: () => _handoff(c, s, 'folder'),
+                icon: const Icon(Icons.folder_open),
+                label: Text(tr(c, 'Connect folder')),
               ),
             if (kind == 'Manga')
               TextButton(
@@ -591,6 +623,12 @@ class _LibraryState extends State<LibraryScreen> {
                       ],
                 title: searching
                     ? SearchBar(
+                        shape: const WidgetStatePropertyAll(StadiumBorder()),
+                        backgroundColor: WidgetStatePropertyAll(
+                          colors(context).primaryContainer,
+                        ),
+                        side: WidgetStatePropertyAll(BorderSide.none),
+                        elevation: const WidgetStatePropertyAll(0),
                         controller: search,
                         autoFocus: true,
                         leading: action(
@@ -629,12 +667,14 @@ class _LibraryState extends State<LibraryScreen> {
                         ),
                       ),
               ),
-        floatingActionButton: tab == 2
+        floatingActionButton: tab == 2 && !_showMenu
             ? null
             : _LibraryMenu(
                 s,
                 (action) => _navigate(context, action),
-                current: tab == 1
+                current: tab == 2
+                    ? _LibraryAction.settings
+                    : tab == 1
                     ? _LibraryAction.activity
                     : activeSearch
                     ? _LibraryAction.search
@@ -648,11 +688,30 @@ class _LibraryState extends State<LibraryScreen> {
             child: tab == 2
                 ? ListenableBuilder(
                     listenable: s.update,
-                    builder: (c, _) => _settingsScroll(
-                      c,
-                      s,
-                      () => setState(() => tab = 0),
-                      onNavigate: (action) => _navigate(context, action),
+                    builder: (c, _) => NotificationListener<Notification>(
+                      onNotification: (e) {
+                        final metrics = switch (e) {
+                          ScrollUpdateNotification(depth: 0) => e.metrics,
+                          ScrollMetricsNotification(depth: 0) => e.metrics,
+                          _ => null,
+                        };
+                        if (metrics == null || metrics.axis != Axis.vertical)
+                          return false;
+                        final top = metrics.pixels <= 4;
+                        final show = top || metrics.extentAfter <= 4;
+                        if (mounted && (show != _showMenu || top != _menuTop))
+                          setState(() {
+                            _showMenu = show;
+                            _menuTop = top;
+                          });
+                        return false;
+                      },
+                      child: _settingsScroll(
+                        c,
+                        s,
+                        () => setState(() => tab = 0),
+                        reserve: _menuTop,
+                      ),
                     ),
                   )
                 : tab != 0
@@ -685,7 +744,7 @@ class _LibraryState extends State<LibraryScreen> {
                         keyboardDismissBehavior:
                             ScrollViewKeyboardDismissBehavior.onDrag,
                         slivers: [
-                          if (empty)
+                          if (empty && kind != 'Audio')
                             SliverFillRemaining(
                               hasScrollBody: false,
                               child: Padding(
@@ -910,9 +969,7 @@ class _LibraryState extends State<LibraryScreen> {
                                               recentsOnly
                                                   ? tr(context, 'Recent')
                                                   : '${visible.length} ${tr(context, visible.length == 1 ? 'result' : 'results')}',
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .titleMediumEmphasized,
+                                              style: displayType(context, 26),
                                             ),
                                           ),
                                           if (MediaQuery.viewInsetsOf(context)

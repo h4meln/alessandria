@@ -104,6 +104,106 @@ void main() {
     },
   );
   testWidgets(
+    'Settings uses the library FAB and protects the rewind preview on scroll',
+    (t) async {
+      await start(t, width: 320);
+      await t.tap(find.byIcon(Icons.settings_outlined).first);
+      await t.pumpAndSettle();
+      final fab = find.byKey(const ValueKey('lighthouse'));
+      expect(t.widget(fab), isA<FloatingActionButton>());
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: fab),
+        findsNothing,
+      );
+      final wave = find.byKey(const ValueKey('rewind-illustration'));
+      await Scrollable.ensureVisible(t.element(wave), alignment: .5);
+      await t.pumpAndSettle();
+      expect(fab, findsNothing);
+      await t.tap(find.text('20').last);
+      await t.pumpAndSettle();
+      expect(s.prefs['audioRewind'], 20);
+      expect(wave, findsOneWidget);
+      t
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position
+          .jumpTo(0);
+      await t.pumpAndSettle();
+      expect(fab, findsOneWidget);
+    },
+  );
+
+  testWidgets('Loading indicator follows the exact Play outline and bounds', (
+    t,
+  ) async {
+    await start(t, player: true);
+    s.audio.value = {...s.audio.value, 'starting': true};
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+    final loader = find.byType(LoadingIndicator);
+    final indicator = t.widget<LoadingIndicator>(loader);
+    final play = find
+        .ancestor(
+          of: find.byType(AnimatedIcon),
+          matching: find.byType(IconButton),
+        )
+        .first;
+    expect(
+      indicator.containerShape,
+      t.widget<IconButton>(play).style!.shape!.resolve({}),
+    );
+    expect(t.getRect(loader), t.getRect(play));
+    s.audio.value = {...s.audio.value, 'starting': false};
+    await t.pumpAndSettle();
+    expect(loader, findsNothing);
+  });
+
+  testWidgets(
+    'Long chapter search preserves the source index and absolute time',
+    (t) async {
+      await start(t, player: true);
+      s.audio.value = {
+        ...s.audio.value,
+        'chapters': [
+          for (int i = 1; i <= 16; i++)
+            {'title': 'Sezione $i', 'start': (i - 1) * 300.0},
+        ],
+      };
+      await t.pumpAndSettle();
+      await t.tap(find.text('Sezione 2'));
+      await t.pumpAndSettle();
+      final input = find.byType(EditableText);
+      await t.enterText(input, '16');
+      await t.pumpAndSettle();
+      expect(find.text('Sezione 16'), findsOneWidget);
+      await t.tap(find.text('Sezione 16'));
+      await t.pumpAndSettle();
+      expect(messages.last['op'], 'seek');
+      expect(messages.last['value'], 4500.0);
+    },
+  );
+
+  testWidgets(
+    'Audio empty state has file and folder actions and start preference',
+    (t) async {
+      await start(t);
+      await t.tap(find.text('Altro'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Apri su Audio'));
+      await t.pumpAndSettle();
+      expect(s.prefs['audioFirst'], true);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      s.library.items('books').removeWhere((b) => b['id'] == 'a');
+      await s.receive(MethodCall('library', jsonEncode(s.library)));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilterChip, 'Audio').first);
+      await t.pumpAndSettle();
+      expect(find.byIcon(Icons.folder_open), findsWidgets);
+      expect(find.text('Scegli file'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'Audio actions use distinct Material shapes and theme containers',
     (t) async {
       await start(t);

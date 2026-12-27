@@ -110,6 +110,25 @@ void main() {
       expect(book['cover'], 1);
     },
   );
+  test(
+    'Removing a tag preserves other tags, links and both positions',
+    () async {
+      s.store.index.items('tags').add(<String, dynamic>{'name': 'Test'});
+      book['tags'] = ['Test', 'Keep'];
+      audio['tags'] = ['Test'];
+      await s.editCatalog('removeTag', 'Test', null);
+      expect(book.items('tags'), ['Keep']);
+      expect(audio.items('tags'), isEmpty);
+      expect(
+        s.store.index.rows('tags').any((tag) => tag.str('name') == 'Test'),
+        isFalse,
+      );
+      expect(audio['link'], 'book');
+      expect(audio['time'], 121.25);
+      expect(book['page'], 16);
+      expect(s.books, hasLength(3));
+    },
+  );
   test('catalog status preserves the audio point and the book page', () async {
     for (final n in [2, 0, 1]) {
       await s.editCatalog('listeningState', 'audio', n);

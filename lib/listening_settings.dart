@@ -130,58 +130,62 @@ Widget _previewChoice(
   return Expanded(
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Semantics(
-        label: label,
-        button: true,
-        selected: selected,
-        inMutuallyExclusiveGroup: true,
-        child: ExcludeSemantics(
-          child: InkWell(
-            onTap: press,
-            borderRadius: BorderRadius.circular(_corner(c, 19)),
-            child: Column(
-              children: [
-                AspectRatio(
-                  aspectRatio: portrait ? .76 : .99,
-                  child: Card.outlined(
-                    margin: EdgeInsets.zero,
-                    clipBehavior: Clip.antiAlias,
-                    color: cs.surface,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(_corner(c, 18)),
-                      side: BorderSide(
-                        width: selected ? 3 : 1,
-                        color: selected ? tone : cs.outlineVariant,
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: Semantics(
+          label: label,
+          button: true,
+          selected: selected,
+          inMutuallyExclusiveGroup: true,
+          child: ExcludeSemantics(
+            child: InkWell(
+              onTap: press,
+              borderRadius: BorderRadius.circular(_corner(c, 19)),
+              child: Column(
+                children: [
+                  AspectRatio(
+                    aspectRatio: portrait ? .76 : .99,
+                    child: Card.outlined(
+                      margin: EdgeInsets.zero,
+                      clipBehavior: Clip.antiAlias,
+                      color: cs.surface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(_corner(c, 18)),
+                        side: BorderSide(
+                          width: selected ? 3 : 1,
+                          color: selected ? tone : cs.outlineVariant,
+                        ),
+                      ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          graphic,
+                          if (selected)
+                            Positioned(
+                              top: 6,
+                              right: 6,
+                              child: CircleAvatar(
+                                radius: 12,
+                                backgroundColor: tone,
+                                foregroundColor: portrait
+                                    ? cs.onPrimary
+                                    : cs.onTertiary,
+                                child: const Icon(Icons.check, size: 17),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        graphic,
-                        if (selected)
-                          Positioned(
-                            top: 6,
-                            right: 6,
-                            child: CircleAvatar(
-                              radius: 12,
-                              backgroundColor: tone,
-                              foregroundColor: portrait
-                                  ? cs.onPrimary
-                                  : cs.onTertiary,
-                              child: const Icon(Icons.check, size: 17),
-                            ),
-                          ),
-                      ],
-                    ),
                   ),
-                ),
-                const SizedBox(height: 7),
-                Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(c).textTheme.labelLarge,
-                ),
-              ],
+                  const SizedBox(height: 7),
+                  Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(c).textTheme.labelLarge,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -498,7 +502,28 @@ Widget _appearanceIsland(BuildContext c, Session s) {
           ),
       ],
     ),
-    const SizedBox(height: 14),
+  ], role: 1);
+}
+
+Widget _colourIsland(BuildContext c, Session s) {
+  final mode = s.prefs.str('brightness', 'System');
+  return _Island(_it(c, 'Schema colori', 'Color scheme'), [
+    Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 10,
+        children: [
+          for (final name in [
+            ...palettes.keys,
+            if (s.prefs.items('systemPalette').length == 5) 'System colors',
+            'Custom color',
+          ])
+            _swatch(c, s, name),
+        ],
+      ),
+    ),
+    _islandLabel(c, _paletteName(c, s)),
     SwitchListTile(
       secondary: _iconSeal(c, Icons.contrast, role: 1),
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
@@ -517,23 +542,6 @@ Widget _appearanceIsland(BuildContext c, Session s) {
       onChanged: (v) => s.setPref('brightness', v ? 'OLED' : 'Dark'),
     ),
     const SizedBox(height: 12),
-    _islandLabel(c, _it(c, 'Schema colori', 'Color scheme')),
-    Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 10,
-        children: [
-          for (final name in [
-            ...palettes.keys,
-            if (s.prefs.items('systemPalette').length == 5) 'System colors',
-            'Custom color',
-          ])
-            _swatch(c, s, name),
-        ],
-      ),
-    ),
-    _islandLabel(c, _paletteName(c, s)),
     _islandLink(
       c,
       Icons.palette_outlined,
@@ -683,6 +691,141 @@ Widget _presets<T>(
   );
 }
 
+// Voice, ListeningSection.RewindIllustration. The playhead moves independently from the pause point.
+class _RewindPreview extends StatefulWidget {
+  const _RewindPreview(this.seconds, this.limit);
+  final int seconds, limit;
+  @override
+  State<_RewindPreview> createState() => _RewindState();
+}
+
+class _RewindState extends State<_RewindPreview>
+    with SingleTickerProviderStateMixin {
+  // Move briefly on entry and after a new interval. Do not keep a ticker
+  // running for the whole settings page while the preview is offscreen.
+  late final clock = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 3334),
+  );
+  bool enabled = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final animate =
+        !MediaQuery.disableAnimationsOf(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (animate == enabled) return;
+    enabled = animate;
+    if (animate) {
+      clock.forward(from: 0);
+    } else {
+      clock.stop();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_RewindPreview old) {
+    super.didUpdateWidget(old);
+    if (enabled && old.seconds != widget.seconds) clock.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    clock.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    key: ValueKey(widget.seconds),
+    curve: Curves.easeOutBack,
+    duration: _motion(context, 520),
+    tween: Tween(begin: 0, end: widget.seconds / widget.limit),
+    builder: (c, amount, _) => CustomPaint(
+      key: const ValueKey("rewind-illustration"),
+      size: Size.infinite,
+      painter: _RewindArt(
+        colors(c),
+        clock,
+        amount,
+        Directionality.of(c) == TextDirection.rtl,
+      ),
+    ),
+  );
+}
+
+class _RewindArt extends CustomPainter {
+  _RewindArt(this.cs, this.clock, this.amount, this.rtl)
+    : super(repaint: clock);
+  final ColorScheme cs;
+  final Animation<double> clock;
+  final double amount;
+  final bool rtl;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, y = size.height * .72;
+    final pause = .82 * w, x = pause - amount * w * .60, distance = pause - x;
+    canvas.save();
+    if (rtl) {
+      canvas.translate(w, 0);
+      canvas.scale(-1, 1);
+    }
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 4;
+    canvas.drawLine(
+      Offset(4, y),
+      Offset(w - 4, y),
+      p..color = cs.secondary.withValues(alpha: .25),
+    );
+    final wave = Path()..moveTo(4, y);
+    for (double u = 4; u < x;) {
+      u = math.min(x, u + 1);
+      wave.lineTo(
+        u,
+        y + 2.5 * math.sin(2 * math.pi * (u / 16 + 2 * clock.value)),
+      );
+    }
+    canvas.drawPath(wave, p..color = cs.secondary);
+    canvas.drawCircle(
+      Offset(pause, y),
+      5,
+      p
+        ..strokeWidth = 2
+        ..color = cs.onSecondaryContainer.withValues(alpha: .52),
+    );
+    if (distance > 6) {
+      final arc = Path()
+        ..moveTo(pause, y - 8)
+        ..quadraticBezierTo(
+          (pause + x) * .5,
+          y - 8 - math.min(distance * .35, size.height * .6),
+          x + 3,
+          y - 10,
+        );
+      p.color = cs.tertiary;
+      for (final m in arc.computeMetrics()) {
+        for (double f = 0; f < m.length; f += 8) {
+          canvas.drawPath(m.extractPath(f, math.min(f + 4, m.length)), p);
+        }
+      }
+    }
+    canvas.drawCircle(
+      Offset(x, y),
+      7,
+      p
+        ..style = PaintingStyle.fill
+        ..color = cs.primary,
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_RewindArt old) =>
+      amount != old.amount || old.cs != cs || rtl != old.rtl;
+}
+
 Widget _secondsChooser(BuildContext c, Session s, bool rewind) {
   final v = rewind ? s.prefs.integer('audioRewind', 0) : _skipSeconds(s),
       min = rewind ? 0 : 1,
@@ -743,29 +886,9 @@ Widget _secondsChooser(BuildContext c, Session s, bool rewind) {
                       child: rewind
                           ? Padding(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
+                                horizontal: 6,
                               ),
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  _MaterialWave(
-                                    s,
-                                    1 - v / 38,
-                                    false,
-                                    activeColor: cs.secondary,
-                                    trackColor: cs.secondary.withValues(
-                                      alpha: .28,
-                                    ),
-                                  ),
-                                  Align(
-                                    alignment: Alignment(1 - 2 * v / 38, 0),
-                                    child: CircleAvatar(
-                                      radius: 7,
-                                      backgroundColor: cs.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                              child: _RewindPreview(v, max),
                             )
                           : FittedBox(
                               fit: BoxFit.scaleDown,
@@ -842,6 +965,7 @@ Widget _listenIsland(BuildContext c, Session s) =>
 List<Widget> _settingsContent(BuildContext c, Session s) => [
   _libraryIsland(c, s),
   _appearanceIsland(c, s),
+  _colourIsland(c, s),
   _listenIsland(c, s),
   _Island(_it(c, 'Lettura e fumetti', 'Reading and comics'), [
     _islandLink(

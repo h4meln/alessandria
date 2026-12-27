@@ -21,6 +21,17 @@ Widget _playButton(
     final playing = !paused || starting;
     final motion = !MediaQuery.disableAnimationsOf(context);
     final showLoader = motion && (starting || feedback == id);
+    final outline =
+        shape ??
+        (tonalTransport
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(
+                  _corner(context, playing ? 14 : 21),
+                ),
+              )
+            : playing
+            ? MaterialShapeBorder(shape: MaterialShapes.square)
+            : _scallop);
     final button = tonal ? IconButton.filledTonal : IconButton.filled;
     return Stack(
       alignment: Alignment.center,
@@ -37,17 +48,7 @@ Widget _playButton(
               alignment: Alignment.center,
               iconSize: diameter == null ? null : diameter * .51,
               animationDuration: _motion(context, 260),
-              shape:
-                  shape ??
-                  (tonalTransport
-                      ? RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            _corner(context, playing ? 14 : 21),
-                          ),
-                        )
-                      : playing
-                      ? MaterialShapeBorder(shape: MaterialShapes.square)
-                      : _scallop),
+              shape: outline,
             ),
             icon: TweenAnimationBuilder<double>(
               duration: _motion(context, 220),
@@ -92,6 +93,7 @@ Widget _playButton(
                       fit: StackFit.expand,
                       children: [
                         LoadingIndicator.contained(
+                          containerShape: outline,
                           color: cs.primary,
                           containerColor: cs.primaryContainer,
                         ),
@@ -1100,6 +1102,7 @@ class Transport extends StatefulWidget {
 }
 
 class _TransportState extends State<Transport> {
+  bool folded = false;
   double? preview;
   Session get s => widget.s;
   @override
@@ -1114,6 +1117,33 @@ class _TransportState extends State<Transport> {
     final speed = a.number('rate', 1);
     final screen = _Style(_Area.player, s);
     final illustrated = widget.showingText || screen.layout == 0;
+    final canFold = widget.showingText && a.integer('segments') > 0;
+    Widget foldButton() => IconButton.filledTonal(
+      tooltip: folded
+          ? _it(c, 'Espandi comandi', 'Expand controls')
+          : _it(c, 'Riduci comandi', 'Collapse controls'),
+      icon: Icon(folded ? Icons.expand_less : Icons.expand_more),
+      onPressed: () => setState(() => folded = !folded),
+    );
+    if (canFold && folded)
+      return Card.filled(
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Row(
+            children: [
+              _playButton(s, a.str('id'), paused, diameter: 50),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  clock(pos),
+                  style: Theme.of(c).textTheme.titleMediumEmphasized,
+                ),
+              ),
+              foldButton(),
+            ],
+          ),
+        ),
+      );
     final tools = _playerTools(c, screen, speed, {
       _Pin.speed: () => _speedPicker(c, s, speed),
       _Pin.bookmarks: () => pages(c, s),
@@ -1125,7 +1155,15 @@ class _TransportState extends State<Transport> {
       children: [
         if (a.flag('busy') || a.flag('workPaused'))
           _transcriptionProgress(c, s, a),
-        if (illustrated) tools,
+        if (canFold)
+          Row(
+            children: [
+              Expanded(child: tools),
+              foldButton(),
+            ],
+          )
+        else if (illustrated)
+          tools,
         if (length > 0) ...[
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -1888,13 +1926,12 @@ class _MaterialWave extends StatefulWidget {
     this.value,
     this.paused, {
     this.circular = false,
-    this.activeColor,
     this.trackColor,
   });
   final Session session;
   final double value;
   final bool paused, circular;
-  final Color? activeColor, trackColor;
+  final Color? trackColor;
   @override
   State<_MaterialWave> createState() => _MaterialWaveState();
 }
@@ -1905,7 +1942,7 @@ class _MaterialWaveState extends State<_MaterialWave> {
 
   List<Object> get values => [
     (widget.value * 10000).round(),
-    (widget.activeColor ?? colors(context).primary).toARGB32(),
+    colors(context).primary.toARGB32(),
     (widget.trackColor ?? colors(context).surfaceContainerHighest).toARGB32(),
     !widget.paused &&
         !MediaQuery.disableAnimationsOf(context) &&
@@ -1928,7 +1965,7 @@ class _MaterialWaveState extends State<_MaterialWave> {
           ? CircularProgressIndicator(value: widget.value, strokeWidth: 5)
           : LinearProgressIndicator(
               value: widget.value,
-              color: widget.activeColor,
+              color: colors(context).primary,
               backgroundColor: widget.trackColor,
             );
     }

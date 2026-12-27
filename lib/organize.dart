@@ -31,79 +31,97 @@ Future<String?> chooseFrom(
               for (int i = 0; i < options.length; i++)
                 if (options[i].toLowerCase().contains(query)) i,
             ];
-            return Scaffold(
-              appBar: _pageBar(c, tr(c, title)),
-              body: SafeArea(
-                top: false,
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 620),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (source != null)
-                            ListTile(
-                              leading: const Icon(Icons.link),
-                              title: Text(
-                                source,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: const Text(
-                                'Choose a title to review the pairing.',
-                              ),
-                            ),
-                          if (options.isNotEmpty)
-                            SearchBar(
-                              leading: const Icon(Icons.search),
-                              hintText: tr(c, 'Search'),
-                              textInputAction: TextInputAction.search,
-                              onChanged: (v) =>
-                                  set(() => query = v.trim().toLowerCase()),
-                            ),
-                          const SizedBox(height: 12),
-                          if (indexes.isEmpty)
-                            Text(
-                              options.isEmpty
-                                  ? 'No compatible titles in your library.'
-                                  : 'No matches for “$query”',
-                            ),
-                          Expanded(
-                            child: ListView.builder(
-                              key: ValueKey(query),
-                              itemCount: indexes.length,
-                              keyboardDismissBehavior:
-                                  ScrollViewKeyboardDismissBehavior.onDrag,
-                              itemBuilder: (context, index) {
-                                final i = indexes[index];
-                                void select() => Navigator.pop(
-                                  ctx,
-                                  row == null ? options[i] : i.toString(),
-                                );
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 2),
-                                  child: Material(
-                                    color: colors(c).surfaceContainer,
-                                    borderRadius: _corners(
-                                      22,
-                                      index,
-                                      indexes.length,
+            return _screenPaper(
+              c,
+              Scaffold(
+                backgroundColor: Colors.transparent,
+                appBar: _pageBar(c, tr(c, title)),
+                body: SafeArea(
+                  top: false,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 620),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (source != null)
+                              _Island(
+                                _it(c, 'Titolo di partenza', 'Source title'),
+                                [
+                                  ListTile(
+                                    leading: _badge(c, Icons.link),
+                                    title: Text(
+                                      source,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                    clipBehavior: Clip.antiAlias,
-                                    child:
-                                        row?.call(c, i, select) ??
-                                        ListTile(
-                                          title: Text(options[i]),
-                                          onTap: select,
-                                        ),
+                                    subtitle: Text(
+                                      _it(
+                                        c,
+                                        'Scegli un titolo per controllare l’abbinamento prima di confermare.',
+                                        'Choose a title to review the pairing.',
+                                      ),
+                                    ),
                                   ),
-                                );
-                              },
+                                ],
+                                role: 1,
+                              ),
+                            if (options.isNotEmpty)
+                              SearchBar(
+                                shape: const WidgetStatePropertyAll(
+                                  StadiumBorder(),
+                                ),
+                                elevation: const WidgetStatePropertyAll(0),
+                                leading: const Icon(Icons.search),
+                                hintText: tr(c, 'Search'),
+                                textInputAction: TextInputAction.search,
+                                onChanged: (v) =>
+                                    set(() => query = v.trim().toLowerCase()),
+                              ),
+                            const SizedBox(height: 12),
+                            if (indexes.isEmpty)
+                              Text(
+                                options.isEmpty
+                                    ? 'No compatible titles in your library.'
+                                    : 'No matches for “$query”',
+                              ),
+                            Expanded(
+                              child: ListView.builder(
+                                key: ValueKey(query),
+                                itemCount: indexes.length,
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                itemBuilder: (context, index) {
+                                  final i = indexes[index];
+                                  void select() => Navigator.pop(
+                                    ctx,
+                                    row == null ? options[i] : i.toString(),
+                                  );
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 2),
+                                    child: Material(
+                                      color: colors(c).surfaceContainer,
+                                      borderRadius: _corners(
+                                        22,
+                                        index,
+                                        indexes.length,
+                                      ),
+                                      clipBehavior: Clip.antiAlias,
+                                      child:
+                                          row?.call(c, i, select) ??
+                                          ListTile(
+                                            title: Text(options[i]),
+                                            onTap: select,
+                                          ),
+                                    ),
+                                  );
+                                },
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -191,6 +209,7 @@ Future<void> _handoff(
           textAlign: TextAlign.center,
           style: Theme.of(ctx).textTheme.titleLarge,
         ),
+        Text(_formatOf(book), textAlign: TextAlign.center),
       ],
       const SizedBox(height: 16),
       Text(tr(ctx, info)),
@@ -348,17 +367,17 @@ void organize(BuildContext context, Session s) => _task<void>(
                 alignment: MainAxisAlignment.end,
                 spacing: 10,
                 children: [
-                  TextButton.icon(
+                  FilledButton.tonalIcon(
                     icon: const Icon(Icons.refresh),
                     label: Text(tr(c, 'Rescan')),
                     onPressed: () => s.send('refresh', id: f.str('id')),
                   ),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      foregroundColor: colors(c).error,
+                  IconButton(
+                    tooltip: tr(c, 'Remove folder'),
+                    icon: Icon(
+                      Icons.folder_off_outlined,
+                      color: colors(c).error,
                     ),
-                    icon: const Icon(Icons.folder_off_outlined),
-                    label: Text(tr(c, 'Remove folder')),
                     onPressed: () async {
                       if (await confirm(
                         c,
@@ -432,7 +451,21 @@ void editTag(BuildContext c, Session s, String original) {
         builder: (c, set) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Chip(
+                avatar: Icon(symbols[choice] ?? Icons.sell_outlined),
+                label: Text(
+                  name.trim().isEmpty ? tr(c, 'Tag name') : name.trim(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                backgroundColor: colors(c).primaryContainer,
+              ),
+            ),
+            const SizedBox(height: 12),
             TextFormField(
+              autofocus: true,
               initialValue: name,
               onChanged: (v) => set(() => name = v),
               decoration: InputDecoration(
@@ -472,6 +505,32 @@ void editTag(BuildContext c, Session s, String original) {
                 tr(c, original.isEmpty ? 'Create tag' : 'Save changes'),
               ),
             ),
+            if (original.isNotEmpty)
+              TextButton.icon(
+                icon: const Icon(Icons.sell_outlined),
+                style: TextButton.styleFrom(foregroundColor: colors(c).error),
+                label: Text(tr(c, 'Remove tag')),
+                onPressed: () async {
+                  final count = s.books
+                      .where((b) => b.items('tags').contains(original))
+                      .length;
+                  if (!await confirm(
+                        c,
+                        tr(c, 'Remove tag?'),
+                        _it(
+                          c,
+                          'Rimuovi «$original» dai titoli associati ($count). Libri, note e posizioni resteranno invariati.',
+                          'Remove “$original” from linked titles ($count). Books, notes and positions will stay in place.',
+                        ),
+                        tr(c, 'Remove tag'),
+                      ) ||
+                      !ctx.mounted)
+                    return;
+                  if (await s.ask('removeTag', id: original) != false &&
+                      ctx.mounted)
+                    Navigator.pop(ctx);
+                },
+              ),
           ],
         ),
       ),
@@ -941,40 +1000,39 @@ void details(BuildContext context, Session s, Data original) {
         _detailsShortcuts(c, s, _Style(_Area.details, s), b, open: open),
         const SizedBox(height: 10),
       ],
-      _connected(c, [
-        (
-          label: tr(c, b.flag('favorite') ? 'Saved' : 'Favorite'),
-          icon: b.flag('favorite')
-              ? Icons.star_rounded
-              : Icons.star_border_rounded,
-          tap: () => s.send('favorite', id: id, value: !b.flag('favorite')),
-          selected: b.flag('favorite'),
-        ),
-        (
-          label: tr(c, 'Cover'),
-          icon: Icons.image_outlined,
-          tap: () => _handoff(c, s, 'changeCover', book: b),
-          selected: false,
-        ),
-        (
-          label: tr(c, 'Edit'),
-          icon: Icons.edit_outlined,
-          tap: () => editBook(c, s, b),
-          selected: false,
-        ),
-      ]),
-      const SizedBox(height: 12),
       if (full3D && !paired) ...[
         FilledButton.icon(
           icon: Icon(_formatIcon(b)),
           label: Text(tr(c, mainTitle)),
           onPressed: open,
         ),
+        const SizedBox(height: 10),
       ],
-      const SizedBox(height: 10),
-      group(c, [
+      _audioRows(c, [
+        _audioAction(
+          c,
+          Icons.star_border_rounded,
+          tr(c, b.flag('favorite') ? 'Saved' : 'Favorite'),
+          () => s.send('favorite', id: id, value: !b.flag('favorite')),
+          end: Icon(
+            b.flag('favorite') ? Icons.check_rounded : Icons.add_rounded,
+          ),
+        ),
+        _audioAction(
+          c,
+          Icons.edit_outlined,
+          tr(c, 'Edit'),
+          () => editBook(c, s, b),
+        ),
+        _audioAction(
+          c,
+          Icons.image_outlined,
+          tr(c, 'Cover'),
+          () => _handoff(c, s, 'changeCover', book: b),
+        ),
         if (canNarrate(b))
-          tile(
+          _audioAction(
+            c,
             Icons.headphones_rounded,
             tr(
               c,
@@ -984,23 +1042,34 @@ void details(BuildContext context, Session s, Data original) {
             info: recordings.isEmpty
                 ? tr(c, 'Read along while listening')
                 : recordings.map((a) => a.str('title')).join(' · '),
-            end: const Icon(Icons.chevron_right),
           ),
+      ]),
+      const SizedBox(height: 22),
+      _audioRows(c, [
         for (final entry in metadata.entries)
           if (!['title', 'author'].contains(entry.key) &&
               b.str(entry.key).isNotEmpty)
             ListTile(
-              title: Text(entry.value),
+              leading: _badge(c, switch (entry.key) {
+                'year' => Icons.calendar_month_outlined,
+                'publisher' => Icons.business_outlined,
+                'editor' => Icons.person_outline,
+                'series' => Icons.collections_bookmark_outlined,
+                'isbn' => Icons.qr_code_rounded,
+                'catalogPageCount' => Icons.auto_stories_outlined,
+                _ => Icons.menu_book_outlined,
+              }),
+              title: Text(tr(c, entry.value)),
               subtitle: Text(b.str(entry.key)),
             ),
         if (b.items('tags').isNotEmpty)
           ListTile(
-            leading: const Icon(Icons.sell_outlined),
+            leading: _badge(c, Icons.sell_outlined),
             title: Text(b.items('tags').join(', ')),
           ),
         if (b.str('filename').isNotEmpty)
           ListTile(
-            leading: const Icon(Icons.description_outlined),
+            leading: _badge(c, Icons.description_outlined),
             title: Text(b.str('filename')),
             subtitle: Text(
               tr(c, _linkedSource(b) ? 'Original file' : 'Private copy'),
@@ -1063,17 +1132,22 @@ void editBook(BuildContext context, Session s, Data b) {
             // Keep the same elements and draft values when the keyboard or
             // window changes size. Wrap can reflow fields without reparenting.
             Widget input(String name, {bool half = false}) => SizedBox(
-              width: half && paired ? (box.maxWidth - 10) / 2 : box.maxWidth,
+              width: half && paired
+                  ? (box.maxWidth - 34) / 2
+                  : box.maxWidth - 24,
               child: TextFormField(
                 key: ValueKey('metadata-$name'),
                 initialValue: values[name],
-                textInputAction: name == 'tags'
+                textInputAction: name == 'catalogPageCount'
                     ? TextInputAction.done
                     : TextInputAction.next,
                 decoration: InputDecoration(
-                  labelText: tr(c, metadata[name] ?? 'Tags'),
+                  labelText: name == 'title'
+                      ? _it(c, 'Titolo obbligatorio', 'Required title')
+                      : tr(c, metadata[name] ?? 'Tags'),
+                  floatingLabelBehavior: FloatingLabelBehavior.auto,
+                  fillColor: colors(c).surface,
                   helperText: switch (name) {
-                    'title' => tr(c, 'Required'),
                     'tags' => tr(c, 'Separate tags with commas.'),
                     _ => null,
                   },
@@ -1102,24 +1176,34 @@ void editBook(BuildContext context, Session s, Data b) {
                 onSaved: (v) => values[name] = v!.trim(),
               ),
             );
-            return Wrap(
-              spacing: 10,
-              runSpacing: 10,
+            return Column(
               children: [
-                input('title'),
-                input('author'),
-                input('year', half: true),
-                input('edition', half: true),
-                input('series'),
-                SizedBox(
-                  width: box.maxWidth,
-                  child: eyebrow(tr(c, 'Publication')),
-                ),
-                input('publisher', half: true),
-                input('editor', half: true),
-                input('isbn', half: true),
-                input('catalogPageCount', half: true),
-                input('tags'),
+                _Island(_it(c, 'Titolo e autore', 'Title and author'), [
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 18,
+                    children: [
+                      input('title'),
+                      input('author'),
+                      input('series'),
+                      input('tags'),
+                    ],
+                  ),
+                ], role: 1),
+                _Island(tr(c, 'Publication'), [
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 18,
+                    children: [
+                      input('year', half: true),
+                      input('edition', half: true),
+                      input('publisher', half: true),
+                      input('editor', half: true),
+                      input('isbn', half: true),
+                      input('catalogPageCount', half: true),
+                    ],
+                  ),
+                ], role: 2),
               ],
             );
           },

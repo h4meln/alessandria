@@ -22,6 +22,21 @@ String tr(BuildContext c, String text) {
 }
 
 const _translations = <String, String>{
+  'Imported books and audio': 'Libri e audiolibri importati',
+  'Transcripts, annotations and edits': 'Trascrizioni, note e modifiche',
+  'Recognition checkpoints and results':
+      'Punti di ripresa e risultati della trascrizione',
+  'Offline speech models': 'Modelli vocali sul dispositivo',
+  'Library index and covers': 'Indice e copertine',
+  'Previous reader database and files':
+      'Archivio e file del lettore precedente',
+  'Unfinished transfer': 'Trasferimento incompleto',
+  'Temporary files and code cache': 'File temporanei e cache',
+  'Other private files': 'Altri file dell’app',
+  'Remove tag': 'Rimuovi etichetta',
+  'Remove tag?': 'Rimuovere l’etichetta?',
+  'Checkpoint details': 'Dettagli del punto di ripresa',
+
   'Shelves': 'Scaffali|शेल्फ़|Étagères|Estantes|Полки|Estantes|Regale|Planken',
   'Covers': 'Copertine|कवर|Couvertures|Portadas|Обложки|Capas|Cover|Omslagen',
   'List': 'Elenco|सूची|Liste|Lista|Список|Lista|Liste|Lijst',
@@ -615,7 +630,8 @@ const _translations = <String, String>{
   'Word synchronization': 'Sincronizzazione delle parole',
   'Forced alignment': 'Allineamento forzato',
   'Standard timing': 'Sincronizzazione standard',
-  'Whisper Tiny is included and works on this device.': 'Whisper Tiny è incluso nell’app e funziona sul dispositivo.',
+  'Whisper Tiny is included and works on this device.':
+      'Whisper Tiny è incluso nell’app e funziona sul dispositivo.',
   'Word highlighting': 'Evidenziazione delle parole',
   'Verified word': 'Parola verificata',
   'Estimated word': 'Parola stimata',
@@ -730,31 +746,21 @@ Future<void> _scrollPage(
         builder: (_, _) => _Surface(
           s,
           scope,
-          (c) => Scaffold(
-            bottomNavigationBar: footer == null
-                ? null
-                : _pinnedFooter(c, footer(c)),
-            appBar: _pageBar(
-              c,
-              tr(c, name),
-              style:
-                  const {
-                    'Themes',
-                    'Imports',
-                    'Reader illustrations',
-                    'Updates',
-                    'Import settings',
-                    'Format groups',
-                  }.contains(name)
-                  ? displayType(c, 30)
-                  : Theme.of(c).textTheme.titleLargeEmphasized,
-            ),
-            body: SafeArea(
-              top: false,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 580),
-                  child: body(c),
+          (c) => _screenPaper(
+            c,
+            Scaffold(
+              backgroundColor: Colors.transparent,
+              bottomNavigationBar: footer == null
+                  ? null
+                  : _pinnedFooter(c, footer(c)),
+              appBar: _pageBar(c, tr(c, name)),
+              body: SafeArea(
+                top: false,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 580),
+                    child: body(c),
+                  ),
                 ),
               ),
             ),
@@ -809,13 +815,13 @@ Widget _row(
   final scheme = colors(c), compact = _dense(c);
   final accent = primary ? scheme.onPrimary : scheme.primary;
   return Material(
-    color: primary ? scheme.primary : scheme.surfaceContainer,
+    color: primary ? scheme.primary : scheme.surface,
     child: ListTile(
       horizontalTitleGap: 12,
       contentPadding: EdgeInsets.only(left: compact ? 10 : 14, right: 16),
-      minTileHeight: compact ? 52 : 62,
-      minVerticalPadding: compact ? 4 : 8,
-      leading: badge ?? Icon(icon, color: accent),
+      minTileHeight: compact ? 58 : 72,
+      minVerticalPadding: compact ? 6 : 12,
+      leading: badge ?? (primary ? Icon(icon, color: accent) : _badge(c, icon)),
       title: Text(
         tr(c, name),
         style: Theme.of(c).textTheme.titleMediumEmphasized
@@ -853,17 +859,17 @@ Widget _switch(
   final apply = change ?? (bool v) => s.setPref(key, v);
   final compact = _dense(c), scheme = colors(c);
   return Material(
-    color: scheme.surfaceContainer,
+    color: scheme.surface,
     child: SwitchListTile(
       value: value,
       onChanged: apply,
       contentPadding: EdgeInsetsDirectional.only(
         start: compact ? 10 : 14,
         end: 8,
-        top: compact ? 0 : 4,
-        bottom: compact ? 0 : 4,
+        top: compact ? 2 : 8,
+        bottom: compact ? 2 : 8,
       ),
-      secondary: Icon(icon, color: scheme.primary),
+      secondary: _badge(c, icon),
       title: Text(
         tr(c, title),
         style: Theme.of(c).textTheme.titleMediumEmphasized,
@@ -899,64 +905,76 @@ void customize(BuildContext context, Session s) =>
             tr(c, 'Shortcuts and layouts'),
           ),
         ]),
-        _cluster(s, [
-          _row(
-            c,
-            s,
-            Icons.landscape_outlined,
-            'Reader illustrations',
-            () => _illustrationPicker(c, s),
-            info: _showDunes(s) ? 'Dune' : tr(c, 'Plain paper'),
-          ),
-        ], pill: true),
-        _cluster(s, [
-          if (s.prefs.items('systemPalette').length == 5 ||
-              s.prefs['palette'] == 'System colors')
+        _Island(_it(c, 'Forma e densità', 'Shape and density'), [
+          _cluster(s, [
+            if (s.prefs.items('systemPalette').length == 5 ||
+                s.prefs['palette'] == 'System colors')
+              _switch(
+                c,
+                s,
+                Icons.wallpaper_rounded,
+                'palette',
+                'System colors',
+                selected: s.prefs['palette'] == 'System colors',
+                change: (enabled) {
+                  if (enabled)
+                    s.prefs['manualPalette'] = s.prefs.str('palette', 'Salvia');
+                  s.setPref(
+                    'palette',
+                    enabled
+                        ? 'System colors'
+                        : s.prefs.str('manualPalette', 'Salvia'),
+                  );
+                },
+              ),
+            _row(
+              c,
+              s,
+              Icons.rounded_corner_rounded,
+              'Card corners',
+              () => _editRadius(c, s),
+              info: '${_radius(s).round()} dp',
+            ),
             _switch(
               c,
               s,
-              Icons.wallpaper_rounded,
-              'palette',
-              'System colors',
-              selected: s.prefs['palette'] == 'System colors',
-              change: (enabled) {
-                if (enabled)
-                  s.prefs['manualPalette'] = s.prefs.str('palette', 'Salvia');
-                s.setPref(
-                  'palette',
-                  enabled
-                      ? 'System colors'
-                      : s.prefs.str('manualPalette', 'Salvia'),
-                );
-              },
+              Icons.keyboard_alt_outlined,
+              'compact',
+              'Compact mode',
+              info: 'Reduce space between controls',
             ),
-          _row(
-            c,
-            s,
-            Icons.rounded_corner_rounded,
-            'Card corners',
-            () => _editRadius(c, s),
-            info: '${_radius(s).round()} dp',
-          ),
-          _switch(
-            c,
-            s,
-            Icons.keyboard_alt_outlined,
-            'compact',
-            'Compact mode',
-            info: 'Reduce space between controls',
-          ),
-        ]),
-        _cluster(s, [
-          _row(
-            c,
-            s,
-            Icons.font_download_outlined,
-            'Reading font',
-            () => _font(c, s),
-            info: s.prefs.str('bookFont', 'serif'),
-          ),
-        ]),
+          ]),
+        ], role: 1),
+        _Island(_it(c, 'Lettura', 'Reading'), [
+          _cluster(s, [
+            _row(
+              c,
+              s,
+              Icons.landscape_outlined,
+              'Reader illustrations',
+              () => _illustrationPicker(c, s),
+              info: _showDunes(s) ? 'Dune' : tr(c, 'Plain paper'),
+            ),
+          ], pill: true),
+          _cluster(s, [
+            _row(
+              c,
+              s,
+              Icons.font_download_outlined,
+              'Reading font',
+              () => _font(c, s),
+              info: tr(
+                c,
+                {
+                      'serif': 'System serif',
+                      'sans': 'System sans',
+                      'mono': 'Monospace',
+                    }[s.prefs.str('bookFont', 'serif')] ??
+                    s.prefs.str('bookFont', 'serif'),
+              ),
+            ),
+          ]),
+        ], role: 2),
       ];
     });
 void _editRadius(BuildContext c, Session s) {
@@ -1136,17 +1154,6 @@ void themes(BuildContext context, Session s) => _page(context, s, 'Themes', (
   c,
 ) {
   final p = s.prefs, scheme = colors(c);
-  Widget header(String text) => Padding(
-    padding: const EdgeInsets.only(top: 6, bottom: 9),
-    child: Text(
-      tr(c, text),
-      style: TextStyle(
-        color: scheme.primary,
-        fontWeight: FontWeight.bold,
-        fontSize: 15,
-      ),
-    ),
-  );
   final mode = p.str('brightness', 'System');
   final example = s.recent.firstOrNull;
   return [
@@ -1214,98 +1221,43 @@ void themes(BuildContext context, Session s) => _page(context, s, 'Themes', (
       ),
     ),
     const SizedBox(height: 18),
-    Card.filled(
-      margin: EdgeInsets.zero,
-      color: scheme.surfaceContainer,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(_radius(s)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(19, 18, 19, 19),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    _appearanceIsland(c, s),
+    _Island(_it(c, 'Schema colori', 'Color scheme'), [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Wrap(
+          spacing: 9,
+          runSpacing: 9,
           children: [
-            header('Mode'),
-            LayoutBuilder(
-              builder: (context, bounds) => Wrap(
-                spacing: bounds.maxWidth < 280 ? 5 : 12,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (final (value, icon) in const [
-                    ('System', Icons.brightness_auto_outlined),
-                    ('Light', Icons.light_mode_outlined),
-                    ('Dark', Icons.dark_mode_outlined),
-                  ])
-                    IconButton.filledTonal(
-                      key: ValueKey('mode-$value'),
-                      tooltip: tr(c, value),
-                      isSelected: mode == value,
-                      icon: Icon(icon),
-                      onPressed: () => s.setPref('brightness', value),
-                    ),
-                  FilledButton.tonalIcon(
-                    key: const ValueKey('mode-OLED'),
-                    isSelected: mode == 'OLED',
-                    icon: const Icon(Icons.brightness_2, size: 18),
-                    label: const Text('OLED'),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(86, 48),
-                      padding: EdgeInsets.symmetric(
-                        horizontal: bounds.maxWidth < 280 ? 9 : 18,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(
-                          _corner(context, 15),
-                        ),
-                      ),
-                      foregroundColor: mode == 'OLED'
-                          ? scheme.primary
-                          : scheme.onSurface,
-                      backgroundColor: mode == 'OLED'
-                          ? Colors.black
-                          : scheme.surface,
-                      side: BorderSide(
-                        width: mode == 'OLED' ? 2 : 1,
-                        color: mode == 'OLED'
-                            ? scheme.primary
-                            : scheme.outlineVariant,
-                      ),
-                    ),
-                    onPressed: () => s.setPref('brightness', 'OLED'),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            header('Palette'),
-            Wrap(
-              spacing: 9,
-              runSpacing: 9,
-              children: [
-                for (final name in [...palettes.keys, 'Custom color'])
-                  _swatch(c, s, name),
-              ],
-            ),
-            const SizedBox(height: 16),
-            header('Contrast'),
-            Wrap(
-              spacing: 7,
-              runSpacing: 6,
-              children: [
-                for (final level in const ['Standard', 'Medium', 'High'])
-                  _choice(
-                    key: ValueKey('contrast-$level'),
-                    label: Text(tr(c, level)),
-                    selected: p.str('contrast', 'Standard') == level,
-                    onSelected: (_) => s.setPref('contrast', level),
-                  ),
-              ],
-            ),
+            for (final name in [...palettes.keys, 'Custom color'])
+              _swatch(c, s, name),
           ],
         ),
       ),
-    ),
+      _islandLabel(c, _paletteName(c, s)),
+      SwitchListTile(
+        secondary: _iconSeal(c, Icons.contrast, role: 1),
+        title: Text(_it(c, 'Nero puro', 'Pure black')),
+        subtitle: Text(
+          _it(
+            c,
+            'Per schermi OLED in modalità scura',
+            'For OLED screens in dark mode',
+          ),
+        ),
+        value: mode == 'OLED',
+        onChanged: (v) => s.setPref('brightness', v ? 'OLED' : 'Dark'),
+      ),
+    ], role: 2),
+    _Island(tr(c, 'Contrast'), [
+      _presets<String>(
+        c,
+        ['Standard', 'Medium', 'High'],
+        p.str('contrast', 'Standard'),
+        (v) => tr(c, v),
+        (v) => s.setPref('contrast', v),
+      ),
+    ]),
   ];
 });
 Widget _swatch(BuildContext c, Session s, String name) {
@@ -1445,11 +1397,23 @@ void _customColor(BuildContext c, Session s) {
                     '#${shade.toARGB32().toRadixString(16).substring(2).toUpperCase()}',
                     style: TextStyle(color: sample.onPrimaryContainer),
                   ),
-                  trailing: Icon(
-                    s.prefs['palette'] == 'Custom color' && valid
-                        ? Icons.check_circle_rounded
-                        : Icons.palette_outlined,
-                    color: sample.primary,
+                  trailing: IconButton.filled(
+                    tooltip: _it(c, 'Usa colore', 'Use color'),
+                    style: IconButton.styleFrom(
+                      backgroundColor: sample.primary,
+                      foregroundColor: sample.onPrimary,
+                    ),
+                    icon: Icon(
+                      s.prefs['palette'] == 'Custom color' && valid
+                          ? Icons.check_rounded
+                          : Icons.palette_outlined,
+                    ),
+                    onPressed: valid
+                        ? () {
+                            choose(hex);
+                            Navigator.pop(c);
+                          }
+                        : null,
                   ),
                   onTap: valid
                       ? () {

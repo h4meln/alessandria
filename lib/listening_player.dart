@@ -21,7 +21,7 @@ Future<T?> _audioSheet<T>(
 }) => showModalBottomSheet<T>(
   context: c,
   isScrollControlled: true,
-  showDragHandle: true,
+  showDragHandle: false,
   useSafeArea: true,
   backgroundColor: colors(c).surfaceContainerLow,
   clipBehavior: Clip.antiAlias,
@@ -34,7 +34,9 @@ Future<T?> _audioSheet<T>(
         inset,
         0,
         inset,
-        24 + MediaQuery.paddingOf(ctx).bottom,
+        24 +
+            MediaQuery.paddingOf(ctx).bottom +
+            MediaQuery.viewInsetsOf(ctx).bottom,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -53,9 +55,33 @@ Future<T?> _audioSheet<T>(
         ],
       ),
     );
-    return listen == null
+    final layout = listen == null
         ? body(ctx)
         : ListenableBuilder(listenable: listen, builder: (ctx, _) => body(ctx));
+    return _illustratedPanel(
+      ctx,
+      _Motif.voice,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 18, bottom: 22),
+              child: Container(
+                width: 32,
+                height: 4,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(4),
+                  color: colors(ctx).onSurfaceVariant.withValues(alpha: .57),
+                ),
+              ),
+            ),
+          ),
+          Flexible(child: layout),
+        ],
+      ),
+    );
   },
 );
 
@@ -373,102 +399,158 @@ void _chapterList(
   final controller = ScrollController(
     initialScrollOffset: math.max(0, current - 2) * h,
   );
+  var query = '';
   _audioSheet(
     c,
-    (ctx) => Padding(
-      padding: const EdgeInsets.only(top: 18),
-      child: SizedBox(
-        height: math.min(list.length * h, MediaQuery.sizeOf(c).height * .62),
-        child: ListView.builder(
-          controller: controller,
-          itemCount: list.length,
-          itemExtent: h,
-          itemBuilder: (c, i) {
-            final cs = colors(c);
-            final start = list[i].number('start');
-            return Card.filled(
-              margin: const EdgeInsets.only(bottom: 2),
-              clipBehavior: Clip.antiAlias,
-              color: i == current
-                  ? cs.primaryContainer
-                  : cs.surfaceContainerHigh,
-              shape: RoundedRectangleBorder(
-                borderRadius: _corners(20, i, list.length),
-              ),
-              child: InkWell(
-                onTap: () {
-                  Navigator.pop(ctx);
-                  if (a['id'] == s.audio.value['id'])
-                    s.send('seek', value: start);
-                },
-                child: Row(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Material(
-                        shape: MaterialShapeBorder(
-                          shape: i == current
-                              ? MaterialShapes.cookie9Sided
-                              : MaterialShapes.circle,
-                        ),
+    (ctx) => StatefulBuilder(
+      builder: (ctx, refresh) {
+        final matches = [
+          for (int i = 0; i < list.length; i++)
+            if (query.isEmpty ||
+                '${i + 1}' == query ||
+                _sectionTitle(ctx, list, i).toLowerCase().contains(query))
+              i,
+        ];
+        return Padding(
+          padding: const EdgeInsets.only(top: 18),
+          child: SizedBox(
+            height: math.min(
+              list.length * h,
+              MediaQuery.sizeOf(ctx).height * .62,
+            ),
+            child: Column(
+              children: [
+                if (list.length > 10)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: SearchBar(
+                      shape: const WidgetStatePropertyAll(StadiumBorder()),
+                      hintText: _it(ctx, 'Titolo o numero', 'Title or number'),
+                      leading: const Icon(Icons.search_rounded),
+                      onChanged: (v) {
+                        refresh(() => query = v.trim().toLowerCase());
+                        if (controller.hasClients)
+                          controller.jumpTo(
+                            query.isEmpty ? math.max(0, current - 2) * h : 0,
+                          );
+                      },
+                    ),
+                  ),
+                if (matches.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      _it(
+                        ctx,
+                        'Nessun capitolo trovato',
+                        'No matching chapters',
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: ListView.builder(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    controller: controller,
+                    itemCount: matches.length,
+                    itemExtent: h,
+                    itemBuilder: (c, row) {
+                      final i = matches[row];
+                      final cs = colors(c);
+                      final start = list[i].number('start');
+                      return Card.filled(
+                        margin: const EdgeInsets.only(bottom: 2),
+                        clipBehavior: Clip.antiAlias,
                         color: i == current
-                            ? cs.primary
-                            : cs.secondaryContainer,
-                        child: SizedBox.square(
-                          dimension: 40,
-                          child: Center(
-                            child: i == current
-                                ? Icon(
-                                    Icons.graphic_eq_rounded,
-                                    color: cs.onPrimary,
-                                    size: 22,
-                                  )
-                                : Text(
-                                    '${i + 1}',
-                                    style: Theme.of(c).textTheme.labelLarge
-                                        ?.copyWith(
-                                          color: cs.onSecondaryContainer,
-                                        ),
+                            ? cs.primaryContainer
+                            : cs.surfaceContainerHigh,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: _corners(20, row, matches.length),
+                        ),
+                        child: InkWell(
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            if (a['id'] == s.audio.value['id'])
+                              s.send('seek', value: start);
+                          },
+                          child: Row(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                child: Material(
+                                  shape: MaterialShapeBorder(
+                                    shape: i == current
+                                        ? MaterialShapes.cookie9Sided
+                                        : MaterialShapes.circle,
                                   ),
+                                  color: i == current
+                                      ? cs.primary
+                                      : cs.secondaryContainer,
+                                  child: SizedBox.square(
+                                    dimension: 40,
+                                    child: Center(
+                                      child: i == current
+                                          ? Icon(
+                                              Icons.graphic_eq_rounded,
+                                              color: cs.onPrimary,
+                                              size: 22,
+                                            )
+                                          : Text(
+                                              '${i + 1}',
+                                              style: Theme.of(c)
+                                                  .textTheme
+                                                  .labelLarge
+                                                  ?.copyWith(
+                                                    color:
+                                                        cs.onSecondaryContainer,
+                                                  ),
+                                            ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _sectionTitle(c, list, i),
+                                      style: displayType(c, 21).copyWith(
+                                        color: i == current
+                                            ? cs.onPrimaryContainer
+                                            : cs.onSurface,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    Text(
+                                      clock(start),
+                                      style: Theme.of(c).textTheme.labelMedium,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                clock(_sectionEnd(list, i, total) - start),
+                                style: Theme.of(c).textTheme.labelLarge,
+                              ),
+                              const SizedBox(width: 16),
+                            ],
                           ),
                         ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _sectionTitle(c, list, i),
-                            style: displayType(c, 21).copyWith(
-                              color: i == current
-                                  ? cs.onPrimaryContainer
-                                  : cs.onSurface,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            clock(start),
-                            style: Theme.of(c).textTheme.labelMedium,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      clock(_sectionEnd(list, i, total) - start),
-                      style: Theme.of(c).textTheme.labelLarge,
-                    ),
-                    const SizedBox(width: 16),
-                  ],
+                      );
+                    },
+                  ),
                 ),
-              ),
-            );
-          },
-        ),
-      ),
+              ],
+            ),
+          ),
+        );
+      },
     ),
     title: _it(c, 'Capitoli', 'Chapters'),
     inset: 16,
@@ -1420,7 +1502,9 @@ Widget _audioRows(BuildContext c, List<Widget> children) => Column(
         shape: RoundedRectangleBorder(
           borderRadius: _corners(22, i, children.length),
         ),
-        color: colors(c).surfaceContainerHigh,
+        color: _plain(c)
+            ? colors(c).surfaceContainerHigh
+            : colors(c).surface.withValues(alpha: .79),
         child: row,
       ),
   ],
