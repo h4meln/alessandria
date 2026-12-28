@@ -868,15 +868,13 @@ Widget _jumpIcon(JumpStep step, bool back, {double size = 22, Color? color}) {
   );
 }
 
-// The audio toolbar always has three positions. User pins reserve the
-// leading positions and the remaining space carries standard controls.
+// The transcript keeps its three inline shortcuts, starting with user pins.
 Widget _playerTools(
   BuildContext c,
   _Style style,
   double speed,
   _Actions actions, {
   bool showingText = false,
-  bool preview = false,
 }) {
   final buttons = <_Pin>{
     ...style.pins,
@@ -902,9 +900,9 @@ Widget _playerTools(
           pin == _Pin.transcript && showingText
               ? Icons.image_outlined
               : pin.icon,
-          size: preview ? 17 : 21,
+          size: 21,
         );
-        final key = preview ? null : ValueKey('pin-player-${pin.name}');
+        final key = ValueKey('pin-player-${pin.name}');
         if (pin == _Pin.bookmarks || iconsOnly || pin == _Pin.transcript) {
           return IconButton(
             key: key,
@@ -931,13 +929,7 @@ Widget _playerTools(
                 spacing: 5,
                 children: [
                   icon,
-                  Flexible(
-                    child: Text(
-                      label,
-                      textAlign: TextAlign.center,
-                      style: preview ? const TextStyle(fontSize: 11) : null,
-                    ),
-                  ),
+                  Flexible(child: Text(label, textAlign: TextAlign.center)),
                 ],
               ),
             ),
@@ -1512,6 +1504,37 @@ class _AudioScreenState extends State<AudioScreen> {
                         call();
                       }
 
+                      final rate = s.audio.value.number('rate', 1);
+                      final tools = <_Pin, Widget>{
+                        _Pin.speed: _audioAction(
+                          ctx,
+                          Icons.speed,
+                          tr(ctx, 'Playback speed'),
+                          () => leave(() => _speedPicker(c, s, rate)),
+                          info: '${_speedText(ctx, rate)}×',
+                        ),
+                        _Pin.bookmarks: _audioAction(
+                          ctx,
+                          Icons.bookmarks_outlined,
+                          tr(ctx, 'Bookmarks'),
+                          () => leave(() => pages(c, s)),
+                        ),
+                        _Pin.fine: _audioAction(
+                          ctx,
+                          Icons.av_timer_rounded,
+                          tr(ctx, 'Fine seek'),
+                          () => leave(() => _fineSeek(c, s)),
+                        ),
+                        if (style.pins.contains(_Pin.transcript))
+                          _Pin.transcript: _audioAction(
+                            ctx,
+                            transcript
+                                ? Icons.image_outlined
+                                : Icons.subtitles_outlined,
+                            tr(ctx, transcript ? 'Show cover' : 'Transcript'),
+                            () => leave(showText),
+                          ),
+                      };
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -1519,24 +1542,20 @@ class _AudioScreenState extends State<AudioScreen> {
                           _statusButtons(ctx, s, b),
                           const SizedBox(height: 18),
                           _audioRows(ctx, [
+                            for (final pin in {...style.pins, ...tools.keys})
+                              tools[pin]!,
                             _audioAction(
                               ctx,
-                              Icons.bookmarks_outlined,
-                              tr(ctx, 'Bookmarks'),
-                              () => leave(() => pages(c, s)),
+                              Icons.bedtime_outlined,
+                              _it(ctx, 'Timer sospensione', 'Sleep timer'),
+                              () => leave(() => _timerPanel(c, s)),
                             ),
                             _audioAction(
                               ctx,
                               Icons.tune_rounded,
-                              tr(ctx, 'Choose jumps'),
+                              _it(ctx, 'Salti e ripresa', 'Skip and resume'),
                               () => leave(() => _audioInterval(c, s)),
                               info: '${_skipSeconds(s)} s',
-                            ),
-                            _audioAction(
-                              ctx,
-                              Icons.av_timer_rounded,
-                              tr(ctx, 'Fine seek'),
-                              () => leave(() => _fineSeek(c, s)),
                             ),
                             _audioAction(
                               ctx,
@@ -1578,7 +1597,8 @@ class _AudioScreenState extends State<AudioScreen> {
                                     .titleMediumEmphasized,
                               ),
                               children: [
-                                if (hasText(s.audio.value))
+                                if (!style.pins.contains(_Pin.transcript) &&
+                                    hasText(s.audio.value))
                                   tile(
                                     Icons.subtitles,
                                     tr(
@@ -1652,13 +1672,7 @@ class _AudioScreenState extends State<AudioScreen> {
                       box.maxWidth >= 560 && box.maxWidth > box.maxHeight;
                   final text = transcript && hasText(a);
                   if (!text)
-                    return _ListeningPlayer(
-                      s,
-                      b,
-                      a,
-                      onTranscript: showText,
-                      key: ValueKey(a['id']),
-                    );
+                    return _ListeningPlayer(s, b, a, key: ValueKey(a['id']));
                   final body = a.integer('segments') > 0
                       ? Transcript(
                           s,

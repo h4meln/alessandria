@@ -822,24 +822,8 @@ Widget _secondsChooser(BuildContext c, Session s, bool rewind) {
   );
 }
 
-Widget _listenIsland(BuildContext c, Session s) =>
-    _Island(_it(c, 'Ascolto', 'Listening'), [
-      _secondsChooser(c, s, false),
-      const SizedBox(height: 30),
-      _secondsChooser(c, s, true),
-      const SizedBox(height: 14),
-      _islandLink(
-        c,
-        Icons.tune_rounded,
-        tr(c, 'Choose jumps'),
-        () => _jumpPicker(c, s),
-        value: _it(c, 'Lettura con audio', 'Read along'),
-      ),
-    ], role: 3);
-
 List<Widget> _settingsContent(BuildContext c, Session s) => [
   _colourIsland(c, s),
-  _listenIsland(c, s),
   _Island(_it(c, 'Lettura e fumetti', 'Reading and comics'), [
     _islandLink(
       c,

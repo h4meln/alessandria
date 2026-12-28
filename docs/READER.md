@@ -6,11 +6,11 @@ Swipe down from the top edge to reveal the time, notifications and battery, or s
 
 Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. In Settings the button leaves room for the controls as you scroll. It reappears at the top and bottom of the page. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
 
-The app icon stays in the top bar as you scroll. The filters sit below it. Tap **Books** and **Audio** together to see both in the library. Tap a selected filter again to remove it. With no filters selected, the full library and **Last opened** return. **More** offers additional filters. Once the library contains audio, you can also turn on **Start in Audio** here.
+The **tag icon**, **Sort** and **Layout** stay at the top as you scroll past the resume card. Tap the tag icon to open **Show in library**. Choose **Browse by folder or tag** to explore the library, or select **Books** and **Audio** together to see both formats. Selected filters have a pill shape and a checkmark. Tap a selected filter again to remove it, or use **Clear filters** to see all titles. The tag icon fills in while a filter is active. Once the library contains audio, you can also turn on **Start in Audio** here.
 
-Touch and hold a filter, then drag it onto another filter to move it to that position. You can also reorder filters in **More**. After you move a filter, the library groups titles by format in your chosen order and remembers it across launches. Sorting still applies within each format. **Favorites** and **Recent** narrow the results. **Recent** keeps the newest titles first.
+In **Show in library**, hold a filter and drag it onto another filter to move it to that position. The library then groups titles by format and remembers the order across launches. Sorting still applies within each format. **Favorites** and **Recent** narrow the results. **Recent** keeps the newest titles first.
 
-Tap **Layout** next to **Sort** to choose **Shelves**, **Full 3D**, **Covers** or **List**. Selecting a preview applies it immediately. With just **Audio** selected, the layout is saved separately.
+Tap **Layout** to choose **Shelves**, **Full 3D**, **Covers** or **List**. Selecting a preview applies it immediately. With just **Audio** selected, the layout is saved separately.
 
 ## Add a book or audiobook
 
@@ -28,7 +28,7 @@ For older EPUBs the reader looks for the same text around each saved position be
 
 Open **Manage library → Book covers**. Choose **Folder** to prefer a matching image in the connected folder, **Book file** to prefer embedded art or a first page, or **Illustrated** to use Alessandria’s artwork. Folder and Book file can fall back to each other. Covers you set by hand and older saved covers stay in place.
 
-Alessandria pairs matching single images already in a connected library when it opens. The image keeps its own history and annotations. Rescan the folder for new files. For example, `01 - Dune.epub` can use `Copertine/Dune (cover).jpg`. When several titles share a directory, give each image the name of its book. A generic `cover.jpg` works when the folder has only one distinct title. The app leaves ambiguous pictures separate. **Show matched images as titles** brings back previously imported pictures that were recognized as covers.
+Alessandria pairs matching single images already in a connected library when it opens. The image keeps its own history and annotations. Rescan the folder for new files. For example, `01 - Dune.epub` can use `Copertine/Dune (cover).jpg`. When several titles share a directory, give each image the name of its book. A generic `cover.jpg` works when the folder has only one distinct title. The app leaves ambiguous pictures separate. Matched cover images are hidden as standalone titles by default. Turn on **Show covers as separate files** to see them alongside the books. Rescan older folders once if the original image was never indexed. The switch leaves the artwork on the book and keeps the original files in place.
 
 ## Personalize screens
 
@@ -54,17 +54,17 @@ Use the down arrow to hide the controls and uncover the page. Tap the tool name 
 
 Book details groups your pinned reading tool with **Read** or **Continue**. When one recording is linked, **Listen** opens it directly. With multiple recordings, choose one from the linked titles.
 
-Select **Audio** in the library and tap Play beside a recording to listen without an ebook. Enable **Settings → Library → Start in Audio** to open this view on launch. Tap a title to see its bookmarks and details. Changing the listening status leaves your saved position intact. When an ebook is linked, **Read** opens the text and **Read along** opens both.
+Select **Audio** in the library and tap Play beside a recording to listen without an ebook. Enable **Show in library → Start in Audio** to open this view on launch. Tap a title to see its bookmarks and details. Changing the listening status leaves your saved position intact. When an ebook is linked, **Read** opens the text and **Read along** opens both.
 
-On the listening card, tap the cover for details, tap the title to return to the player or hold the card to stop playback. The player remembers the transcript view for the current recording. Tap the cover in the player to change its size.
+On the listening card, tap the cover for details, tap the title to return to the player or hold the card to stop playback. The player shows the large cover automatically and remembers the transcript view for the current recording.
 
 The top bar shows progress through the whole recording. For an M4B with a supported chapter index, tap the chapter name to open the list. For books with more than ten chapters, search by title or chapter number. The lower slider seeks within that chapter and shows a wave during playback. A recording without an index uses one continuous track. The sleep timer can pause at a chapter boundary or after a chosen duration.
 
-**Settings → Listening** controls the standalone player's skip interval and automatic rewind. Rewind applies when you resume after a pause of at least 30 seconds. The hollow circle marks the pause and the solid dot shows where playback will restart. **Playback speed** adjusts the rate from 0.5× to 2× and updates the remaining time.
+Open **Audiobook tools** from the three dots at the top of the player for playback speed, bookmarks, fine seek and the sleep timer. Pinned tools appear first. Choose **Skip and resume** to set the skip interval and automatic rewind. Rewind applies when you resume after a pause of at least 30 seconds. The hollow circle marks the pause and the solid dot shows where playback will restart. **Playback speed** adjusts the rate from 0.5× to 2× and updates the remaining time.
 
 In the expanded linked reader, drag the full-width track to preview the word at a position when timing data is available. Release to seek. A dotted underline marks estimated timings. Tap elapsed time for fine adjustments. Tap the end time to see how much listening time remains at the selected speed.
 
-For linked reading, open **Jumps** in the reader or use **Settings → Listening → Choose jumps**. When you have no saved preference, the default is **15 s** and **Phrase**. Select up to two time steps and two text steps. The choice takes effect immediately.
+For linked reading, open **Jumps** in the reader. When you have no saved preference, the default is **15 s** and **Phrase**. Select up to two time steps and two text steps. The choice takes effect immediately.
 
 | Selection | Controls around Play |
 | --- | --- |

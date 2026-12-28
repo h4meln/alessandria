@@ -138,28 +138,72 @@ List<Data> folderContents(List<Data> entries) {
   ];
 }
 
-// Reuse the scanner's ambiguity rules on pre-existing imports. Image
-// groups store a directory in 'relative', whereas books store a filename.
+// Older loose image imports stored the directory rather than the file path.
+String _catalogPath(Data book) {
+  var relative = book.str('relative');
+  if (relative.isEmpty && book['sourceKey'] != null) {
+    try {
+      relative = jsonDecode(book.str('sourceKey'))[1] as String;
+    } catch (_) {}
+  }
+  if (relative.isEmpty) return '';
+  final name = book.str('filename');
+  if (book.flag('imageOnly') && path.posix.basename(relative) != name) {
+    relative = path.posix.join(relative, name);
+  }
+  return path.posix.normalize(relative);
+}
+
+// Keep links to newly scanned cover files so the switch can reveal the
+// original images immediately. Never copy a file or merge it into a comic.
+void _indexFolderCovers(List<Data> books, String source, List<Data> selection) {
+  final pictures = <String>{};
+  final covers = <String>{};
+  for (final book in books) {
+    if (book['sourceId'] != source) continue;
+    if (book.flag('imageOnly')) pictures.add(_catalogPath(book));
+    if (book['jacketRelative'] != null) covers.add(book.str('jacketRelative'));
+  }
+  for (final item in selection) {
+    final image = item['folderCover'];
+    if (image is! Data || image.str('uri').isEmpty) continue;
+    final relative = image.str('relative');
+    if (!covers.contains(relative) ||
+        !pictures.add(path.posix.normalize(relative)))
+      continue;
+    final name = image.str('name');
+    books.add({
+      'id': uniqueId(),
+      'sourceId': source,
+      'sourceKey': jsonEncode([source, relative, 'jacket']),
+      'relative': relative,
+      'filename': name,
+      'title': path.basenameWithoutExtension(name),
+      'kind': 'manga',
+      'imageOnly': true,
+      'loose': true,
+      'pageCount': 1,
+      'uris': [image.str('uri')],
+      'tags': <String>[],
+    });
+  }
+}
+
+// Reuse the scanner's ambiguity rules for imports predating folder covers.
 Map<String, Data> existingJackets(List<Data> books) {
   final trees = <String, List<Data>>{};
+  final pictures = <(String, String), Data>{};
   for (final book in books) {
     final source = book.str('sourceId');
     final name = book.str('filename');
     if (source.isEmpty || name.isEmpty) continue;
     if (images.contains(ext(name)) && !book.flag('imageOnly')) continue;
-    var relative = book.str('relative');
-    if (relative.isEmpty && book['sourceKey'] != null) {
-      try {
-        relative = jsonDecode(book.str('sourceKey'))[1] as String;
-      } catch (_) {}
-    }
+    final relative = _catalogPath(book);
     if (relative.isEmpty) continue;
-    if (book.flag('imageOnly') && path.posix.basename(relative) != name) {
-      relative = path.posix.join(relative, name);
-    }
+    if (book.flag('imageOnly')) pictures[(source, relative)] = book;
     trees.putIfAbsent(source, () => []).add({
       'name': name,
-      'relative': path.posix.normalize(relative),
+      'relative': relative,
       'record': book,
     });
   }
@@ -172,6 +216,14 @@ Map<String, Data> existingJackets(List<Data> books) {
         result[row['record']['id'] as String] = image;
       }
     }
+  }
+  for (final book in books) {
+    if (book['jacketRelative'] == null) continue;
+    final key = (
+      book.str('sourceId'),
+      path.posix.normalize(book.str('jacketRelative')),
+    );
+    if (pictures[key] case final image?) result[book.str('id')] = image;
   }
   return result;
 }
@@ -352,12 +404,7 @@ extension Catalog on NativeSession {
         '',
         () => {'id': '', 'name': 'Imported files', 'path': 'Imported files'},
       );
-      String relative = b.str('relative');
-      if (relative.isEmpty && b['sourceKey'] != null) {
-        try {
-          relative = jsonDecode(b.str('sourceKey'))[1] as String;
-        } catch (_) {}
-      }
+      final relative = _catalogPath(b);
       for (final part in relative.split('/')..removeLast()) {
         final parent = folder;
         folder = '$parent/$part';
@@ -699,6 +746,13 @@ extension Catalog on NativeSession {
           skipped++;
           notice('$name · $e');
         }
+      }
+      if (folder != null && !cancelImport) {
+        _indexFolderCovers(
+          store.index.rows('books'),
+          folder.str('id'),
+          selection,
+        );
       }
       await changed();
       reportJob(

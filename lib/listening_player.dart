@@ -924,14 +924,7 @@ Widget _listeningNow(BuildContext c, Session s, Data b, Data a) {
 }
 
 class _ListeningPlayer extends StatefulWidget {
-  const _ListeningPlayer(
-    this.s,
-    this.b,
-    this.a, {
-    required this.onTranscript,
-    super.key,
-  });
-  final VoidCallback onTranscript;
+  const _ListeningPlayer(this.s, this.b, this.a, {super.key});
   final Session s;
   final Data b, a;
   @override
@@ -955,13 +948,6 @@ class _ListeningPlayerState extends State<_ListeningPlayer> {
     final start = sections.isEmpty ? 0.0 : sections[section].number('start');
     final end = _sectionEnd(sections, section, total);
     final seconds = _skipSeconds(s);
-    final style = _Style(_Area.player, s);
-    final pins = <_Pin>{
-      if (style.raw.items('pins').isNotEmpty) ...style.pins,
-      _Pin.speed,
-      _Pin.bookmarks,
-      _Pin.fine,
-    }.take(3);
     Widget jump(bool ahead) => SizedBox.square(
       key: ValueKey(ahead ? 'audio-forward' : 'audio-back'),
       dimension: MediaQuery.sizeOf(c).width < 340 ? 56 : 68,
@@ -1003,57 +989,6 @@ class _ListeningPlayerState extends State<_ListeningPlayer> {
           ],
         ),
       ),
-    );
-    Widget tool(
-      IconData ic,
-      String tip,
-      VoidCallback fn, {
-      bool selected = false,
-    }) => ic == Icons.speed && selected && MediaQuery.sizeOf(c).width > 365
-        ? Tooltip(
-            message: tip,
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: cs.onPrimary,
-                foregroundColor: cs.primary,
-                shape: const StadiumBorder(),
-                minimumSize: const Size(0, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-              ),
-              onPressed: fn,
-              icon: Icon(ic),
-              label: Text('${_speedText(c, rate)}×'),
-            ),
-          )
-        : IconButton(
-            tooltip: tip,
-            icon: Icon(ic),
-            isSelected: selected,
-            onPressed: fn,
-            style: IconButton.styleFrom(
-              minimumSize: const Size(48, 48),
-              shape: const StadiumBorder(),
-              backgroundColor: selected ? cs.onPrimary : cs.primary,
-              foregroundColor: selected ? cs.primary : cs.onPrimary,
-            ),
-          );
-    Widget shortcut(_Pin pin) => KeyedSubtree(
-      key: ValueKey('pin-player-${pin.name}'),
-      child: switch (pin) {
-        _Pin.speed => tool(
-          pin.icon,
-          tr(c, 'Playback speed'),
-          () => _speedPicker(c, s, rate),
-          selected: rate != 1,
-        ),
-        _Pin.transcript => tool(
-          pin.icon,
-          tr(c, 'Transcript'),
-          widget.onTranscript,
-        ),
-        _Pin.bookmarks => tool(pin.icon, tr(c, 'Bookmarks'), () => pages(c, s)),
-        _ => tool(pin.icon, tr(c, 'Fine seek'), () => _fineSeek(c, s)),
-      },
     );
     final controls = Column(
       mainAxisSize: MainAxisSize.min,
@@ -1173,47 +1108,11 @@ class _ListeningPlayerState extends State<_ListeningPlayer> {
             jump(true),
           ],
         ),
-        const SizedBox(height: 18),
-        Semantics(
-          label: tr(c, 'Listening tools'),
-          container: true,
-          explicitChildNodes: true,
-          child: Center(
-            child: Material(
-              color: cs.primary,
-              shape: const StadiumBorder(),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                child: Wrap(
-                  alignment: WrapAlignment.center,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    ValueListenableBuilder(
-                      valueListenable: s.sleepUntil,
-                      builder: (c, until, _) => tool(
-                        Icons.bedtime_outlined,
-                        _it(c, 'Timer sospensione', 'Sleep timer'),
-                        () => _timerPanel(c, s),
-                        selected: until != null,
-                      ),
-                    ),
-                    for (final pin in pins) shortcut(pin),
-                    tool(
-                      Icons.tune_rounded,
-                      tr(c, 'Customize jumps'),
-                      () => _audioInterval(c, s),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
         if (a.flag('busy') || a.flag('workPaused'))
-          _transcriptionProgress(c, s, a),
+          Padding(
+            padding: const EdgeInsets.only(top: 18),
+            child: _transcriptionProgress(c, s, a),
+          ),
         ValueListenableBuilder(
           valueListenable: s.sleepUntil,
           builder: (c, until, _) => until == null
@@ -1237,7 +1136,6 @@ class _ListeningPlayerState extends State<_ListeningPlayer> {
     return LayoutBuilder(
       builder: (c, box) {
         final wide = box.maxWidth > 590 && box.maxWidth > box.maxHeight;
-        final compact = style.layout == 1;
         Widget cover(double h) => Center(
           child: Material(
             elevation: 4,
@@ -1246,21 +1144,7 @@ class _ListeningPlayerState extends State<_ListeningPlayer> {
             child: SizedBox(
               height: h,
               width: h * .70,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Cover(s, b, radius: 10),
-                  Material(
-                    color: Colors.transparent,
-                    child: Tooltip(
-                      message: tr(c, 'Switch player layout'),
-                      child: InkWell(
-                        onTap: () => style.save(s, {'layout': compact ? 0 : 1}),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              child: Cover(s, b, radius: 10),
             ),
           ),
         );
@@ -1282,9 +1166,9 @@ class _ListeningPlayerState extends State<_ListeningPlayer> {
                     const SizedBox(height: 10),
                     cover(
                       (box.maxHeight -
-                              (b['link'] != null ? 477 : 413) -
+                              (b['link'] != null ? 401 : 337) -
                               (sections.isNotEmpty ? 58 : 0))
-                          .clamp(125.0, compact ? 326.0 : 402.0),
+                          .clamp(125.0, 402.0),
                     ),
                     const SizedBox(height: 18),
                     controls,
@@ -1554,6 +1438,16 @@ class _AudioActionIcon extends StatelessWidget {
       ),
       Icons.tune_rounded => (
         MaterialShapes.clover4Leaf,
+        cs.tertiaryContainer,
+        cs.onTertiaryContainer,
+      ),
+      Icons.speed => (
+        MaterialShapes.sunny,
+        cs.primaryContainer,
+        cs.onPrimaryContainer,
+      ),
+      Icons.bedtime_outlined => (
+        MaterialShapes.flower,
         cs.tertiaryContainer,
         cs.onTertiaryContainer,
       ),

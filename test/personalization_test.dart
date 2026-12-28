@@ -105,6 +105,8 @@ void main() {
     await t.pumpAndSettle();
     final resume = key('compact-resume-details');
     expect(t.getSize(resume).height, greaterThanOrEqualTo(66));
+    expect(find.byType(FilterChip), findsNothing);
+    await tapStyle(t, find.byTooltip('Show in library'));
     final filters = find.byType(FilterChip);
     expect(filters, findsWidgets);
     for (final element in [
@@ -116,6 +118,8 @@ void main() {
         greaterThanOrEqualTo(48),
       );
     }
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
     await t.tapAt(t.getTopLeft(resume) + const Offset(22, 33));
     // The book inspector keeps rotating after the route has opened.
     await t.pump();
@@ -260,7 +264,8 @@ void main() {
     };
     s.show({...s.byId['a']!, 'ready': true});
     await t.pumpAndSettle();
-    await tapStyle(t, key('pin-player-fine'));
+    await tapStyle(t, find.byTooltip('Audiobook tools'));
+    await tapStyle(t, find.text('Fine seek'));
     await t.enterText(find.byType(EditableText), '01:05');
     for (final size in [const Size(780, 360), const Size(360, 780)]) {
       t.view.physicalSize = size;
@@ -443,9 +448,12 @@ void main() {
   );
 
   testWidgets(
-    'player switches artwork and remaining time without changing playback',
+    'player always uses the large cover and can still switch remaining time',
     (t) async {
-      final s = await loadStyle(t);
+      final s = await loadStyle(t, {
+        'player': {'layout': 1},
+      });
+      t.view.physicalSize = const Size(412, 980);
       s.audio.value = {
         'id': 'a',
         'time': 30.0,
@@ -460,8 +468,13 @@ void main() {
       expect(find.text('02:00'), findsOneWidget);
       await tapStyle(t, find.byTooltip('Time remaining'));
       expect(find.text('−01:00 · 1.5×'), findsOneWidget);
-      await tapStyle(t, find.byTooltip('Switch player layout'));
-      expect(s.prefs['screenStyles']['player']['layout'], 0);
+      final cover = find.byType(Cover);
+      expect(t.getSize(cover).height, 402);
+      await t.tapAt(t.getCenter(cover));
+      await t.pumpAndSettle();
+      expect(t.getSize(cover).height, 402);
+      expect(s.prefs['screenStyles']['player']['layout'], 1);
+      expect(find.byTooltip('Switch player layout'), findsNothing);
       expect(find.text('Listening tools'), findsNothing);
       t.view.physicalSize = const Size(780, 360);
       await t.pumpAndSettle();
@@ -469,7 +482,8 @@ void main() {
         t.getCenter(find.byType(Cover)).dx,
         lessThan(t.getCenter(find.byType(Slider)).dx),
       );
-      await tapStyle(t, find.byTooltip('Customize jumps'));
+      await tapStyle(t, find.byTooltip('Audiobook tools'));
+      await tapStyle(t, find.text('Skip and resume'));
       expect(find.text('Skip and resume'), findsOneWidget);
       expect(s.events.where((v) => v != 'settings'), isEmpty);
       expect(t.takeException(), isNull);
@@ -510,7 +524,12 @@ void main() {
       expect(find.byTooltip('Show transcript'), findsNothing);
       await tapStyle(t, key('audio-back'));
       expect(s.events.last, 'seek');
-      await tapStyle(t, key('pin-player-transcript'));
+      await tapStyle(t, find.byTooltip('Audiobook tools'));
+      expect(
+        t.getCenter(find.text('Transcript')).dy,
+        lessThan(t.getCenter(find.text('Playback speed')).dy),
+      );
+      await tapStyle(t, find.text('Transcript'));
       expect(find.text('Spoken passage'), findsOneWidget);
       s.show({});
       await t.pumpAndSettle();
@@ -886,8 +905,13 @@ void main() {
       };
       s.show({...s.byId['a']!, 'ready': true});
       await t.pumpAndSettle();
-      expect(find.bySemanticsLabel('Listening tools'), findsOneWidget);
-      await tapStyle(t, key('pin-player-transcript'));
+      expect(find.bySemanticsLabel('Listening tools'), findsNothing);
+      await tapStyle(t, find.byTooltip('Audiobook tools'));
+      expect(
+        t.getCenter(find.text('Transcript')).dy,
+        lessThan(t.getCenter(find.text('Playback speed')).dy),
+      );
+      await tapStyle(t, find.text('Transcript'));
       expect(find.text('Spoken passage'), findsOneWidget);
       await tapStyle(t, key('pin-player-fine'));
       expect(find.byType(EditableText), findsOneWidget);
@@ -920,7 +944,8 @@ void main() {
         await t.pumpAndSettle();
       }
 
-      await tapStyle(t, find.textContaining('Browse ·'));
+      await tapStyle(t, find.byTooltip('Show in library'));
+      await tapStyle(t, find.text('Browse by folder or tag'));
       await tapStyle(t, key('pin-browse-folders'));
       expect(find.text('Novels'), findsOneWidget);
       await back();

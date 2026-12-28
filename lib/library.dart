@@ -90,50 +90,31 @@ class _LibraryState extends State<LibraryScreen> {
     }
   }
 
-  Widget _libraryIcon() => Semantics(
-    key: const ValueKey('library-brand'),
-    label: 'Alessandria',
-    header: true,
-    excludeSemantics: true,
-    child: SizedBox.square(dimension: 40, child: _appArt()),
+  Widget _filterButton(BuildContext c) => IconButton.filledTonal(
+    tooltip: tr(c, 'Show in library'),
+    isSelected: kinds.isNotEmpty || folder != null || field.isNotEmpty,
+    icon: const Icon(Icons.sell_outlined),
+    selectedIcon: const Icon(Icons.sell_rounded),
+    onPressed: () => moreFilters(c),
   );
-
-  Widget _libraryFilters(BuildContext context, bool narrow) {
-    final visible = filters
-        .where((k) => k == 'Books' || k == 'Audio' || kinds.contains(k))
-        .toList();
-    return Wrap(
-      spacing: narrow ? 4 : 6,
-      runSpacing: 2,
-      children: [
-        for (final k in visible)
-          _filterChip(context, k, visible, () => selectKind(k), narrow: narrow),
-        ActionChip(
-          visualDensity: VisualDensity.standard,
-          padding: narrow
-              ? const EdgeInsets.symmetric(horizontal: 4, vertical: 6)
-              : null,
-          labelPadding: const EdgeInsets.symmetric(horizontal: 3),
-          avatar: const Icon(Icons.tune, size: 18),
-          label: Text(tr(context, 'More')),
-          onPressed: () => moreFilters(context),
-        ),
-      ],
-    );
-  }
 
   Widget _filterChip(
     BuildContext context,
     String k,
     List<String> order,
-    VoidCallback onTap, {
-    bool narrow = false,
-  }) {
+    VoidCallback onTap,
+  ) {
     final index = order.indexOf(k);
+    final selected = kinds.contains(k);
+    final shape = selected
+        ? const StadiumBorder()
+        : RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(_corner(context, 8)),
+          );
     final chip = FilterChip(
       showCheckmark: false,
       avatar: Icon(
-        kinds.contains(k)
+        selected
             ? Icons.check_rounded
             : k == 'Books'
             ? Icons.menu_book_rounded
@@ -143,19 +124,10 @@ class _LibraryState extends State<LibraryScreen> {
         size: 18,
       ),
       visualDensity: VisualDensity.standard,
-      shape: kinds.contains(k)
-          ? RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(_corner(context, 13)),
-            )
-          : RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(_corner(context, 20)),
-            ),
-      padding: narrow
-          ? const EdgeInsets.symmetric(horizontal: 6, vertical: 6)
-          : null,
-      labelPadding: EdgeInsets.symmetric(horizontal: narrow ? 3 : 6),
+      shape: shape,
+      labelPadding: const EdgeInsets.symmetric(horizontal: 6),
       label: Text(tr(context, k)),
-      selected: kinds.contains(k),
+      selected: selected,
       onSelected: (_) => onTap(),
     );
     return Semantics(
@@ -186,6 +158,7 @@ class _LibraryState extends State<LibraryScreen> {
               child: Transform.translate(
                 offset: const Offset(0, 30),
                 child: Chip(
+                  shape: shape,
                   elevation: 5,
                   backgroundColor: colors(c).primaryContainer,
                   avatar: const Icon(Icons.drag_indicator_rounded, size: 18),
@@ -244,6 +217,30 @@ class _LibraryState extends State<LibraryScreen> {
             children: [
               for (final k in filters)
                 _filterChip(c, k, filters, () => redraw(() => selectKind(k))),
+              if (folder != null)
+                InputChip(
+                  shape: const StadiumBorder(),
+                  label: Text(
+                    s.library
+                            .rows('folders')
+                            .where((f) => f['id'] == folder)
+                            .firstOrNull
+                            ?.str('name') ??
+                        tr(c, 'Folder'),
+                  ),
+                  onDeleted: () => redraw(() => setState(() => folder = null)),
+                ),
+              if (field.isNotEmpty)
+                InputChip(
+                  shape: const StadiumBorder(),
+                  label: Text(filter),
+                  onDeleted: () => redraw(
+                    () => setState(() {
+                      filter = '';
+                      field = '';
+                    }),
+                  ),
+                ),
               if (kinds.isNotEmpty || folder != null || field.isNotEmpty)
                 TextButton.icon(
                   icon: const Icon(Icons.filter_alt_off_outlined),
@@ -700,6 +697,68 @@ class _LibraryState extends State<LibraryScreen> {
       ),
     ],
   );
+  Widget _libraryHeader(
+    BuildContext context,
+    String mode,
+    int count,
+    bool recentsOnly,
+  ) {
+    const layouts = {
+      'Shelves': Icons.view_week_outlined,
+      'Full 3D': Icons.view_in_ar_outlined,
+      'Covers': Icons.grid_view_rounded,
+      'List': Icons.view_list_outlined,
+    };
+    final bar = Material(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            if (searching) ...[
+              Expanded(
+                child: Text(
+                  recentsOnly
+                      ? tr(context, 'Recent')
+                      : '$count ${tr(context, count == 1 ? 'result' : 'results')}',
+                  style: displayType(context, 26),
+                ),
+              ),
+              if (MediaQuery.viewInsetsOf(context).bottom > 0)
+                action(
+                  'Hide keyboard',
+                  Icons.keyboard_hide_outlined,
+                  () => FocusScope.of(context).unfocus(),
+                ),
+            ],
+            _filterButton(context),
+            if (!searching) ...[
+              if (!kinds.contains('Recent'))
+                IconButton.filledTonal(
+                  tooltip: tr(context, 'Sort'),
+                  onPressed: () => sort(context),
+                  icon: const Icon(Icons.sort_rounded),
+                ),
+              IconButton.filledTonal(
+                tooltip: tr(context, 'Layout'),
+                icon: Icon(layouts[mode] ?? Icons.grid_view_rounded),
+                onPressed: () => sheet(
+                  context,
+                  'Library layout',
+                  (c) => [_layoutGrid(c, layouts.keys.toList(), mode)],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+    return searching
+        ? SliverToBoxAdapter(child: bar)
+        : PinnedHeaderSliver(child: bar);
+  }
+
   String get _layout => kind == 'Audio'
       ? s.prefs.str('audioShelfMode', 'List')
       : s.prefs.str('shelfMode', switch (kind) {
@@ -756,12 +815,6 @@ class _LibraryState extends State<LibraryScreen> {
         ? visible.where((b) => b['id'] != pinned?['id']).toList()
         : <Data>[];
     final cs = colors(context);
-    const layouts = {
-      'Shelves': Icons.view_week_outlined,
-      'Full 3D': Icons.view_in_ar_outlined,
-      'Covers': Icons.grid_view_rounded,
-      'List': Icons.view_list_outlined,
-    };
     final activeSearch = tab == 0 && searching;
     final narrow =
         MediaQuery.sizeOf(context).width < 360 ||
@@ -781,7 +834,7 @@ class _LibraryState extends State<LibraryScreen> {
           });
       },
       child: Scaffold(
-        appBar: tab == 2
+        appBar: tab == 2 || tab == 0 && !searching
             ? null
             : tab != 0
             ? AppBar(
@@ -796,46 +849,37 @@ class _LibraryState extends State<LibraryScreen> {
               )
             : AppBar(
                 titleSpacing: 16,
-                toolbarHeight: searching ? 76 : null,
-                title: searching
-                    ? SearchBar(
-                        shape: const WidgetStatePropertyAll(StadiumBorder()),
-                        backgroundColor: WidgetStatePropertyAll(
-                          colors(context).primaryContainer,
-                        ),
-                        side: WidgetStatePropertyAll(BorderSide.none),
-                        elevation: const WidgetStatePropertyAll(0),
-                        controller: search,
-                        autoFocus: true,
-                        leading: action(
-                          tr(context, 'Close search'),
-                          Icons.arrow_back,
-                          () => setState(() {
-                            search.clear();
-                            query = '';
-                            searching = false;
-                          }),
-                        ),
-                        trailing: [
-                          if (query.isNotEmpty)
-                            action(
-                              tr(context, 'Clear search'),
-                              Icons.clear,
-                              () {
-                                search.clear();
-                                setState(() => query = '');
-                              },
-                            ),
-                        ],
-                        textInputAction: TextInputAction.search,
-                        hintText: tr(
-                          context,
-                          narrow ? 'Search' : 'Search library',
-                        ),
-                        onChanged: (v) =>
-                            setState(() => query = v.trim().toLowerCase()),
-                      )
-                    : _libraryIcon(),
+                toolbarHeight: 76,
+                title: SearchBar(
+                  shape: const WidgetStatePropertyAll(StadiumBorder()),
+                  backgroundColor: WidgetStatePropertyAll(
+                    colors(context).primaryContainer,
+                  ),
+                  side: WidgetStatePropertyAll(BorderSide.none),
+                  elevation: const WidgetStatePropertyAll(0),
+                  controller: search,
+                  autoFocus: true,
+                  leading: action(
+                    tr(context, 'Close search'),
+                    Icons.arrow_back,
+                    () => setState(() {
+                      search.clear();
+                      query = '';
+                      searching = false;
+                    }),
+                  ),
+                  trailing: [
+                    if (query.isNotEmpty)
+                      action(tr(context, 'Clear search'), Icons.clear, () {
+                        search.clear();
+                        setState(() => query = '');
+                      }),
+                  ],
+                  textInputAction: TextInputAction.search,
+                  hintText: tr(context, narrow ? 'Search' : 'Search library'),
+                  onChanged: (v) =>
+                      setState(() => query = v.trim().toLowerCase()),
+                ),
               ),
         floatingActionButton: tab == 2 && !_showMenu
             ? null
@@ -972,167 +1016,52 @@ class _LibraryState extends State<LibraryScreen> {
                               ),
                             )
                           else ...[
-                            SliverToBoxAdapter(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _libraryFilters(context, narrow),
-                                    if (hero) const SizedBox(height: 8),
-                                    if (hero)
-                                      ValueListenableBuilder(
-                                        valueListenable: s.audio,
-                                        builder: (c, a, _) {
-                                          final active = s.byId[a['id']];
-                                          if (active != null &&
-                                              active['kind'] == 'audio' &&
-                                              (kind == 'Audio' ||
-                                                  s.playerRecording ==
-                                                      active['id'] ||
-                                                  s.byId[active['link']] ==
-                                                      null))
-                                            return _listeningNow(
-                                              c,
-                                              s,
-                                              active,
-                                              a,
-                                            );
-                                          final latest = kind == 'Audio'
-                                              ? recent.firstWhere(
-                                                  (r) => r['kind'] == 'audio',
-                                                )
-                                              : recent.first;
-                                          if (active == null &&
-                                              latest['kind'] == 'audio')
-                                            return _listeningNow(
-                                              c,
-                                              s,
-                                              latest,
-                                              {},
-                                            );
-                                          final title =
-                                              s.byId[active?['link']] ??
-                                              active ??
-                                              recent.first;
-                                          return ContinueCard(
-                                            s,
-                                            title,
-                                            playback: active == null
-                                                ? const {}
-                                                : a,
-                                          );
-                                        },
-                                      ),
-                                    const SizedBox(height: 10),
-                                    if (folder != null || field.isNotEmpty)
-                                      Wrap(
-                                        spacing: 6,
-                                        children: [
-                                          if (folder != null)
-                                            InputChip(
-                                              visualDensity:
-                                                  VisualDensity.standard,
-                                              label: Text(
-                                                s.library
-                                                        .rows('folders')
-                                                        .where(
-                                                          (f) =>
-                                                              f['id'] == folder,
-                                                        )
-                                                        .firstOrNull
-                                                        ?.str('name') ??
-                                                    'Folder',
-                                              ),
-                                              onDeleted: () =>
-                                                  setState(() => folder = null),
-                                            ),
-                                          if (field.isNotEmpty)
-                                            InputChip(
-                                              visualDensity:
-                                                  VisualDensity.standard,
-                                              label: Text(filter),
-                                              onDeleted: () => setState(() {
-                                                filter = '';
-                                                field = '';
-                                              }),
-                                            ),
-                                        ],
-                                      ),
-                                    Row(
-                                      children: [
-                                        if (searching) ...[
-                                          Expanded(
-                                            child: Text(
-                                              recentsOnly
-                                                  ? tr(context, 'Recent')
-                                                  : '${visible.length} ${tr(context, visible.length == 1 ? 'result' : 'results')}',
-                                              style: displayType(context, 26),
-                                            ),
-                                          ),
-                                          if (MediaQuery.viewInsetsOf(context)
-                                                  .bottom >
-                                              0)
-                                            action(
-                                              'Hide keyboard',
-                                              Icons.keyboard_hide_outlined,
-                                              () =>
-                                                  FocusScope.of(context)
-                                                      .unfocus(),
-                                            ),
-                                        ] else ...[
-                                          Expanded(
-                                            child: TextButton.icon(
-                                              style: TextButton.styleFrom(
-                                                alignment: Alignment.centerLeft,
-                                                padding: const EdgeInsets.only(
-                                                  left: 4,
-                                                ),
-                                              ),
-                                              onPressed: browse,
-                                              icon: const Icon(
-                                                Icons.folder_outlined,
-                                              ),
-                                              label: Text(
-                                                '${tr(context, 'Browse')} · ${filtered.length}',
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ),
-                                          if (!kinds.contains('Recent'))
-                                            IconButton.filledTonal(
-                                              tooltip: tr(context, 'Sort'),
-                                              onPressed: () => sort(context),
-                                              icon: const Icon(
-                                                Icons.sort_rounded,
-                                              ),
-                                            ),
-                                          IconButton.filledTonal(
-                                            tooltip: tr(context, 'Layout'),
-                                            icon: Icon(
-                                              layouts[mode] ??
-                                                  Icons.grid_view_rounded,
-                                            ),
-                                            onPressed: () => sheet(
-                                              context,
-                                              'Library layout',
-                                              (c) => [
-                                                _layoutGrid(
-                                                  c,
-                                                  layouts.keys.toList(),
-                                                  mode,
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ],
+                            if (hero)
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    0,
+                                    16,
+                                    6,
+                                  ),
+                                  child: ValueListenableBuilder(
+                                    valueListenable: s.audio,
+                                    builder: (c, a, _) {
+                                      final active = s.byId[a['id']];
+                                      if (active != null &&
+                                          active['kind'] == 'audio' &&
+                                          (kind == 'Audio' ||
+                                              s.playerRecording ==
+                                                  active['id'] ||
+                                              s.byId[active['link']] == null))
+                                        return _listeningNow(c, s, active, a);
+                                      final latest = kind == 'Audio'
+                                          ? recent.firstWhere(
+                                              (r) => r['kind'] == 'audio',
+                                            )
+                                          : recent.first;
+                                      if (active == null &&
+                                          latest['kind'] == 'audio')
+                                        return _listeningNow(c, s, latest, {});
+                                      final title =
+                                          s.byId[active?['link']] ??
+                                          active ??
+                                          recent.first;
+                                      return ContinueCard(
+                                        s,
+                                        title,
+                                        playback: active == null ? const {} : a,
+                                      );
+                                    },
+                                  ),
                                 ),
                               ),
+                            _libraryHeader(
+                              context,
+                              mode,
+                              visible.length,
+                              recentsOnly,
                             ),
                             if (audioList && visible.isNotEmpty) ...[
                               for (final section in [

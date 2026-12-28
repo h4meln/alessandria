@@ -146,7 +146,6 @@ const _translations = <String, String>{
   'Bring your books, comics and audiobooks together. Choose files or connect a folder on this device.': 'Riunisci libri, fumetti e audiolibri. Scegli i file o collega una cartella su questo dispositivo.',
   'Time remaining': 'Tempo rimanente|शेष समय|Temps restant|Tiempo restante|Осталось|Tempo restante|Restzeit|Resterende tijd',
   'Total duration': 'Durata totale',
-  'Switch player layout': 'Cambia vista del lettore audio',
   'Back to current line': 'Torna alla riga attuale',
   'On this device': 'Su questo dispositivo',
   'Linked book': 'Libro collegato',
@@ -196,8 +195,8 @@ const _translations = <String, String>{
   'Use the embedded cover or first page when available, then a matching folder image.': 'Usa la copertina del libro o la prima pagina, se disponibile. In alternativa usa l’immagine della cartella.',
   'Use a matching folder image first, then the embedded cover or first page.': 'Usa prima l’immagine della cartella, poi la copertina del libro o la prima pagina.',
   'Rescan a connected folder to find covers for existing titles.': 'Ripeti la scansione della cartella collegata per trovare le copertine dei titoli esistenti.',
-  'Show matched images as titles': 'Mostra le copertine anche come titoli',
-  'Keep previously imported cover images visible in the library.': 'Mostra in biblioteca anche le immagini di copertina importate in precedenza.',
+  'Show covers as separate files': 'Mostra le copertine come file separati',
+  'When off, matched images appear only on their books.': 'Se disattivato, le copertine abbinate compaiono solo sui rispettivi libri.',
   'Source folders': 'Cartelle di origine',
   'Add folder': 'Aggiungi cartella',
   'Rescan': 'Scansiona di nuovo',
@@ -298,10 +297,6 @@ const _translations = <String, String>{
       'Tieni gli strumenti a portata di pollice.',
   'Leave the lower part of the page clear for your hand.':
       'Lascia libera la parte inferiore della pagina per appoggiare la mano.',
-  'Focus on the cover and playback controls.':
-      'Metti in primo piano la copertina e i comandi di riproduzione.',
-  'Keep bookmarks, the linked book and transcription in view.':
-      'Mostra segnalibri, libro collegato e trascrizione.',
   'Personalize screens': 'Personalizza schermate',
   'Screen': 'Schermata',
   'Resume card': 'Scheda ripresa',
@@ -332,7 +327,6 @@ const _translations = <String, String>{
   'Full controls': 'Controlli completi',
   'Bottom tray': 'Barra in basso',
   'Top tray': 'Barra in alto',
-  'Cover and controls': 'Copertina e comandi',
   'Use flat surfaces and hide decorative artwork.':
       'Usa superfici piatte e nascondi le decorazioni.',
   'Full 3D and Android dialogs keep their own controls.':

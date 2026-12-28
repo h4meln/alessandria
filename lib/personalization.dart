@@ -93,13 +93,12 @@ enum _Area {
     layouts: ['Pencil case', 'Margin rail', 'Split controls', 'Thumb fan'],
     count: 2,
   ),
-  player(
-    'Audiobook',
-    'Listening tools',
-    Icons.headphones_outlined,
-    [_Pin.speed, _Pin.bookmarks, _Pin.fine, _Pin.transcript],
-    layouts: ['Cover and controls', 'Listening tools'],
-  ),
+  player('Audiobook', 'Listening tools', Icons.headphones_outlined, [
+    _Pin.speed,
+    _Pin.bookmarks,
+    _Pin.fine,
+    _Pin.transcript,
+  ]),
   settings('Settings', 'Settings shortcuts', Icons.settings_outlined, [
     _Pin.themes,
     _Pin.storage,
@@ -168,8 +167,6 @@ class _Style {
         ? (compact ? 1 : 0)
         : area == _Area.reader && !raw.containsKey('layout')
         ? (s.prefs.flag('readerDockFolded') ? 0 : 1)
-        : area == _Area.player && !raw.containsKey('layout')
-        ? 1
         : raw['layout'] is int && area.layouts.isNotEmpty
         ? raw.integer('layout').clamp(0, area.layouts.length - 1)
         : 0;
@@ -783,8 +780,7 @@ void _compareLayouts(BuildContext context, Session s, _Style current) {
                     'Adjust stroke width directly above the tools.',
                     'Fold the tools into the corner.',
                   ][index],
-                  _ =>
-                    index == 0 ? 'Focus on the cover and playback controls.' : 'Keep bookmarks, the linked book and transcription in view.',
+                  _ => area.layouts[index],
                 }),
               ),
               const SizedBox(height: 16),
@@ -947,46 +943,16 @@ Widget _styleSample(BuildContext c, Session s, _Style style) {
     }
     if (area == _Area.drawing) return _DrawingSample(s, style);
     if (area == _Area.player) {
-      final tools = style.layout == 1;
       return Column(
         spacing: 8,
         children: [
-          _feature(
-            c,
-            s,
-            tools
-                ? Row(
-                    children: [
-                      cover(50),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              tr(c, 'Listening tools'),
-                              style: Theme.of(c).textTheme.labelSmall,
-                            ),
-                            heading(
-                              example?.str('title') ?? tr(c, 'Audiobook'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  )
-                : Center(child: cover(74)),
-            illustrated: true,
-          ),
+          _feature(c, s, Center(child: cover(74)), illustrated: true),
           _jumpSample(
             c,
             _playerSteps(s),
             player: true,
             compact: ReaderJumps(s.prefs).quiet,
           ),
-          _playerTools(c, style, 1, {
-            for (final action in area.tools) action: () {},
-          }, preview: true),
         ],
       );
     }

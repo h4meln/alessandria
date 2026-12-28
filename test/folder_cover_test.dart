@@ -156,6 +156,56 @@ void main() {
   );
 
   test(
+    'a fresh scan keeps covers hidden until enabled, with one entry per file',
+    () async {
+      final s = await testFolder();
+      s.selectedFiles = [
+        entry('Both/Story.pdf'),
+        entry('Both/Story.mp3'),
+        entry('Both/cover.jpg'),
+        entry('Both/Map.jpg'),
+        entry('Shelf/First.pdf'),
+        entry('Shelf/Second.epub'),
+        entry('Shelf/Covers/First.jpg'),
+        entry('Shelf/Covers/Second.png'),
+      ];
+      await s.importItems('refresh', 'tree');
+      expect(s.prefs.flag('showCoverImages'), isFalse);
+      expect(s.library.integer('matchedImages'), 3);
+      expect(
+        s.books.where((b) => b.flag('imageOnly')).single['filename'],
+        'Map.jpg',
+      );
+      final count = s.books.length;
+      final folders = s.store.index.rows('folders');
+      s.setPref('showCoverImages', true);
+      expect(s.books, hasLength(count + 3));
+      final cover = s.books.singleWhere((b) => b['filename'] == 'cover.jpg');
+      expect(await s.source(cover), 'content://fixture/Both/cover.jpg');
+      cover['tags'] = ['original'];
+      cover['opened'] = 43;
+      await s.importItems('refresh', 'tree');
+      expect(s.books, hasLength(count + 3));
+      expect(
+        s.books.singleWhere((b) => b['filename'] == 'cover.jpg'),
+        same(cover),
+      );
+      s.setPref('showCoverImages', false);
+      expect(s.recent, isNot(contains(cover)));
+      expect(s.books, hasLength(count));
+      expect(s.byId[cover['id']], same(cover));
+      expect(
+        s.matchedJackets.values.where((b) => identical(b, cover)),
+        hasLength(2),
+      );
+      expect(folders.single['tree'], 'content://fixture');
+      s.setPref('showCoverImages', true);
+      expect(cover['tags'], ['original']);
+      expect(cover['opened'], 43);
+    },
+  );
+
+  test(
     'opened jackets collapse without losing history or access to the original',
     () async {
       final s = await testFolder();

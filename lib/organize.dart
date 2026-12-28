@@ -326,13 +326,12 @@ Widget _jacketOptions(BuildContext c, Session s) {
             style: Theme.of(c).textTheme.bodySmall
                 ?.copyWith(color: colors(c).onSurfaceVariant),
           ),
-          if (s.library.integer('matchedImages') > 0)
-            toggle(
-              s,
-              'showCoverImages',
-              'Show matched images as titles',
-              info: 'Keep previously imported cover images visible in the library.',
-            ),
+          toggle(
+            s,
+            'showCoverImages',
+            'Show covers as separate files',
+            info: 'When off, matched images appear only on their books.',
+          ),
         ],
       ),
     ),

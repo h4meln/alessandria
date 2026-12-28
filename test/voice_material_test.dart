@@ -73,8 +73,18 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  Future<void> openAudioTool(WidgetTester t, String label) async {
+    await t.tap(find.byTooltip('Strumenti audiolibro'));
+    await t.pumpAndSettle();
+    final tile = find.widgetWithText(ListTile, label);
+    await t.ensureVisible(tile);
+    await t.pumpAndSettle();
+    await t.tap(tile);
+    await t.pumpAndSettle();
+  }
+
   testWidgets(
-    'Real Material islands, immediate layout, palettes, independent skip',
+    'Settings shows themes and reading without the Listening section',
     (t) async {
       await start(t);
       await t.tap(find.byTooltip('Disposizione'));
@@ -99,6 +109,10 @@ void main() {
         'Nero puro',
         'Apri su Audio',
         'Cartelle e tag',
+        'Ascolto',
+        'Durata del salto',
+        'Riavvolgimento automatico',
+        'Scegli salti',
       ]) {
         expect(find.text(name), findsNothing);
       }
@@ -114,34 +128,49 @@ void main() {
       expect(s.prefs['palette'], 'Lavanda');
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
-      await t.ensureVisible(find.text('30').first);
-      await t.pumpAndSettle();
-      await t.tap(find.text('30').first);
-      await t.pumpAndSettle();
-      expect(s.prefs['audioSkip'], 30);
-      expect(s.prefs['readerJumps'], null);
-    },
-  );
-  testWidgets(
-    'the floating menu clears the last visible preset on a tall phone',
-    (t) async {
-      await start(t);
-      await useMainMenu(t, 'settings');
-      final menu = t.getRect(find.byKey(const ValueKey('lighthouse')));
-      final scroll = t.getRect(
-        find.byKey(const PageStorageKey('alessandria-settings')),
-      );
-      expect(scroll.bottom, lessThan(menu.top));
-      await t.ensureVisible(find.text('20').last);
-      await t.pumpAndSettle();
-      await t.tap(find.text('20').last);
-      await t.pumpAndSettle();
-      expect(s.prefs['audioRewind'], 20);
+      expect(find.text('Lettura e fumetti'), findsOneWidget);
+      expect(find.byKey(const ValueKey('rewind-illustration')), findsNothing);
     },
   );
 
+  testWidgets('standalone skip and rewind are available in audiobook tools', (
+    t,
+  ) async {
+    await start(t, player: true, width: 320);
+    await openAudioTool(t, 'Salti e ripresa');
+    expect(find.byKey(const ValueKey('rewind-illustration')), findsOneWidget);
+    await t.ensureVisible(find.text('30').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('30').first);
+    await t.pumpAndSettle();
+    expect(s.prefs['audioSkip'], 30);
+    await t.ensureVisible(find.text('20').last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('20').last);
+    await t.pumpAndSettle();
+    expect(s.prefs['audioRewind'], 20);
+    expect(s.prefs['readerJumps'], null);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.byTooltip('Avanti di 30 s'), findsOneWidget);
+  });
+  testWidgets('the floating menu clears the reading settings on a tall phone', (
+    t,
+  ) async {
+    await start(t);
+    await useMainMenu(t, 'settings');
+    final menu = t.getRect(find.byKey(const ValueKey('lighthouse')));
+    final scroll = t.getRect(
+      find.byKey(const PageStorageKey('alessandria-settings')),
+    );
+    expect(scroll.bottom, lessThan(menu.top));
+    await t.tap(find.text('Mantieni lo schermo acceso'));
+    await t.pumpAndSettle();
+    expect(s.prefs['keepScreenOn'], true);
+  });
+
   testWidgets(
-    'Settings uses the library FAB and protects the rewind preview on scroll',
+    'Settings hides the library FAB while scrolling reading controls',
     (t) async {
       await start(t, width: 320);
       await useMainMenu(t, 'settings');
@@ -151,14 +180,13 @@ void main() {
         find.descendant(of: find.byType(AppBar), matching: fab),
         findsNothing,
       );
-      final wave = find.byKey(const ValueKey('rewind-illustration'));
-      await Scrollable.ensureVisible(t.element(wave), alignment: .5);
+      final night = find.text('Colori caldi di notte');
+      await Scrollable.ensureVisible(t.element(night), alignment: .5);
       await t.pumpAndSettle();
       expect(fab, findsNothing);
-      await t.tap(find.text('20').last);
+      await t.tap(night);
       await t.pumpAndSettle();
-      expect(s.prefs['audioRewind'], 20);
-      expect(wave, findsOneWidget);
+      expect(s.prefs['night'], true);
       t
           .state<ScrollableState>(find.byType(Scrollable).first)
           .position
@@ -222,7 +250,7 @@ void main() {
     'Audio empty state has file and folder actions and start preference',
     (t) async {
       await start(t);
-      await t.tap(find.text('Altro'));
+      await t.tap(find.byTooltip('Mostra nella biblioteca'));
       await t.pumpAndSettle();
       await t.tap(find.text('Apri su Audio'));
       await t.pumpAndSettle();
@@ -232,7 +260,11 @@ void main() {
       s.library.items('books').removeWhere((b) => b['id'] == 'a');
       await s.receive(MethodCall('library', jsonEncode(s.library)));
       await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Mostra nella biblioteca'));
+      await t.pumpAndSettle();
       await t.tap(find.widgetWithText(FilterChip, 'Audio').first);
+      await t.pumpAndSettle();
+      await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       expect(find.byIcon(Icons.folder_open), findsWidgets);
       expect(find.text('Scegli file'), findsOneWidget);
@@ -303,11 +335,11 @@ void main() {
       expect(find.text('Collega ebook'), findsNothing);
       expect(find.text('Trascrizione'), findsNothing);
       expect(find.text('Leggi e ascolta'), findsNothing);
-      final icon = find.byIcon(Icons.speed).first;
-      await t.ensureVisible(icon);
-      await t.pumpAndSettle();
-      await t.tap(icon);
-      await t.pumpAndSettle();
+      expect(find.byIcon(Icons.speed), findsNothing);
+      expect(find.byIcon(Icons.bedtime_outlined), findsNothing);
+      expect(find.byIcon(Icons.tune_rounded), findsNothing);
+      expect(find.byKey(const ValueKey('audio-forward')), findsOneWidget);
+      await openAudioTool(t, 'Velocità di ascolto');
       await t.tap(find.text('1,25'));
       await t.pumpAndSettle();
       expect(messages.last['op'], 'speed');
@@ -315,7 +347,7 @@ void main() {
     });
   }
   testWidgets(
-    'Full 3D is a fourth layout and listening controls fit a narrow screen',
+    'Full 3D is a fourth layout and reading controls fit a narrow screen',
     (t) async {
       await start(t, width: 320);
       await t.tap(find.byTooltip('Disposizione'));
@@ -326,7 +358,7 @@ void main() {
       await t.pumpAndSettle();
       expect(s.prefs['shelfMode'], 'Full 3D');
       await useMainMenu(t, 'settings');
-      await t.ensureVisible(find.text('Riavvolgimento automatico').first);
+      await t.ensureVisible(find.text('Lettura e fumetti'));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
     },
@@ -335,8 +367,7 @@ void main() {
     'Connected speed choices and adjustment buttons use the same rate',
     (t) async {
       await start(t, player: true);
-      await t.tap(find.byIcon(Icons.speed).first);
-      await t.pumpAndSettle();
+      await openAudioTool(t, 'Velocità di ascolto');
       await t.tap(find.text('1,25'));
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Più lento'));
@@ -410,8 +441,7 @@ void main() {
       ],
     };
     await t.pumpAndSettle();
-    await t.tap(find.byIcon(Icons.bedtime_outlined).first);
-    await t.pumpAndSettle();
+    await openAudioTool(t, 'Timer sospensione');
     await t.tap(find.text('Fine del capitolo'));
     await t.pumpAndSettle();
     expect(s.sleepBoundary, 600.0);
