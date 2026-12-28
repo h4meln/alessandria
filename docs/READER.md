@@ -4,7 +4,7 @@
 
 Swipe down from the top edge to reveal the time, notifications and battery, or swipe up from the bottom edge to reveal Android’s Back, Home and Recents buttons. Both bars hide again automatically. Android can also show the buttons while the keyboard is open.
 
-Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. The lighthouse stays visible as you scroll through Settings, with space around it so you can reach every control. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
+Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. The lighthouse stays visible as you scroll through Settings, with the list scrolling underneath and room at the end for the final controls. The menu omits the current destination. **Activity** shows listening statistics, reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
 
 The library opens with **Books** selected. To start with audiobooks, tap the **tag icon** and turn on **Start in Audio**. This option appears once the library contains audio. Returning from a title keeps the filters you chose.
 
@@ -14,13 +14,21 @@ Hold a format and drag it onto another to change the shelf order. The library re
 
 Selecting several tags shows titles with at least one of them. These filters work together with the selected formats, **Favorites** and **Recent**. Use **+** to create a tag or the pencil to rename, change the icon or remove a tag. Assign tags to titles in **Edit details**.
 
-Under **Browse by**, choose a series, publisher, publication year or author. Tap **Manage library** below the four cards to manage connected folders.
+Under **Browse by**, choose a series, publisher, publication year or author. Each card shows the number of distinct entries in the library.
 
 Tap **Layout** to choose **Shelves**, **Full 3D**, **Covers** or **List**. Selecting a preview applies it immediately. With just **Audio** selected, the layout is saved separately.
 
+## Listening activity
+
+Open **lighthouse → Activity**. Select **Week**, **Month**, **Year** or **All time**. Use the arrows or swipe the chart to change periods. Tap a bar to see its date and duration. Week and month show one bar per day. Year shows totals per month.
+
+Listening time starts with version 0.6.31. Playback from the player, linked reading and notification controls counts while the audio advances. Pauses and seeks do not add time. The app keeps listening sessions locally. It cannot infer past listening time from a saved position.
+
+After two hours in a period, the hourly chart shows your listening habits. Other cards appear as data becomes available, including streaks, changes from the previous period, peak days and months, time saved at higher speeds, your most played title and finished books. The estimated finish for a current title uses up to 14 days of listening and its playback speed.
+
 ## Add a book or audiobook
 
-On the welcome screen choose **Add books**. Once you have books, use **lighthouse → Add**. A connected folder lets Alessandria open books in place. Keep the originals in that folder and keep its Android permission. **Settings → Data and storage** controls whether new folder imports are copied. For files picked individually, enable **Link individual files** to keep their originals in place too. Archives and image sets can require local copies.
+On the welcome screen choose **Add books**. Once you have books, use **lighthouse → Add** to choose individual files or manage **Source folders**. A connected folder lets Alessandria open books in place. Keep the originals in that folder and keep its Android permission. **Settings → Data and storage** controls whether new folder imports are copied. For files picked individually, enable **Link individual files** to keep their originals in place too. Archives and image sets can require local copies.
 
 Open a title to read. Tap the left or right edge, or swipe, to turn a page. Manga can reverse the direction. Tap the middle for controls. Use the text icon for size, line spacing and margins. **Auto** uses the reading font in **Settings → Customize**. Tap a footnote reference to open the note. For annotations, each drawing tool remembers its own size.
 
@@ -32,13 +40,15 @@ For older EPUBs the reader looks for the same text around each saved position be
 
 ## Choose the cover source
 
-Open **Manage library → Book covers**. Choose **Folder** to prefer a matching image in the connected folder, **Book file** to prefer embedded art or a first page, or **Illustrated** to use Alessandria’s artwork. Folder and Book file can fall back to each other. Covers you set by hand and older saved covers stay in place.
+Open **lighthouse → Add → Book covers**. Choose **Folder** to prefer a matching image in the connected folder, **Book file** to prefer embedded art or a first page, or **Illustrated** to use Alessandria’s artwork. Folder and Book file can fall back to each other. Covers you set by hand and older saved covers stay in place.
 
 Alessandria pairs matching single images already in a connected library when it opens. The image keeps its own history and annotations. Rescan the folder for new files. For example, `01 - Dune.epub` can use `Copertine/Dune (cover).jpg`. When several titles share a directory, give each image the name of its book. A generic `cover.jpg` works when the folder has only one distinct title. The app leaves ambiguous pictures separate. Matched cover images are hidden as standalone titles by default. Turn on **Show covers as separate files** to see them alongside the books. Rescan older folders once if the original image was never indexed. The switch leaves the artwork on the book and keeps the original files in place.
 
 ## Personalize screens
 
-**Settings → Keep screen on** keeps the display awake while Alessandria is in the foreground. This uses more battery. Turn the switch off to follow the normal display timeout.
+Open **Reading tools** or **Audiobook tools** for **Reading and comics**. Here you can choose the reading font, resume the last book on launch, adjust page colors, change the reading direction and set the stylus preference.
+
+**Keep screen on** keeps the display awake while Alessandria is in the foreground. This uses more battery. Turn the switch off to follow the normal display timeout.
 
 Open **Settings → Customize → Personalize screens**. Choose a screen, then choose one or two shortcuts. To replace a shortcut, unselect one of the two first. Choosing a layout in **Compare layouts** immediately changes that screen. Choose the previous layout to switch back. **Reset this screen** leaves the other screens alone. **App theme** controls the palette throughout Alessandria. **Plain paper** and **Compact** adjust the current screen.
 
@@ -57,6 +67,8 @@ The tools float over the page. Opening the case or switching layouts keeps the p
 Use the down arrow to hide the controls and uncover the page. Tap the tool name to bring them back. The checkmark returns to reading. Marks are saved as you draw.
 
 ## Listen and read
+
+On the last-opened card, tap the headphones to return to the audio player. Playback controls are in the player. **Remove from library** appears at the end of the details for books, images and recordings.
 
 Book details groups your pinned reading tool with **Read** or **Continue**. When one recording is linked, **Listen** opens it directly. With multiple recordings, choose one from the linked titles.
 

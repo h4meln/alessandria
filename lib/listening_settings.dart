@@ -822,66 +822,57 @@ Widget _secondsChooser(BuildContext c, Session s, bool rewind) {
   );
 }
 
+Widget _readingPreferences(BuildContext c, Session s) => Column(
+  crossAxisAlignment: CrossAxisAlignment.stretch,
+  children: [
+    const SizedBox(height: 18),
+    Semantics(
+      header: true,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Text(
+          _it(c, 'Lettura e fumetti', 'Reading and comics'),
+          style: displayType(c, 26).copyWith(color: colors(c).primary),
+        ),
+      ),
+    ),
+    _audioRows(c, [
+      _audioAction(
+        c,
+        Icons.text_fields,
+        tr(c, 'Reading font'),
+        () => _font(c, s),
+      ),
+      for (final (key, icon, name) in const [
+        ('keepScreenOn', Icons.wb_sunny_outlined, 'Keep screen on'),
+        ('resume', Icons.history, 'Open last book at launch'),
+        ('whitePage', Icons.light_mode_outlined, 'White reading pages'),
+        ('night', Icons.nightlight_outlined, 'Warm night colors'),
+        ('rtl', Icons.menu_book, 'Read manga right to left'),
+        ('stylus', Icons.draw_outlined, 'Draw with stylus only'),
+      ])
+        SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 5,
+          ),
+          secondary: _AudioActionIcon(icon),
+          title: Text(
+            tr(c, name),
+            style: Theme.of(c).textTheme.titleMediumEmphasized,
+          ),
+          subtitle: key == 'keepScreenOn'
+              ? Text(tr(c, 'While Alessandria is open. Uses more battery.'))
+              : null,
+          value: s.prefs.flag(key),
+          onChanged: (v) => s.setPref(key, v),
+        ),
+    ]),
+  ],
+);
+
 List<Widget> _settingsContent(BuildContext c, Session s) => [
   _colourIsland(c, s),
-  _Island(_it(c, 'Lettura e fumetti', 'Reading and comics'), [
-    _islandLink(
-      c,
-      Icons.text_fields,
-      tr(c, 'Reading font'),
-      () => _font(c, s),
-      role: 2,
-    ),
-    _islandToggle(
-      c,
-      s,
-      'keepScreenOn',
-      Icons.wb_sunny_outlined,
-      tr(c, 'Keep screen on'),
-      hint: tr(c, 'While Alessandria is open. Uses more battery.'),
-      role: 2,
-    ),
-    _islandToggle(
-      c,
-      s,
-      'resume',
-      Icons.history,
-      tr(c, 'Open last book at launch'),
-      role: 2,
-    ),
-    _islandToggle(
-      c,
-      s,
-      'whitePage',
-      Icons.light_mode_outlined,
-      tr(c, 'White reading pages'),
-      role: 2,
-    ),
-    _islandToggle(
-      c,
-      s,
-      'night',
-      Icons.nightlight_outlined,
-      tr(c, 'Warm night colors'),
-      role: 2,
-    ),
-    _islandToggle(
-      c,
-      s,
-      'rtl',
-      Icons.menu_book,
-      tr(c, 'Read manga right to left'),
-      role: 2,
-    ),
-    _islandToggle(
-      c,
-      s,
-      'stylus',
-      Icons.draw_outlined,
-      tr(c, 'Draw with stylus only'),
-      role: 2,
-    ),
-  ], role: 2),
   _Island(tr(c, 'App'), [
     _islandLink(
       c,

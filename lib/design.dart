@@ -230,11 +230,14 @@ class _SystemBars extends StatelessWidget {
     final icons = background == Brightness.dark
         ? Brightness.light
         : Brightness.dark;
-    final bottom = immersive ? 0.0 : MediaQuery.paddingOf(context).bottom;
+    final bottom = immersive || MediaQuery.viewInsetsOf(context).bottom > 0
+        ? 0.0
+        : MediaQuery.paddingOf(context).bottom;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       key: const ValueKey('system-bars'),
       value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
+        systemStatusBarContrastEnforced: false,
         statusBarBrightness: background,
         statusBarIconBrightness: icons,
         systemNavigationBarColor: Colors.transparent,

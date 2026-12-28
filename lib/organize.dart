@@ -232,57 +232,6 @@ Future<void> _handoff(
     );
 }
 
-void importSheet(BuildContext context, Session s) => sheet(
-  context,
-  'Add to library',
-  (c) => [
-    group(c, [
-      tile(
-        Icons.upload_file_outlined,
-        tr(c, 'Choose files'),
-        () {
-          Navigator.pop(c);
-          _handoff(context, s, 'files');
-        },
-        info: tr(
-          c,
-          s.prefs.flag('linkFiles')
-              ? 'Reads single files from their original location.'
-              : 'Saves a private copy of each file in the app.',
-        ),
-      ),
-      tile(
-        Icons.create_new_folder_outlined,
-        tr(c, 'Connect a folder'),
-        () {
-          Navigator.pop(c);
-          _handoff(context, s, 'folder');
-        },
-        info: tr(
-          c,
-          s.prefs.flag('copyFolderBooks')
-              ? 'New files will be copied into the app.'
-              : 'Books and audio stay in the selected folder.',
-        ),
-      ),
-      toggle(
-        s,
-        'copyFolderBooks',
-        'Copy new folder books',
-        info: 'Uses extra space. This only affects new folder imports.',
-      ),
-    ]),
-    const SizedBox(height: 12),
-    tile(
-      Icons.folder_copy_outlined,
-      tr(c, 'Manage library'),
-      () => organize(c, s),
-    ),
-  ],
-  listen: s,
-  area: _Area.organize,
-);
-
 Widget _jacketOptions(BuildContext c, Session s) {
   final mode = s.prefs.str('jacketSource', 'folder');
   final help = switch (mode) {
@@ -336,15 +285,42 @@ Widget _jacketOptions(BuildContext c, Session s) {
   );
 }
 
-void organize(BuildContext context, Session s) => _task<void>(
+void importSheet(BuildContext context, Session s) => sheet<void>(
   context,
-  'Manage library',
+  'Add to library',
   (c) {
-    final pins = _Style(_Area.organize, s).pins;
     final folders = s.library
         .rows('folders')
         .where((f) => f['parentId'] == null && f['sourceId'] != null);
     return [
+      _audioRows(c, [
+        _audioAction(
+          c,
+          Icons.upload_file_outlined,
+          tr(c, 'Choose files'),
+          () => _handoff(c, s, 'files'),
+          info: tr(
+            c,
+            s.prefs.flag('linkFiles')
+                ? 'Reads single files from their original location.'
+                : 'Saves a private copy of each file in the app.',
+          ),
+        ),
+        _audioAction(
+          c,
+          Icons.create_new_folder_outlined,
+          tr(c, 'Connect a folder'),
+          () => _handoff(c, s, 'folder'),
+        ),
+        if (s is NativeSession &&
+            _Style(_Area.organize, s).pins.contains(_Pin.imports))
+          _audioAction(
+            c,
+            Icons.folder_copy_outlined,
+            tr(c, 'Imports'),
+            () => _imports(c, s),
+          ),
+      ]),
       eyebrow('Source folders'),
       group(c, [
         for (final f in folders)
@@ -385,12 +361,6 @@ void organize(BuildContext context, Session s) => _task<void>(
               ),
             ],
           ),
-        if (!pins.contains(_Pin.folder))
-          tile(
-            _Pin.folder.icon,
-            tr(c, 'Add folder'),
-            () => _handoff(c, s, 'folder'),
-          ),
         toggle(
           s,
           'copyFolderBooks',
@@ -404,12 +374,62 @@ void organize(BuildContext context, Session s) => _task<void>(
   },
   listen: s,
   area: _Area.organize,
-  footer: (c) => _pinBar(c, _Style(_Area.organize, s), {
-    _Pin.files: () => _handoff(c, s, 'files'),
-    _Pin.folder: () => _handoff(c, s, 'folder'),
-    if (s is NativeSession) _Pin.imports: () => _imports(c, s),
-  }),
 );
+
+// Open the IME after the bottom sheet settles, so Android never resizes
+// the incoming route while it is still sliding up from the navigation bar.
+class _TagNameField extends StatefulWidget {
+  const _TagNameField(this.initial, this.onChanged);
+  final String initial;
+  final ValueChanged<String> onChanged;
+  @override
+  State<_TagNameField> createState() => _TagNameFieldState();
+}
+
+class _TagNameFieldState extends State<_TagNameField> {
+  final node = FocusNode();
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final route = ModalRoute.of(context);
+      final animation = route?.animation;
+      if (animation == null || animation.isCompleted) {
+        node.requestFocus();
+        return;
+      }
+      void settled(AnimationStatus status) {
+        if (status != AnimationStatus.completed &&
+            status != AnimationStatus.dismissed)
+          return;
+        animation.removeStatusListener(settled);
+        if (mounted && route!.isCurrent && status == AnimationStatus.completed)
+          node.requestFocus();
+      }
+
+      animation.addStatusListener(settled);
+    });
+  }
+
+  @override
+  void dispose() {
+    node.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) => TextFormField(
+    focusNode: node,
+    initialValue: widget.initial,
+    onChanged: widget.onChanged,
+    decoration: InputDecoration(
+      labelText: tr(c, 'Tag name'),
+      hintText: tr(c, 'To reread'),
+    ),
+  );
+}
+
 void editTag(
   BuildContext c,
   Session s,
@@ -445,15 +465,7 @@ void editTag(
               ),
             ),
             const SizedBox(height: 12),
-            TextFormField(
-              autofocus: true,
-              initialValue: name,
-              onChanged: (v) => set(() => name = v),
-              decoration: InputDecoration(
-                labelText: tr(c, 'Tag name'),
-                hintText: tr(c, 'To reread'),
-              ),
-            ),
+            _TagNameField(name, (v) => set(() => name = v)),
             eyebrow('Icon'),
             Wrap(
               spacing: 4,
@@ -611,7 +623,7 @@ class _BookActionsState extends State<_BookActions> {
                   shape: held
                       ? MaterialShapes.cookie6Sided
                       : MaterialShapes.cookie12Sided,
-                  squash: .9,
+                  squash: 0,
                 )
               : RoundedRectangleBorder(
                   borderRadius: BorderRadiusDirectional.horizontal(
@@ -734,7 +746,7 @@ class _BookActionsState extends State<_BookActions> {
                 ),
                 Expanded(child: action(1)),
                 if (triple)
-                  SizedBox(width: width * .31 + shift.y, child: action(2)),
+                  SizedBox(width: math.min(h, width / 3), child: action(2)),
               ],
             ),
           ),
@@ -916,16 +928,6 @@ void details(BuildContext context, Session s, Data original) {
     }
 
     final mainTitle = _openLabel(b);
-    Widget remove(BuildContext ctx) => TextButton.icon(
-      style: TextButton.styleFrom(foregroundColor: colors(ctx).error),
-      icon: const Icon(Icons.delete_outline),
-      label: Text(tr(ctx, 'Remove from library')),
-      onPressed: () {
-        if (!full3D) Navigator.pop(ctx);
-        Navigator.pop(c);
-        s.send('remove', id: id);
-      },
-    );
     return [
       if (full3D) BookInspection(s, b, key: ValueKey(id)),
       _feature(
@@ -1062,21 +1064,7 @@ void details(BuildContext context, Session s, Data original) {
             ),
           ),
       ]),
-      if (full3D)
-        remove(c)
-      else
-        TextButton.icon(
-          icon: const Icon(Icons.more_horiz),
-          label: Text(tr(c, 'More actions')),
-          onPressed: () => sheet(
-            c,
-            'More actions',
-            (ctx) => [
-              Text(b.str('title'), style: Theme.of(ctx).textTheme.titleMedium),
-              remove(ctx),
-            ],
-          ),
-        ),
+      _removeTitle(c, s, id),
     ];
   }
 

@@ -62,6 +62,8 @@ public final class MainActivity extends FlutterActivity {
         // Flutter restores its default system UI on resume. Reapply the
         // current mode when returning from the system picker or Home.
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setStatusBarContrastEnforced(false);
+        getWindow().setNavigationBarContrastEnforced(false);
         applyReaderBars();
     }
 
@@ -160,6 +162,10 @@ public final class MainActivity extends FlutterActivity {
         String id=arg(call,"id"),src=arg(call,"src");
         try{
             switch(call.method){
+            case "typingBars":
+                WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView())
+                    .hide(WindowInsetsCompat.Type.statusBars());
+                reply.success(null);return;
             case "readerBars":
                 applyReaderBars();
                 reply.success(null);
@@ -281,6 +287,7 @@ public final class MainActivity extends FlutterActivity {
                         });
                     }
                 });return;
+            case "listeningStats":session.listeningStats(reply);return;
             case "audioPositions":
                 // Use the same checkpoints as ReaderSession.prepare, including notification pauses.
                 reply.success(getSharedPreferences("audio",0).getAll());

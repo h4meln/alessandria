@@ -677,10 +677,10 @@ void readerMenu(BuildContext c, Session s) {
           ),
         ),
     ],
-    tile(Icons.tune, tr(ctx, 'Settings'), () => settings(ctx, s)),
+    _readingPreferences(ctx, s),
   ];
   if (image) {
-    sheet(c, 'Image tools', tools);
+    sheet(c, 'Image tools', tools, listen: s);
   } else {
     _task<void>(c, 'Reading tools', tools, listen: s, overlay: true);
   }

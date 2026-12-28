@@ -1635,6 +1635,7 @@ class _AudioScreenState extends State<AudioScreen> {
                               ],
                             ),
                           ]),
+                          _readingPreferences(ctx, s),
                         ],
                       );
                     },

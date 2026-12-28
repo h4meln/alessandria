@@ -1245,6 +1245,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
   Future<dynamic> dispatch(String op, String? id, dynamic value) async {
     final a = sound, b = current;
     switch (op) {
+      case 'listeningStats':
+        return platform('listeningStats');
       case 'confirm':
         confirms.remove(id)?.complete(value == true);
       case 'external':

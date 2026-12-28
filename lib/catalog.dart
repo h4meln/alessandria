@@ -829,6 +829,11 @@ extension Catalog on NativeSession {
             value > 2)
           return;
         // A catalog label must never seek, erase a checkpoint or affect a paired book.
+        if (value == 2 && b['listeningState'] != 2 && b.number('time') > 0) {
+          b['finishedOn'] = calendarDay(DateTime.now()).millisecondsSinceEpoch;
+        } else if (value != 2) {
+          b.remove('finishedOn');
+        }
         b['listeningState'] = value;
       case 'favorite':
         b!['favorite'] = value;
@@ -915,6 +920,7 @@ extension Catalog on NativeSession {
             ))
           return;
         b.remove('listeningState');
+        b.remove('finishedOn');
         b.remove('displayPosition');
         b.addAll({'page': 0, 'pageOffset': 0, 'time': 0});
         if (sound == b) media('stop');

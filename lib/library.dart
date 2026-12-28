@@ -178,60 +178,7 @@ class _LibraryState extends State<LibraryScreen> {
   Widget _filterRows(BuildContext c, List<String> tags, StateSetter redraw) {
     final order = filters;
     final names = [...order, ...tags];
-    // A personal tag can have the same name as a format.
-    Set<String> selection(int i) => i < order.length ? kinds : selectedTags;
-    final cs = colors(c);
-    final style = ButtonStyle(
-      shape: const WidgetStatePropertyAll(StadiumBorder()),
-      side: WidgetStatePropertyAll(BorderSide(color: cs.outline)),
-      padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-      minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
-      visualDensity: VisualDensity.standard,
-      foregroundColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.selected)
-            ? cs.onSecondaryContainer
-            : cs.onSurface,
-      ),
-      backgroundColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.selected)
-            ? cs.secondaryContainer
-            : cs.surface,
-      ),
-    );
-
-    ButtonSegment<int> segment(int i) {
-      final name = names[i], isTag = i >= order.length;
-      // The check belongs to the drag target too, including on selected formats.
-      final label = Container(
-        constraints: const BoxConstraints(minHeight: 48),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (selection(i).contains(name)) ...[
-              const Icon(Icons.check_rounded, size: 18),
-              const SizedBox(width: 4),
-            ],
-            Flexible(
-              child: Text(
-                isTag ? name : tr(c, name),
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-      );
-      return ButtonSegment(
-        value: i,
-        tooltip: isTag ? name : null,
-        label: isTag
-            ? KeyedSubtree(key: ValueKey(('library-tag', name)), child: label)
-            : _draggableFilter(c, order, i, label),
-      );
-    }
-
+    // Labels and formats may share a name, but keep their selection independent.
     return LayoutBuilder(
       builder: (context, box) {
         final width = MediaQuery.textScalerOf(context).scale(14) * 4.5 + 34;
@@ -239,43 +186,97 @@ class _LibraryState extends State<LibraryScreen> {
         final rows = <Widget>[];
         for (int start = 0; start < names.length;) {
           final left = names.length - start;
-          // Balance the last two rows instead of leaving a single short button.
           final count = left == columns + 1 && columns > 2
               ? columns - 1
               : math.min(columns, left);
-          final indices = List.generate(count, (j) => start + j);
+          final offset = start;
+          final indices = List.generate(count, (j) => offset + j);
           rows.add(
-            SegmentedButton<int>(
-              multiSelectionEnabled: true,
-              emptySelectionAllowed: true,
-              showSelectedIcon: false,
-              style: style,
-              segments: [for (final i in indices) segment(i)],
-              selected: {
+            _connected(
+              c,
+              [
                 for (final i in indices)
-                  if (selection(i).contains(names[i])) i,
+                  (
+                    label: i < order.length ? tr(c, names[i]) : names[i],
+                    icon: null,
+                    tap: () => redraw(() {
+                      if (i < order.length) {
+                        selectKind(names[i]);
+                      } else {
+                        setState(() {
+                          if (!selectedTags.add(names[i]))
+                            selectedTags.remove(names[i]);
+                        });
+                      }
+                    }),
+                    selected: (i < order.length ? kinds : selectedTags)
+                        .contains(names[i]),
+                  ),
+              ],
+              pillSelection: true,
+              wrapButton: (index, button) {
+                final i = offset + index;
+                return i < order.length
+                    ? _draggableFilter(c, order, i, button)
+                    : KeyedSubtree(
+                        key: ValueKey(('library-tag', names[i])),
+                        child: button,
+                      );
               },
-              onSelectionChanged: (values) => redraw(
-                () => setState(() {
-                  for (final i in indices) {
-                    if (values.contains(i)) {
-                      selection(i).add(names[i]);
-                    } else {
-                      selection(i).remove(names[i]);
-                    }
-                  }
-                }),
-              ),
             ),
           );
           start += count;
         }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 8,
+          spacing: 6,
           children: rows,
         );
       },
+    );
+  }
+
+  Widget _refinements(BuildContext c, StateSetter redraw) {
+    final cs = colors(c);
+    return SegmentedButton<String>(
+      multiSelectionEnabled: true,
+      emptySelectionAllowed: true,
+      direction:
+          MediaQuery.textScalerOf(c).scale(14) > 19 ||
+              MediaQuery.sizeOf(c).width < 308
+          ? Axis.vertical
+          : Axis.horizontal,
+      style: ButtonStyle(
+        shape: const WidgetStatePropertyAll(StadiumBorder()),
+        side: WidgetStatePropertyAll(BorderSide(color: cs.outline)),
+        minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+        visualDensity: VisualDensity.standard,
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? cs.onSecondaryContainer
+              : cs.onSurface,
+        ),
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? cs.secondaryContainer
+              : cs.surface,
+        ),
+      ),
+      segments: [
+        for (final name in refinements)
+          ButtonSegment(
+            value: name,
+            label: Text(tr(c, name), textAlign: TextAlign.center),
+          ),
+      ],
+      selected: kinds.intersection(refinements.toSet()),
+      onSelectionChanged: (values) => redraw(
+        () => setState(() {
+          kinds
+            ..removeAll(refinements)
+            ..addAll(values);
+        }),
+      ),
     );
   }
 
@@ -364,15 +365,7 @@ class _LibraryState extends State<LibraryScreen> {
                   style: Theme.of(c).textTheme.bodySmall,
                 ),
               ),
-              _connected(c, [
-                for (final name in refinements)
-                  (
-                    label: tr(c, name),
-                    icon: null,
-                    tap: () => redraw(() => selectKind(name)),
-                    selected: kinds.contains(name),
-                  ),
-              ], pillSelection: true),
+              _refinements(c, redraw),
               const SizedBox(height: 16),
               if (field.isNotEmpty)
                 Align(
@@ -451,14 +444,6 @@ class _LibraryState extends State<LibraryScreen> {
               Scrollable.ensureVisible(section, duration: _motion(c));
           },
         }),
-        const SizedBox(height: 10),
-        group(c, [
-          tile(
-            Icons.settings_outlined,
-            tr(c, 'Manage library'),
-            () => organize(c, s),
-          ),
-        ]),
       ],
     );
   }
@@ -955,7 +940,7 @@ class _LibraryState extends State<LibraryScreen> {
                       c,
                       s,
                       () => setState(() => tab = 0),
-                      reserve: true,
+                      hasMenu: true,
                     ),
                   )
                 : tab != 0
@@ -1033,12 +1018,6 @@ class _LibraryState extends State<LibraryScreen> {
                                       icon: const Icon(Icons.folder_open),
                                       label: Text(
                                         tr(context, 'Connect folder'),
-                                      ),
-                                    ),
-                                    TextButton(
-                                      onPressed: () => organize(context, s),
-                                      child: Text(
-                                        tr(context, 'Manage library'),
                                       ),
                                     ),
                                   ],
@@ -1499,14 +1478,6 @@ class ContinueCard extends StatelessWidget {
       compact: style.compact,
       active: live ? recording : null,
     );
-    final outer = Radius.circular(_corner(context, 21));
-    final join = Radius.circular(_corner(context, 5));
-    RoundedRectangleBorder edge(bool start) => RoundedRectangleBorder(
-      borderRadius: BorderRadiusDirectional.horizontal(
-        start: start ? outer : join,
-        end: start ? join : outer,
-      ),
-    );
     final actions = live
         ? Row(
             children: [
@@ -1570,30 +1541,6 @@ class ContinueCard extends StatelessWidget {
                     ),
                   ),
                 ),
-              const SizedBox(width: 8),
-              _playButton(
-                s,
-                id,
-                playback.flag('paused'),
-                diameter: 52,
-                shape: edge(true),
-              ),
-              const SizedBox(width: 3),
-              SizedBox.square(
-                dimension: 52,
-                child: IconButton.filledTonal(
-                  tooltip: tr(context, 'Stop playback'),
-                  style: IconButton.styleFrom(
-                    padding: EdgeInsets.zero,
-                    iconSize: 29,
-                    shape: edge(false),
-                    backgroundColor: colors(context).surface,
-                    foregroundColor: colors(context).primary,
-                  ),
-                  icon: const Icon(Icons.stop_rounded),
-                  onPressed: () => _stopListening(context, s, id),
-                ),
-              ),
             ],
           )
         : paired ??
@@ -1626,7 +1573,7 @@ class ContinueCard extends StatelessWidget {
                   _Pin.read: audio && b['link'] != null
                       ? Icons.menu_book_outlined
                       : _formatIcon(b),
-                  if (audio) _Pin.listen: Icons.play_arrow_rounded,
+                  if (audio) _Pin.listen: Icons.headphones_rounded,
                 },
                 primary: true,
                 fallback: _Pin.read,

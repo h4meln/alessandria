@@ -337,6 +337,7 @@ Widget _connected(
   items, {
   bool primaryFirst = false,
   bool pillSelection = false,
+  Widget Function(int, Widget)? wrapButton,
 }) => LayoutBuilder(
   builder: (context, box) {
     final gap = pillSelection ? 3.0 : 2.0;
@@ -369,7 +370,8 @@ Widget _connected(
           primary = primaryFirst && i == 0;
       final shape = WidgetStateProperty.resolveWith<OutlinedBorder>((states) {
         final pressed = states.contains(WidgetState.pressed);
-        if (pillSelection && selected && !pressed) return const StadiumBorder();
+        if (pillSelection && (items.length == 1 || selected) && !pressed)
+          return const StadiumBorder();
         final inner = Radius.circular(_corner(c, pressed ? 12 : 6)),
             outer = pillSelection && !pressed
                 ? const Radius.circular(24)
@@ -415,7 +417,7 @@ Widget _connected(
               : colors(c).onSurface,
         ),
       );
-      return Semantics(
+      final button = Semantics(
         selected: selected,
         child: FilledButton.tonal(
           style: style,
@@ -450,6 +452,7 @@ Widget _connected(
                 ),
         ),
       );
+      return wrapButton?.call(i, button) ?? button;
     }
 
     if (stacked)
@@ -620,6 +623,11 @@ class _NavigationCardState extends State<_NavigationCard> {
       _ => (scheme.surfaceContainer, scheme.onSurface, scheme.primary),
     };
     final detail = widget.role == null ? scheme.onSurfaceVariant : foreground;
+    final countInk = switch (widget.role) {
+      2 => scheme.onTertiary,
+      3 => scheme.onSecondary,
+      _ => scheme.onPrimary,
+    };
     final external =
         label == 'Source code' || label == 'Contact' || label == 'User guide';
     return AnimatedScale(
@@ -676,13 +684,57 @@ class _NavigationCardState extends State<_NavigationCard> {
                           _iconSeal(c, icon, role: role)
                         else
                           _badge(c, icon),
-                        const Spacer(),
-                        Icon(
-                          external
-                              ? Icons.open_in_new_rounded
-                              : Icons.chevron_right_rounded,
-                          size: 19,
-                          color: detail,
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: widget.role != null && summary != null
+                                ? Material(
+                                    key: ValueKey(('browse-count', label)),
+                                    color: strong,
+                                    shape: const StadiumBorder(),
+                                    child: Padding(
+                                      padding:
+                                          const EdgeInsetsDirectional.fromSTEB(
+                                            11,
+                                            5,
+                                            6,
+                                            5,
+                                          ),
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              summary,
+                                              style: type.titleMediumEmphasized
+                                                  ?.copyWith(
+                                                    color: countInk,
+                                                    fontWeight: FontWeight.w700,
+                                                    fontFeatures: const [
+                                                      ui.FontFeature.tabularFigures(),
+                                                    ],
+                                                  ),
+                                            ),
+                                            Icon(
+                                              Icons.chevron_right_rounded,
+                                              size: 17,
+                                              color: countInk,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                : Icon(
+                                    external
+                                        ? Icons.open_in_new_rounded
+                                        : Icons.chevron_right_rounded,
+                                    size: 19,
+                                    color: detail,
+                                  ),
+                          ),
                         ),
                       ],
                     ),
@@ -700,15 +752,13 @@ class _NavigationCardState extends State<_NavigationCard> {
                                   : 24,
                             ).copyWith(color: foreground, height: 1.1),
                     ),
-                    if (summary != null && summary.isNotEmpty) ...[
+                    if (widget.role == null &&
+                        summary != null &&
+                        summary.isNotEmpty) ...[
                       const SizedBox(height: 2),
                       Text(
                         tr(c, summary),
-                        style:
-                            (widget.role == null
-                                    ? type.bodySmall
-                                    : type.titleSmallEmphasized)
-                                ?.copyWith(color: detail),
+                        style: type.bodySmall?.copyWith(color: detail),
                       ),
                     ],
                   ],

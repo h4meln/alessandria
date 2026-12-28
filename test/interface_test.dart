@@ -103,7 +103,7 @@ void main() {
   bool isSelected(WidgetTester t, Finder label) => t
       .widget<Semantics>(
         find
-            .ancestor(
+            .descendant(
               of: label,
               matching: find.byWidgetPredicate(
                 (w) => w is Semantics && w.properties.selected != null,
@@ -492,16 +492,11 @@ void main() {
           formatButton(name),
         tagFilter('verse'),
       ]) {
-        final group = t.widget<SegmentedButton<int>>(
-          find.ancestor(
-            of: target,
-            matching: find.byType(SegmentedButton<int>),
-          ),
+        final filled = t.widget<FilledButton>(
+          find.descendant(of: target, matching: find.byType(FilledButton)),
         );
-        expect(group.multiSelectionEnabled, isTrue);
-        expect(group.emptySelectionAllowed, isTrue);
-        expect(group.style!.shape!.resolve({}), isA<StadiumBorder>());
-        expect(group.style!.side!.resolve({})!.width, 1);
+        if (isSelected(t, target))
+          expect(filled.style!.shape!.resolve({}), isA<StadiumBorder>());
         expect(
           find.descendant(
             of: target,
@@ -514,34 +509,22 @@ void main() {
       await t.tap(formatButton('Audio'));
       await t.pumpAndSettle();
       expect(selected(t, 'Audio'), isTrue);
-      Finder button(String name) => find.widgetWithText(FilledButton, name);
-      final favorites = button('Favorites'), recent = button('Recent');
-      final gap = t.getTopLeft(recent).dx - t.getTopRight(favorites).dx;
-      expect(gap, inInclusiveRange(2, 4));
-      for (final target in [favorites, recent]) {
-        final style = t.widget<FilledButton>(target).style!;
-        final corners = (style.shape!.resolve({}) as RoundedRectangleBorder)
-            .borderRadius
-            .resolve(TextDirection.ltr);
-        expect(corners.topLeft.x > corners.topRight.x, target == favorites);
-        expect(isSelected(t, target), isFalse);
-        await t.tap(target);
+      final controls = find.byType(SegmentedButton<String>);
+      final pair = t.widget<SegmentedButton<String>>(controls);
+      expect(pair.multiSelectionEnabled, isTrue);
+      expect(pair.style!.shape!.resolve({}), isA<StadiumBorder>());
+      expect(pair.style!.side!.resolve({})!.width, 1);
+      expect(find.text('Manage library'), findsNothing);
+      for (final name in ['Favorites', 'Recent']) {
+        await t.ensureVisible(find.text(name));
+        await t.pumpAndSettle();
+        await t.tap(find.text(name));
         await t.pumpAndSettle();
       }
-      for (final target in [favorites, recent]) {
-        expect(isSelected(t, target), isTrue);
-        expect(
-          t.widget<FilledButton>(target).style!.shape!.resolve({}),
-          isA<StadiumBorder>(),
-        );
-        expect(
-          find.descendant(
-            of: target,
-            matching: find.byIcon(Icons.check_rounded),
-          ),
-          findsOneWidget,
-        );
-      }
+      expect(t.widget<SegmentedButton<String>>(controls).selected, {
+        'Favorites',
+        'Recent',
+      });
       expect(selected(t, 'Books'), isTrue);
     },
   );
@@ -565,7 +548,7 @@ void main() {
       expect(find.text('Show in library'), findsOneWidget);
       expect(selected(t, 'Books'), isTrue);
       await closeFilters(t);
-      organize(t.element(find.byType(LibraryScreen)), s);
+      importSheet(t.element(find.byType(LibraryScreen)), s);
       await t.pumpAndSettle();
       expect(find.text('Create tag'), findsNothing);
       expect(find.text('verse'), findsNothing);
@@ -910,7 +893,7 @@ void main() {
     'the cover switch is present even before scanning and is off by default',
     (t) async {
       await load(t);
-      organize(t.element(find.byType(LibraryScreen)), s);
+      importSheet(t.element(find.byType(LibraryScreen)), s);
       await t.pumpAndSettle();
       final toggle = find.widgetWithText(
         SwitchListTile,
@@ -976,14 +959,17 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Linked audiobook'), findsOneWidget);
     expect(find.text('Recording'), findsWidgets);
-    final more = find.widgetWithText(TextButton, 'More actions');
-    await t.ensureVisible(more);
-    await t.tap(more);
-    await t.pumpAndSettle();
-    final remove = find.widgetWithText(TextButton, 'Remove from library');
+    expect(find.text('More actions'), findsNothing);
+    final remove = find.text('Remove from library');
     expect(
-      t.widget<TextButton>(remove).style!.foregroundColor!.resolve({}),
+      t.widget<Text>(remove).style!.color,
       Theme.of(t.element(remove)).colorScheme.error,
+    );
+    expect(
+      find.byKey(
+        const ValueKey(('audio-action', Icons.delete_outline_rounded)),
+      ),
+      findsOneWidget,
     );
   });
   test('system palette follows Android tones independently of brightness', () {
@@ -1027,11 +1013,7 @@ void main() {
     await t.pumpAndSettle();
     await t.pageBack();
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Open last book at launch'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Open last book at launch'));
-    await t.pumpAndSettle();
-    expect(sent.last['value'], {'resume': true});
+    expect(find.text('Open last book at launch'), findsNothing);
   });
   testWidgets(
     'Italian customization, OLED contrast and per-device controls survive navigation',
@@ -1171,37 +1153,37 @@ void main() {
     await t.pumpAndSettle();
     expect(sent.last['value'], 'sans');
   });
-  testWidgets('the resume card supports reduced motion without delaying play', (
-    t,
-  ) async {
-    reducedMotion(t);
-    await load(t);
-    await event('audio', {
-      'id': 'a',
-      'paused': true,
-      'duration': 165,
-      'time': 5,
-    });
-    await t.pumpAndSettle();
-    final mini = find.descendant(
-      of: find.byType(ContinueCard),
-      matching: find.byTooltip('Play'),
-    );
-    final glyph = find.descendant(
-      of: mini,
-      matching: find.byType(AnimatedIcon),
-    );
-    // The full icon box must fit. A clipped animated icon paints off center.
-    final box = t.getRect(glyph);
-    expect(box.height, closeTo(52 * .51, .01));
-    expect(box.width, closeTo(box.height, .01));
-    expect(box.center.dy, closeTo(t.getCenter(mini).dy, .01));
-    expect(box.center.dx, closeTo(t.getCenter(mini).dx, 1.2));
-    await t.tap(mini);
-    await t.pump();
-    expect(sent.last['value'], 'toggle');
-    expect(find.byType(LoadingIndicator), findsNothing);
-  });
+  testWidgets(
+    'the resume card opens audio without transport buttons in reduced motion',
+    (t) async {
+      reducedMotion(t);
+      await load(t);
+      await event('audio', {
+        'id': 'a',
+        'paused': true,
+        'duration': 165,
+        'time': 5,
+      });
+      await t.pumpAndSettle();
+      final mini = find.descendant(
+        of: find.byType(ContinueCard),
+        matching: find.byTooltip('Play'),
+      );
+      expect(mini, findsNothing);
+      final listen = find.byKey(const ValueKey('pin-library-listen'));
+      expect(
+        find.descendant(
+          of: listen,
+          matching: find.byIcon(Icons.headphones_rounded),
+        ),
+        findsOneWidget,
+      );
+      await t.tap(listen);
+      await t.pump();
+      expect(sent.last['op'], 'player');
+      expect(find.byType(LoadingIndicator), findsNothing);
+    },
+  );
   testWidgets('only the transcript keeps the inline toolbar above the track', (
     t,
   ) async {
@@ -1288,6 +1270,12 @@ void main() {
     await t.pumpAndSettle();
     await useMainMenu(t, 'activity');
     await t.pumpAndSettle();
+    expect(find.text('Week'), findsOneWidget);
+    await t.scrollUntilVisible(
+      find.text('Reading history'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Reading history'), findsOneWidget);
   });
   testWidgets(
@@ -1704,12 +1692,12 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    organize(c, s);
+    importSheet(c, s);
     await t.pumpAndSettle();
     await tap(find.byTooltip('Remove folder'));
     expect(find.textContaining('Books/Stories'), findsWidgets);
     await tap(find.text('Cancel').last);
-    await tap(find.text('Add folder'));
+    await tap(find.text('Connect a folder'));
     expect(find.text('Choose folder'), findsOneWidget);
     await back();
     await back();

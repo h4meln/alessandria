@@ -112,6 +112,7 @@ class _LibraryMenu extends StatelessWidget {
     final anchor = box.localToGlobal(Offset.zero) & box.size;
     FocusScope.of(c).unfocus();
     final actions = _LibraryAction.values.where((v) => v != current).toList();
+    Future<dynamic>? dismissed;
     final choice = await showGeneralDialog<_LibraryAction>(
       context: c,
       barrierDismissible: true,
@@ -123,6 +124,7 @@ class _LibraryMenu extends StatelessWidget {
         child: child,
       ),
       pageBuilder: (ctx, animation, _) {
+        dismissed = ModalRoute.of(ctx)?.completed;
         final size = MediaQuery.sizeOf(ctx);
         final inset = MediaQuery.paddingOf(ctx);
         final cs = colors(ctx);
@@ -258,6 +260,8 @@ class _LibraryMenu extends StatelessWidget {
         );
       },
     );
+    // Search requests keyboard focus. Let the outgoing menu detach first.
+    if (choice == _LibraryAction.search) await dismissed;
     if (c.mounted && choice != null) onSelect(choice);
   }
 

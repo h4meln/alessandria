@@ -9,7 +9,6 @@ enum _Pin {
   authors('Authors', Icons.person_outline),
   series('Series', Icons.collections_bookmark_outlined),
   tags('Tags', Icons.sell_outlined),
-  files('Add files', Icons.note_add_outlined),
   folder('Connect a folder', Icons.create_new_folder_outlined),
   imports('Imports', Icons.folder_copy_outlined),
   highlights('Highlights', Icons.border_color_outlined),
@@ -28,7 +27,6 @@ enum _Pin {
   transcript('Transcript', Icons.subtitles_outlined),
   themes('Themes', Icons.palette_outlined),
   storage('Storage', Icons.storage_outlined),
-  font('Font', Icons.font_download_outlined),
   language('Language', Icons.language),
   checkpoints('Checkpoints', Icons.graphic_eq_rounded),
   formats('Formats', Icons.filter_alt_outlined),
@@ -56,8 +54,7 @@ enum _Area {
     _Pin.series,
     _Pin.tags,
   ], count: 0),
-  organize('Manage library', 'Library tools', Icons.folder_copy_outlined, [
-    _Pin.files,
+  organize('Add to library', 'Library tools', Icons.folder_copy_outlined, [
     _Pin.folder,
     _Pin.imports,
   ]),
@@ -98,7 +95,6 @@ enum _Area {
   settings('Settings', 'Settings shortcuts', Icons.settings_outlined, [
     _Pin.themes,
     _Pin.storage,
-    _Pin.font,
     _Pin.language,
   ]),
   storage('Data and storage', 'Data shortcuts', Icons.storage_outlined, [

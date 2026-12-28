@@ -23,6 +23,29 @@ final class ReaderSession {
     volatile String playbackTitle="";
     volatile float speed=1;
     private volatile boolean running;
+    private final ListeningStore history;
+    private final ListeningMeter meter;
+
+    void listeningStats(io.flutter.plugin.common.MethodChannel.Result result) {
+        worker.post(() -> {
+            meter.checkpoint();
+            history.read(result);
+        });
+    }
+
+    private void beginListening() {
+        if (!running || seeking) return;
+        long now = System.currentTimeMillis();
+        meter.start(id, playbackPosition, now, android.os.SystemClock.elapsedRealtime(),
+            java.util.TimeZone.getDefault().getOffset(now));
+    }
+
+    private void endListening(boolean finished) {
+        long tick = android.os.SystemClock.elapsedRealtime();
+        if (!seeking) meter.sample(playbackPosition, tick, speed);
+        meter.stop(tick, finished);
+    }
+
     private MediaPlayer player;
     private String id="";
     private boolean ready, wantPlay, retained, seeking;
@@ -30,7 +53,10 @@ final class ReaderSession {
     private final Runnable tick=new Runnable(){
         public void run(){
             if(!ready || !running)return;
-            if(!seeking) playbackPosition=player.getCurrentPosition();
+            if(!seeking) {
+                playbackPosition=player.getCurrentPosition();
+                meter.sample(playbackPosition, android.os.SystemClock.elapsedRealtime(), speed);
+            }
             if(Math.abs(playbackPosition-lastSaved)>3000)save();
             signal();
             worker.postDelayed(this,owner==null?1000:160);
@@ -38,6 +64,8 @@ final class ReaderSession {
     };
     private ReaderSession(Context app){
         this.app=app;
+        history = new ListeningStore(app);
+        meter = new ListeningMeter(history);
         HandlerThread thread=new HandlerThread("audiobook-clock",android.os.Process.THREAD_PRIORITY_DISPLAY);
         thread.start();
         worker=new Handler(thread.getLooper());
@@ -81,6 +109,7 @@ final class ReaderSession {
         });
     }
     private void release(){
+        endListening(false);
         save();
         worker.removeCallbacks(tick);
         if(player!=null)player.release();
@@ -156,11 +185,11 @@ final class ReaderSession {
                     if(positionToSeek>=0){
                         long next=positionToSeek;positionToSeek=-1;seek(next);return;
                     }
-                    playbackPosition=mp.getCurrentPosition();save();notifyPlayer();
+                    playbackPosition=mp.getCurrentPosition();beginListening();save();notifyPlayer();
                 });
                 p.setOnCompletionListener(mp->{
                     if(mp!=player || seeking)return;
-                    running=wantPlay=false;playbackPosition=playbackDuration;save();notifyPlayer();
+                    running=wantPlay=false;playbackPosition=playbackDuration;endListening(true);save();notifyPlayer();
                 });
                 setPlaybackSource(p, uri);
                 p.prepareAsync();
@@ -169,6 +198,7 @@ final class ReaderSession {
         });
     }
     private void seek(long value){
+        if (running && !seeking) endListening(false);
         playbackPosition=Math.max(0,ready?Math.min(value,playbackDuration):value);
         if(!ready)return;
         if(seeking){positionToSeek=playbackPosition;return;}
@@ -182,6 +212,7 @@ final class ReaderSession {
         player.start();
         if(speed!=1)player.setPlaybackParams(player.getPlaybackParams().setSpeed(speed));
         running=true;
+        beginListening();
         worker.removeCallbacks(tick);worker.post(tick);
     }
     void playbackCommand(String command,long value){command(command,value,0);}
@@ -195,6 +226,7 @@ final class ReaderSession {
                     case "pause":
                         wantPlay=false;
                         if(ready && running){player.pause();if(!seeking)playbackPosition=player.getCurrentPosition();}
+                        endListening(false);
                         running=false;save();break;
                     case "seek":seek(value);break;
                     case "cue":
@@ -202,6 +234,7 @@ final class ReaderSession {
                         // passage while the requested word is being located.
                         wantPlay=false;
                         if(ready && running)player.pause();
+                        endListening(false);
                         running=false;
                         seek(value);
                         break;
@@ -215,6 +248,7 @@ final class ReaderSession {
                     case "back":seek(playbackPosition-15000);break;
                     case "forward":seek(playbackPosition+15000);break;
                     case "speed":
+                        if (running && !seeking) meter.sample(player.getCurrentPosition(), android.os.SystemClock.elapsedRealtime(), speed);
                         speed=Math.min(2f,Math.max(.5f,value/1000f));
                         if(running)player.setPlaybackParams(player.getPlaybackParams().setSpeed(speed));break;
                     case "stop":release();signal();return;

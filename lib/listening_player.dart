@@ -912,7 +912,7 @@ Widget _listeningNow(BuildContext c, Session s, Data b, Data a) {
                     ),
                   ),
                   const SizedBox(width: 16),
-                  _audioPlay(s, b, diameter: 70),
+                  const _AudioActionIcon(Icons.headphones_rounded),
                 ],
               ),
             ],
@@ -1410,7 +1410,33 @@ class _AudioActionIcon extends StatelessWidget {
         ? cs.onSurface
         : cs.onSecondaryContainer;
     final (shape, bg, fg) = switch (icon) {
+      Icons.text_fields ||
       Icons.edit_outlined => (MaterialShapes.pentagon, secondary, onSecondary),
+      Icons.wb_sunny_outlined => (
+        MaterialShapes.sunny,
+        cs.tertiaryContainer,
+        cs.onTertiaryContainer,
+      ),
+      Icons.light_mode_outlined => (
+        MaterialShapes.cookie12Sided,
+        secondary,
+        onSecondary,
+      ),
+      Icons.nightlight_outlined => (
+        MaterialShapes.clover4Leaf,
+        cs.primaryContainer,
+        cs.onPrimaryContainer,
+      ),
+      Icons.menu_book || Icons.create_new_folder_outlined => (
+        MaterialShapes.flower,
+        cs.tertiaryContainer,
+        cs.onTertiaryContainer,
+      ),
+      Icons.draw_outlined || Icons.headphones_rounded => (
+        MaterialShapes.softBurst,
+        cs.primaryContainer,
+        cs.onPrimaryContainer,
+      ),
       Icons.image_outlined => (
         MaterialShapes.cookie4Sided,
         cs.primaryContainer,
@@ -1516,6 +1542,21 @@ Widget _audioAction(
     onTap: fn,
   );
 }
+
+Widget _removeTitle(BuildContext c, Session s, String id) => Padding(
+  padding: const EdgeInsets.only(top: 12),
+  child: _audioRows(c, [
+    _audioAction(
+      c,
+      Icons.delete_outline_rounded,
+      tr(c, 'Remove from library'),
+      () {
+        Navigator.pop(c);
+        s.send('remove', id: id);
+      },
+    ),
+  ]),
+);
 
 void _audioDetails(BuildContext c, Session s, Data original) {
   final id = original.str('id');
@@ -1633,18 +1674,7 @@ void _audioDetails(BuildContext c, Session s, Data original) {
               ),
             ),
           ]),
-          const SizedBox(height: 12),
-          _audioRows(ctx, [
-            _audioAction(
-              ctx,
-              Icons.delete_outline_rounded,
-              tr(ctx, 'Remove from library'),
-              () {
-                Navigator.pop(ctx);
-                s.send('remove', id: id);
-              },
-            ),
-          ]),
+          _removeTitle(ctx, s, id),
         ],
       );
     },

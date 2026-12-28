@@ -185,7 +185,6 @@ List<Widget> _settingsActions(BuildContext c, Session s) {
   final actions = <_Pin, VoidCallback>{
     _Pin.themes: () => themes(c, s),
     _Pin.storage: () => _data(c, s),
-    _Pin.font: () => _font(c, s),
     _Pin.language: () => languages(c, s),
   };
   return [
@@ -221,13 +220,9 @@ Widget _settingsScroll(
   BuildContext c,
   Session s,
   VoidCallback back, {
-  bool reserve = false,
+  bool hasMenu = false,
 }) {
-  // Only a wide side margin can keep the floating menu clear of every
-  // switch and preset. The height of the islands varies with the locale.
-  const contentWidth = 620.0, menuSpace = 80.0;
-  final reserveMenu =
-      reserve && MediaQuery.sizeOf(c).width < contentWidth + 2 * menuSpace;
+  const contentWidth = 620.0;
   final actions = _settingsActions(c, s);
   final cs = colors(c);
   return DecoratedBox(
@@ -245,79 +240,76 @@ Widget _settingsScroll(
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: contentWidth),
-          child: Padding(
-            padding: EdgeInsets.only(bottom: reserveMenu ? menuSpace : 0),
-            child: CustomScrollView(
-              key: const PageStorageKey('alessandria-settings'),
-              slivers: [
-                SliverAppBar(
-                  systemOverlayStyle:
-                      (cs.brightness == Brightness.light
-                              ? SystemUiOverlayStyle.dark
-                              : SystemUiOverlayStyle.light)
-                          .copyWith(statusBarColor: Colors.transparent),
-                  leading: BackButton(onPressed: back),
-                  actions: actions,
-                  backgroundColor: Colors.transparent,
-                  scrolledUnderElevation: 0,
-                  expandedHeight: 118,
-                  pinned: true,
-                  flexibleSpace: LayoutBuilder(
-                    builder: (c, b) {
-                      final open =
-                          b.maxHeight > MediaQuery.paddingOf(c).top + 74;
-                      return ColoredBox(
-                        color: open ? Colors.transparent : cs.surface,
-                        child: SafeArea(
-                          bottom: false,
-                          child: Align(
-                            alignment: AlignmentDirectional.bottomStart,
-                            child: Padding(
-                              padding: EdgeInsetsDirectional.fromSTEB(
-                                open ? 16 : 56,
-                                0,
-                                open ? 16 : 8.0 + 48 * (actions.length - 1),
-                                open ? 8 : 12,
-                              ),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  tr(c, 'Settings'),
-                                  style: displayType(c, open ? 39 : 28),
-                                ),
+          child: CustomScrollView(
+            key: const PageStorageKey('alessandria-settings'),
+            slivers: [
+              SliverAppBar(
+                systemOverlayStyle:
+                    (cs.brightness == Brightness.light
+                            ? SystemUiOverlayStyle.dark
+                            : SystemUiOverlayStyle.light)
+                        .copyWith(statusBarColor: Colors.transparent),
+                leading: BackButton(onPressed: back),
+                actions: actions,
+                backgroundColor: Colors.transparent,
+                scrolledUnderElevation: 0,
+                expandedHeight: 118,
+                pinned: true,
+                flexibleSpace: LayoutBuilder(
+                  builder: (c, b) {
+                    final open = b.maxHeight > MediaQuery.paddingOf(c).top + 74;
+                    return ColoredBox(
+                      color: open ? Colors.transparent : cs.surface,
+                      child: SafeArea(
+                        bottom: false,
+                        child: Align(
+                          alignment: AlignmentDirectional.bottomStart,
+                          child: Padding(
+                            padding: EdgeInsetsDirectional.fromSTEB(
+                              open ? 16 : 56,
+                              0,
+                              open ? 16 : 8.0 + 48 * (actions.length - 1),
+                              open ? 8 : 12,
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                tr(c, 'Settings'),
+                                style: displayType(c, open ? 39 : 28),
                               ),
                             ),
                           ),
                         ),
-                      );
-                    },
-                  ),
+                      ),
+                    );
+                  },
                 ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 20),
-                          child: Text(
-                            _it(
-                              c,
-                              'Personalizza Alessandria',
-                              'Make Alessandria yours',
-                            ),
-                            style: Theme.of(c).textTheme.titleMedium
-                                ?.copyWith(color: cs.onSurfaceVariant),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  // Leave room after the last row, without clipping the scroll viewport.
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, hasMenu ? 96 : 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: Text(
+                          _it(
+                            c,
+                            'Personalizza Alessandria',
+                            'Make Alessandria yours',
                           ),
+                          style: Theme.of(c).textTheme.titleMedium
+                              ?.copyWith(color: cs.onSurfaceVariant),
                         ),
-                        ..._settingsContent(c, s),
-                      ],
-                    ),
+                      ),
+                      ..._settingsContent(c, s),
+                    ],
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -997,13 +989,6 @@ void _data(BuildContext context, Session s) => _page(
             'Link individual files',
             info: 'Read single files from their original location. Archives and image sets are copied.',
           ),
-          _row(
-            c,
-            s,
-            Icons.folder_copy_outlined,
-            'Manage library',
-            () => organize(c, s),
-          ),
         ]),
       ], role: 1),
       _Island(_it(c, 'Ascolto e testo', 'Listening and text'), [
@@ -1297,6 +1282,7 @@ List<Widget> _activityContent(
 }) {
   final history = s.recent;
   return [
+    _ListeningActivity(s),
     if (s.jobs.value.isNotEmpty) eyebrow('Background jobs'),
     ValueListenableBuilder(
       valueListenable: s.jobs,

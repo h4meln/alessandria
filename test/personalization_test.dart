@@ -147,60 +147,44 @@ void main() {
       }
     },
   );
-  testWidgets(
-    'keep screen on and cover choices apply immediately without navigating',
-    (t) async {
-      final s = await loadStyle(t);
-      await useMainMenu(t, 'settings');
-      for (final v in [true, false]) {
-        await tapStyle(t, find.text('Keep screen on'));
-        expect(s.prefs.flag('keepScreenOn'), v);
-      }
-      await useMainMenu(t, 'library');
-      organize(t.element(find.byType(LibraryScreen)), s);
-      await t.pumpAndSettle();
-      for (final (name, mode) in [
-        ('Book file', 'book'),
-        ('Illustrated', 'illustrated'),
-        ('Folder', 'folder'),
-      ]) {
-        await tapStyle(t, find.text(name));
-        expect(s.prefs['jacketSource'], mode);
-      }
-      expect(
-        s.events.where(
-          (v) =>
-              ['remove', 'seek', 'open', 'forget', 'changeCover'].contains(v),
-        ),
-        isEmpty,
-      );
-    },
-  );
-  testWidgets(
-    'one resume card handles playback and cannot stop a later title',
-    (t) async {
-      final s = await loadStyle(t);
-      expect(find.byType(ContinueCard), findsOneWidget);
-      s.audio.value = {'id': 'a', 'time': 2, 'duration': 170, 'paused': true};
-      await t.pumpAndSettle();
-      expect(find.byType(ContinueCard), findsOneWidget);
-      expect(key('expand-recording'), findsOneWidget);
-      expect(find.byTooltip('Play'), findsOneWidget);
-      await tapStyle(t, find.byTooltip('Stop playback'));
-      s.audio.value = {
-        'id': 'other',
-        'time': 5,
-        'duration': 100,
-        'paused': true,
-      };
-      await t.pumpAndSettle();
-      await tapStyle(t, find.text('Stop playback'));
-      expect(s.events, isNot(contains('media')));
-      s.audio.value = {};
-      await t.pumpAndSettle();
-      expect(find.byType(ContinueCard), findsOneWidget);
-    },
-  );
+  testWidgets('cover choices apply directly from Add', (t) async {
+    final s = await loadStyle(t);
+    await useMainMenu(t, 'add');
+    expect(find.text('Source folders'), findsOneWidget);
+    expect(find.text('Book covers'), findsOneWidget);
+    expect(find.text('Add files'), findsNothing);
+    for (final (name, mode) in [
+      ('Book file', 'book'),
+      ('Illustrated', 'illustrated'),
+      ('Folder', 'folder'),
+    ]) {
+      await tapStyle(t, find.text(name));
+      expect(s.prefs['jacketSource'], mode);
+    }
+    expect(
+      s.events.where(
+        (v) => ['remove', 'seek', 'open', 'forget', 'changeCover'].contains(v),
+      ),
+      isEmpty,
+    );
+  });
+  testWidgets('one resume card opens the player without transport buttons', (
+    t,
+  ) async {
+    final s = await loadStyle(t);
+    expect(find.byType(ContinueCard), findsOneWidget);
+    s.audio.value = {'id': 'a', 'time': 2, 'duration': 170, 'paused': true};
+    await t.pumpAndSettle();
+    expect(find.byType(ContinueCard), findsOneWidget);
+    expect(key('expand-recording'), findsOneWidget);
+    expect(find.byTooltip('Play'), findsNothing);
+    expect(find.byTooltip('Stop playback'), findsNothing);
+    expect(find.byIcon(Icons.headphones_rounded), findsWidgets);
+    expect(s.events, isNot(contains('media')));
+    s.audio.value = {};
+    await t.pumpAndSettle();
+    expect(find.byType(ContinueCard), findsOneWidget);
+  });
   testWidgets(
     'book commands respond to a press and cancel without opening the title',
     (t) async {
@@ -716,13 +700,13 @@ void main() {
       for (final pair in const [
         ('Library', 'read'),
         ('Browse', 'series'),
-        ('Manage library', 'folder'),
+        ('Add to library', 'folder'),
         ('Details', 'notes'),
         ('EPUB reader', 'draw'),
         ('Image reader', 'fit'),
         ('Drawing', 'eraser'),
         ('Audiobook', 'fine'),
-        ('Settings', 'font'),
+        ('Settings', 'language'),
         ('Data and storage', 'device'),
         ('About', 'privacy'),
       ]) {
@@ -850,6 +834,10 @@ void main() {
     expect(find.byTooltip('Playback speed'), findsOneWidget);
     await tapStyle(t, find.byTooltip('Reading tools'));
     expect(find.text('Find in book'), findsOneWidget);
+    expect(find.text('Settings'), findsNothing);
+    expect(find.text('Reading and comics'), findsOneWidget);
+    expect(find.text('Open last book at launch'), findsOneWidget);
+    expect(find.text('Draw with stylus only'), findsOneWidget);
     await tapStyle(t, find.text('Annotate'));
     expect(t.getTopLeft(key('tool-eraser')).dx, greaterThan(250));
     expect(
@@ -942,6 +930,10 @@ void main() {
             matching: find.byType(Card),
           );
           expect(t.widget<Card>(card).color, background);
+          final counter = t.widget<Material>(
+            find.byKey(ValueKey(('browse-count', label))),
+          );
+          expect(counter.shape, isA<StadiumBorder>());
           final landscape = find.descendant(
             of: card,
             matching: key('browse-landscape'),
@@ -1006,13 +998,13 @@ void main() {
       expect(key('pin-browse-folders'), findsNothing);
       expect(find.text('Folders'), findsNothing);
       expect(key('pin-browse-series'), findsOneWidget);
-      await tapStyle(t, find.text('Manage library'));
+      expect(find.text('Manage library'), findsNothing);
+      await back();
+      await useMainMenu(t, 'add');
       expect(find.text('Create tag'), findsNothing);
-      expect(key('pin-organize-tag'), findsNothing);
-      await tapStyle(t, key('pin-organize-files'));
-      expect(find.text('Choose files'), findsWidgets);
-      await back();
-      await back();
+      expect(key('pin-organize-files'), findsNothing);
+      expect(find.text('Choose files'), findsOneWidget);
+      expect(find.text('Source folders'), findsOneWidget);
       await back();
       await useMainMenu(t, 'settings');
       await tapStyle(t, key('pin-settings-storage'));

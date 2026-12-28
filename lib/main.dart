@@ -20,6 +20,7 @@ import 'package:path/path.dart' as path;
 import 'package:pdfrx_engine/pdfrx_engine.dart' as pdf;
 
 import 'documents.dart';
+import 'listening_stats.dart';
 import 'narration.dart' hide Row;
 
 part 'session.dart';
@@ -42,6 +43,7 @@ part 'reader_jumps.dart';
 part 'reader_dock.dart';
 part 'audio.dart';
 part 'listening_player.dart';
+part 'listening_activity.dart';
 part 'native_session.dart';
 part 'catalog.dart';
 part 'book_view.dart';
@@ -108,7 +110,10 @@ class _AppState extends State<Alessandria> with WidgetsBindingObserver {
     restoreBars?.cancel();
     // Android temporarily requires navigation while typing and for the
     // first second after dismissal. Leave swipe-revealed bars to Android.
-    if (!visible) {
+    if (visible && s is NativeSession) {
+      // The IME owns navigation while typing. Keep just the status area immersive.
+      unawaited(s.channel.invokeMethod<void>('typingBars'));
+    } else if (!visible) {
       restoreBars = Timer(const Duration(milliseconds: 1100), updateBars);
     }
   }

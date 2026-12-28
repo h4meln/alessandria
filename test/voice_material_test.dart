@@ -85,55 +85,53 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  testWidgets(
-    'Settings shows themes and reading without the Listening section',
-    (t) async {
-      await start(t);
-      await t.tap(find.byTooltip('Disposizione'));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Scaffali'));
-      await t.pumpAndSettle();
-      expect(s.prefs['shelfMode'], 'Shelves');
-      await useMainMenu(t, 'settings');
-      final settings = find
-          .ancestor(
-            of: find.text('Impostazioni').first,
-            matching: find.byType(Scaffold),
-          )
-          .first;
-      expect(t.widget<Scaffold>(settings).bottomNavigationBar, isNull);
-      expect(find.byKey(const ValueKey('pin-settings-themes')), findsNothing);
-      expect(find.text('Temi'), findsOneWidget);
-      for (final name in [
-        'Scaffali',
-        'Full 3D',
-        'Aspetto',
-        'Nero puro',
-        'Apri su Audio',
-        'Cartelle e tag',
-        'Ascolto',
-        'Durata del salto',
-        'Riavvolgimento automatico',
-        'Scegli salti',
-      ]) {
-        expect(find.text(name), findsNothing);
-      }
-      expect(find.byKey(const ValueKey('palette-Lavanda')), findsNothing);
-      await t.tap(find.text('Temi'));
-      await t.pumpAndSettle();
-      expect(find.text('Aspetto'), findsOneWidget);
-      expect(find.text('Nero puro'), findsOneWidget);
-      await t.ensureVisible(find.byKey(const ValueKey('palette-Lavanda')));
-      await t.pumpAndSettle();
-      await t.tap(find.byKey(const ValueKey('palette-Lavanda')));
-      await t.pumpAndSettle();
-      expect(s.prefs['palette'], 'Lavanda');
-      await t.binding.handlePopRoute();
-      await t.pumpAndSettle();
-      expect(find.text('Lettura e fumetti'), findsOneWidget);
-      expect(find.byKey(const ValueKey('rewind-illustration')), findsNothing);
-    },
-  );
+  testWidgets('Settings leaves reading controls to the tools', (t) async {
+    await start(t);
+    await t.tap(find.byTooltip('Disposizione'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Scaffali'));
+    await t.pumpAndSettle();
+    expect(s.prefs['shelfMode'], 'Shelves');
+    await useMainMenu(t, 'settings');
+    final settings = find
+        .ancestor(
+          of: find.text('Impostazioni').first,
+          matching: find.byType(Scaffold),
+        )
+        .first;
+    expect(t.widget<Scaffold>(settings).bottomNavigationBar, isNull);
+    expect(find.byKey(const ValueKey('pin-settings-themes')), findsNothing);
+    expect(find.text('Temi'), findsOneWidget);
+    for (final name in [
+      'Lettura e fumetti',
+      'Scaffali',
+      'Full 3D',
+      'Aspetto',
+      'Nero puro',
+      'Apri su Audio',
+      'Cartelle e tag',
+      'Ascolto',
+      'Durata del salto',
+      'Riavvolgimento automatico',
+      'Scegli salti',
+    ]) {
+      expect(find.text(name), findsNothing);
+    }
+    expect(find.byKey(const ValueKey('palette-Lavanda')), findsNothing);
+    await t.tap(find.text('Temi'));
+    await t.pumpAndSettle();
+    expect(find.text('Aspetto'), findsOneWidget);
+    expect(find.text('Nero puro'), findsOneWidget);
+    await t.ensureVisible(find.byKey(const ValueKey('palette-Lavanda')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('palette-Lavanda')));
+    await t.pumpAndSettle();
+    expect(s.prefs['palette'], 'Lavanda');
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('Lettura e fumetti'), findsNothing);
+    expect(find.byKey(const ValueKey('rewind-illustration')), findsNothing);
+  });
 
   testWidgets('standalone skip and rewind are available in audiobook tools', (
     t,
@@ -156,19 +154,25 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byTooltip('Avanti di 30 s'), findsOneWidget);
   });
-  testWidgets('the floating menu clears the reading settings on a tall phone', (
+  testWidgets('Audiobook tools own reading preferences and use detail shapes', (
     t,
   ) async {
-    await start(t);
-    await useMainMenu(t, 'settings');
-    final menu = t.getRect(find.byKey(const ValueKey('lighthouse')));
-    final scroll = t.getRect(
-      find.byKey(const PageStorageKey('alessandria-settings')),
-    );
-    expect(scroll.bottom, lessThan(menu.top));
-    await t.tap(find.text('Mantieni lo schermo acceso'));
+    await start(t, player: true);
+    await t.tap(find.byTooltip('Strumenti audiolibro'));
     await t.pumpAndSettle();
-    expect(s.prefs['keepScreenOn'], true);
+    expect(find.text('Lettura e fumetti'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey(('audio-action', Icons.wb_sunny_outlined))),
+      findsOneWidget,
+    );
+    final awake = find.text('Mantieni lo schermo acceso');
+    for (final value in [true, false]) {
+      await t.ensureVisible(awake);
+      await t.pumpAndSettle();
+      await t.tap(awake);
+      await t.pumpAndSettle();
+      expect(s.prefs['keepScreenOn'], value);
+    }
   });
 
   testWidgets(
@@ -182,26 +186,20 @@ void main() {
         find.descendant(of: find.byType(AppBar), matching: fab),
         findsNothing,
       );
-      final night = find.text('Colori caldi di notte');
       final startRect = t.getRect(fab);
-      await Scrollable.ensureVisible(t.element(night), alignment: .5);
-      await t.pumpAndSettle();
-      expect(t.getRect(fab), startRect);
       expect(
         t
             .getRect(find.byKey(const PageStorageKey('alessandria-settings')))
             .bottom,
-        lessThan(startRect.top),
+        greaterThan(startRect.bottom),
       );
-      await t.tap(night);
-      await t.pumpAndSettle();
-      expect(s.prefs['night'], true);
       final scroll = t
           .state<ScrollableState>(find.byType(Scrollable).first)
           .position;
       scroll.jumpTo(scroll.maxScrollExtent);
       await t.pumpAndSettle();
       expect(t.getRect(fab), startRect);
+      expect(t.getRect(find.text('Contatti')).bottom, lessThan(startRect.top));
       scroll.jumpTo(0);
       await t.pumpAndSettle();
       expect(t.getRect(fab), startRect);
@@ -372,7 +370,7 @@ void main() {
       await t.pumpAndSettle();
       expect(s.prefs['shelfMode'], 'Full 3D');
       await useMainMenu(t, 'settings');
-      await t.ensureVisible(find.text('Lettura e fumetti'));
+      await t.ensureVisible(find.text('Dati e spazio'));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
     },
