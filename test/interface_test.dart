@@ -435,10 +435,16 @@ void main() {
       final books = find.widgetWithText(FilterChip, 'Books');
       expect(find.descendant(of: bar, matching: brand), findsOneWidget);
       expect(t.getRect(books).top, greaterThanOrEqualTo(t.getRect(bar).bottom));
-      expect(t.widget<Material>(brand).shape, isA<StadiumBorder>());
+      final circle = find.descendant(
+        of: brand,
+        matching: find.byType(ClipOval),
+      );
+      final icon = find.descendant(of: circle, matching: find.byType(Image));
+      expect(t.getSize(brand), const Size.square(40));
+      expect(t.getRect(icon), t.getRect(brand));
       expect(
-        find.descendant(of: brand, matching: find.byType(Image)),
-        findsOneWidget,
+        find.descendant(of: brand, matching: find.byType(Material)),
+        findsNothing,
       );
       expect(find.text('Alessandria'), findsNothing);
       expect(find.byTooltip('Search'), findsNothing);

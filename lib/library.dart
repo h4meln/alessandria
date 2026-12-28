@@ -90,19 +90,12 @@ class _LibraryState extends State<LibraryScreen> {
     }
   }
 
-  Widget _libraryPill(BuildContext c) => Semantics(
+  Widget _libraryIcon() => Semantics(
+    key: const ValueKey('library-brand'),
     label: 'Alessandria',
     header: true,
     excludeSemantics: true,
-    child: Material(
-      key: const ValueKey('library-brand'),
-      color: colors(c).primaryContainer,
-      shape: const StadiumBorder(),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 3),
-        child: SizedBox.square(dimension: 34, child: _appArt()),
-      ),
-    ),
+    child: SizedBox.square(dimension: 40, child: _appArt()),
   );
 
   Widget _libraryFilters(BuildContext context, bool narrow) {
@@ -842,7 +835,7 @@ class _LibraryState extends State<LibraryScreen> {
                         onChanged: (v) =>
                             setState(() => query = v.trim().toLowerCase()),
                       )
-                    : _libraryPill(context),
+                    : _libraryIcon(),
               ),
         floatingActionButton: tab == 2 && !_showMenu
             ? null
