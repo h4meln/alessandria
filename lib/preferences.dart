@@ -184,7 +184,6 @@ const _translations = <String, String>{
   'Browse by': 'Sfoglia per',
   'Publishers': 'Editori',
   'Publication years': 'Anni di pubblicazione',
-  'Manage folders and tags': 'Gestisci cartelle ed etichette',
   'Book covers': 'Copertine|किताबों के कवर|Couvertures|Portadas|Обложки|Capas|Buchcover|Boekomslagen',
   'Book file':
       'Dal libro|फ़ाइल|Fichier|Archivo|Файл|Arquivo|Buchdatei|Boekbestand',
@@ -250,7 +249,6 @@ const _translations = <String, String>{
   'No series yet': 'Nessuna serie',
   'No publishers yet': 'Nessun editore',
   'No publication years yet': 'Nessun anno di pubblicazione',
-  'No tags yet': 'Nessuna etichetta',
   'Create a tag and assign it to titles in Edit details.':
       'Crea un’etichetta e assegnala ai libri modificandone i dettagli.',
   'Add an author in book details to group titles by writer.':
@@ -563,7 +561,6 @@ const _translations = <String, String>{
   'Warm night colors': 'Colori caldi di notte',
   'Read manga right to left': 'Leggi i manga da destra a sinistra',
   'Draw with stylus only': 'Disegna solo con lo stilo',
-  'Folders and tags': 'Cartelle e tag',
   'Data and storage': 'Dati e spazio|डेटा और स्टोरेज|Données et stockage|Datos y almacenamiento|Данные и память|Dados e armazenamento|Daten und Speicher|Gegevens en opslag',
   'Updates': 'Aggiornamenti|अपडेट|Mises à jour|Actualizaciones|Обновления|Atualizações|Updates|Updates',
   'About': 'Informazioni|परिचय|À propos|Acerca de|О приложении|Sobre|Über|Over',

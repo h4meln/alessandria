@@ -934,13 +934,18 @@ void main() {
             scheme.tertiaryContainer,
             scheme.onTertiaryContainer,
           ),
-          ('Tags', scheme.secondaryContainer, scheme.onSecondaryContainer),
+          ('Authors', scheme.secondaryContainer, scheme.onSecondaryContainer),
         ]) {
           final card = find.descendant(
             of: key(label),
             matching: find.byType(Card),
           );
           expect(t.widget<Card>(card).color, background);
+          final landscape = find.descendant(
+            of: card,
+            matching: key('browse-landscape'),
+          );
+          expect(t.getSize(landscape), t.getSize(card));
           final title = find.descendant(of: card, matching: find.text(label));
           expect(t.widget<Text>(title).style?.color, foreground);
         }
@@ -957,11 +962,12 @@ void main() {
           await t.pumpAndSettle();
         }
       }
-      await tapStyle(t, key('Tags'));
-      await tapStyle(t, find.text('verse'));
+      expect(key('Tags'), findsNothing);
+      await tapStyle(t, key('Authors'));
+      await tapStyle(t, find.text('Poet').last);
       expect(find.byType(BottomSheet), findsNothing);
       await tapStyle(t, find.byTooltip('Show in library'));
-      expect(find.widgetWithText(InputChip, 'verse'), findsOneWidget);
+      expect(find.widgetWithText(InputChip, 'Poet'), findsOneWidget);
     },
   );
   testWidgets(
@@ -995,7 +1001,7 @@ void main() {
       await tapStyle(t, key('pin-browse-folders'));
       expect(find.text('Novels'), findsOneWidget);
       await back();
-      await tapStyle(t, find.text('Manage folders and tags'));
+      await tapStyle(t, find.text('Manage library'));
       expect(find.text('Create tag'), findsNothing);
       expect(key('pin-organize-tag'), findsNothing);
       await tapStyle(t, key('pin-organize-files'));

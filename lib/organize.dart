@@ -277,7 +277,7 @@ void importSheet(BuildContext context, Session s) => sheet(
     const SizedBox(height: 12),
     tile(
       Icons.folder_copy_outlined,
-      tr(c, 'Folders and tags'),
+      tr(c, 'Manage library'),
       () => organize(c, s),
     ),
   ],
@@ -346,10 +346,6 @@ void organize(BuildContext context, Session s) => _task<void>(
     final folders = s.library
         .rows('folders')
         .where((f) => f['parentId'] == null && f['sourceId'] != null);
-    final tags = {
-      for (final b in s.books) ...b.items('tags').cast<String>(),
-      for (final t in s.library.rows('tags')) t.str('name'),
-    }.toList()..sort();
     return [
       eyebrow('Source folders'),
       group(c, [
@@ -406,22 +402,6 @@ void organize(BuildContext context, Session s) => _task<void>(
       ]),
       eyebrow('Book covers'),
       _jacketOptions(c, s),
-      if (tags.isNotEmpty) ...[
-        eyebrow('Tags'),
-        group(c, [
-          for (final tag in tags)
-            tile(
-              symbols[s.library
-                      .rows('tags')
-                      .where((t) => t['name'] == tag)
-                      .firstOrNull?['symbol']] ??
-                  Icons.sell_outlined,
-              tag,
-              () => editTag(c, s, tag),
-              end: const Icon(Icons.edit_outlined),
-            ),
-        ]),
-      ],
     ];
   },
   listen: s,
@@ -432,7 +412,12 @@ void organize(BuildContext context, Session s) => _task<void>(
     if (s is NativeSession) _Pin.imports: () => _imports(c, s),
   }),
 );
-void editTag(BuildContext c, Session s, String original) {
+void editTag(
+  BuildContext c,
+  Session s,
+  String original, {
+  ValueChanged<String?>? onSaved,
+}) {
   String name = original;
   String choice =
       s.library
@@ -497,7 +482,10 @@ void editTag(BuildContext c, Session s, String original) {
                         id: original,
                         value: {'name': name.trim(), 'symbol': choice},
                       );
-                      if (ok != false && ctx.mounted) Navigator.pop(ctx);
+                      if (ok != false && ctx.mounted) {
+                        onSaved?.call(name.trim());
+                        Navigator.pop(ctx);
+                      }
                     },
               child: Text(
                 tr(c, original.isEmpty ? 'Create tag' : 'Save changes'),
@@ -525,8 +513,10 @@ void editTag(BuildContext c, Session s, String original) {
                       !ctx.mounted)
                     return;
                   if (await s.ask('removeTag', id: original) != false &&
-                      ctx.mounted)
+                      ctx.mounted) {
+                    onSaved?.call(null);
                     Navigator.pop(ctx);
+                  }
                 },
               ),
           ],

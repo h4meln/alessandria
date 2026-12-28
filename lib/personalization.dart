@@ -53,8 +53,8 @@ enum _Area {
     count: 2,
   ),
   browse('Browse', 'Browse shortcuts', Icons.search, [
-    _Pin.authors,
     _Pin.folders,
+    _Pin.authors,
     _Pin.series,
     _Pin.tags,
   ]),

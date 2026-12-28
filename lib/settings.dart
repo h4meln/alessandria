@@ -1001,7 +1001,7 @@ void _data(BuildContext context, Session s) => _page(
             c,
             s,
             Icons.folder_copy_outlined,
-            'Folders and tags',
+            'Manage library',
             () => organize(c, s),
           ),
         ]),

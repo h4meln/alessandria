@@ -10,9 +10,11 @@ The library opens with **Books** selected. To start with audiobooks, tap the **t
 
 The **tag icon**, **Sort** and **Layout** stay below the camera cutout as you scroll. Tap the tag icon to open **Show in library**. Select one or more formats in the button group. Selected formats use the theme's accent color. Tap a selected format to remove it or use **Clear filters** to see all titles.
 
-Hold a format and drag it onto another to change the shelf order. The library remembers the order across launches. Sorting still applies within each format. Use the **Favorites** and **Recent** checkboxes to narrow the results independently. **Recent** keeps the newest titles first.
+Hold a format and drag it onto another to change the shelf order. The library remembers the order across launches. Sorting still applies within each format. Select **Favorites**, **Recent** or both to narrow the results. **Recent** keeps the newest titles first.
 
-Under **Browse by** in the same sheet, choose an author, series, publisher, publication year, tag or folder. Pinned shortcuts appear below the four cards. Choose **Create tag** to name a tag and pick its icon. Edit or remove existing tags in **Manage library**.
+Under **Tags**, tap a personal tag to filter the library. Selecting several tags shows titles with at least one of them. These filters work together with the selected formats, **Favorites** and **Recent**. Use **+** to create a tag or the pencil to rename, change the icon or remove a tag. Assign tags to titles in **Edit details**.
+
+Under **Browse by**, choose a series, publisher, publication year or author. Folders and pinned shortcuts are available below the four cards.
 
 Tap **Layout** to choose **Shelves**, **Full 3D**, **Covers** or **List**. Selecting a preview applies it immediately. With just **Audio** selected, the layout is saved separately.
 

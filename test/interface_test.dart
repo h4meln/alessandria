@@ -481,8 +481,8 @@ void main() {
       expect(tag.dx, lessThan(sort.dx));
       expect(sort.dx, lessThan(layout.dx));
       await openFilters(t);
-      expect(find.byType(FilterChip), findsNothing);
-      expect(find.byType(CheckboxListTile), findsNWidgets(2));
+      expect(find.widgetWithText(FilterChip, 'verse'), findsOneWidget);
+      expect(find.byType(CheckboxListTile), findsNothing);
       for (final name in ['Books', 'Audio', 'Images', 'Manga']) {
         final target = formatButton(name);
         expect(target, findsOneWidget);
@@ -514,13 +514,12 @@ void main() {
       expect(selected(t, 'Audio'), isTrue);
       await t.tap(find.text('Favorites'));
       await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(CheckboxListTile, 'Recent'));
+      await t.tap(find.text('Recent'));
       await t.pumpAndSettle();
-      for (final box in t.widgetList<CheckboxListTile>(
-        find.byType(CheckboxListTile),
-      )) {
-        expect(box.value, isTrue);
-      }
+      final segments = t.widget<SegmentedButton<String>>(
+        find.byType(SegmentedButton<String>),
+      );
+      expect(segments.selected, {'Favorites', 'Recent'});
       expect(selected(t, 'Books'), isTrue);
     },
   );
@@ -529,7 +528,7 @@ void main() {
     (t) async {
       await load(t);
       await openFilters(t);
-      final create = find.widgetWithText(ListTile, 'Create tag');
+      final create = find.byTooltip('Create tag');
       await t.ensureVisible(create);
       await t.pumpAndSettle();
       await t.tap(create);
@@ -547,7 +546,69 @@ void main() {
       organize(t.element(find.byType(LibraryScreen)), s);
       await t.pumpAndSettle();
       expect(find.text('Create tag'), findsNothing);
-      expect(find.text('verse'), findsOneWidget);
+      expect(find.text('verse'), findsNothing);
+      expect(find.text('Tags'), findsNothing);
+    },
+  );
+  testWidgets(
+    'personal tags combine with formats and survive a reader round trip',
+    (t) async {
+      await load(t);
+      await event('library', {
+        ...s.library,
+        'settings': {...s.prefs, 'shelfMode': 'List'},
+        'books': [
+          ...s.books,
+          {
+            'id': 'c',
+            'kind': 'epub',
+            'title': 'Notes',
+            'tags': ['study'],
+          },
+        ],
+        'tags': [
+          {'name': 'study', 'symbol': 'star'},
+          {'name': 'later', 'symbol': 'tag'},
+        ],
+      });
+      await t.pumpAndSettle();
+      Finder tag(String name) => find.widgetWithText(FilterChip, name);
+      Future<void> tap(Finder item) async {
+        await t.ensureVisible(item);
+        await t.pumpAndSettle();
+        await t.tap(item);
+        await t.pumpAndSettle();
+      }
+
+      await openFilters(t);
+      expect(tag('later'), findsOneWidget);
+      await tap(tag('study'));
+      await closeFilters(t);
+      expect(find.byType(ContinueCard), findsNothing);
+      expect(find.byKey(const ValueKey('book-row-c')), findsOneWidget);
+      expect(find.byKey(const ValueKey('book-row-b')), findsNothing);
+      await event('reader', {
+        'id': 'c',
+        'title': 'Notes',
+        'kind': 'epub',
+        'ready': true,
+        'text': true,
+        'count': 4,
+      });
+      await t.pumpAndSettle();
+      await event('reader', null);
+      await t.pumpAndSettle();
+      await openFilters(t);
+      expect(t.widget<FilterChip>(tag('study')).selected, isTrue);
+      await tap(tag('verse'));
+      await closeFilters(t);
+      expect(find.byKey(const ValueKey('book-row-c')), findsOneWidget);
+      expect(find.byKey(const ValueKey('book-row-b')), findsOneWidget);
+      expect(find.byKey(const ValueKey('book-row-a')), findsNothing);
+      await openFilters(t);
+      await tap(find.text('Clear filters'));
+      expect(t.widget<FilterChip>(tag('study')).selected, isFalse);
+      expect(t.widget<FilterChip>(tag('verse')).selected, isFalse);
     },
   );
   testWidgets('Start in Audio selects only Audio at launch', (t) async {

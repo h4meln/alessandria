@@ -653,21 +653,31 @@ class _NavigationCardState extends State<_NavigationCard> {
           onTap: open,
           child: Stack(
             children: [
-              PositionedDirectional(
-                top: 0,
-                start: 0,
-                end: 0,
-                height: dense ? 64 : 78,
-                child: IgnorePointer(
-                  child: CustomPaint(
-                    painter: _Orbit(
-                      strong,
-                      Directionality.of(c) == TextDirection.rtl,
-                      dense,
+              if (widget.role != null)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      key: const ValueKey('browse-landscape'),
+                      painter: _Landscape(strong),
+                    ),
+                  ),
+                )
+              else
+                PositionedDirectional(
+                  top: 0,
+                  start: 0,
+                  end: 0,
+                  height: dense ? 64 : 78,
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _Orbit(
+                        strong,
+                        Directionality.of(c) == TextDirection.rtl,
+                        dense,
+                      ),
                     ),
                   ),
                 ),
-              ),
               Padding(
                 padding: EdgeInsets.all(dense ? 12 : 16),
                 child: Column(
