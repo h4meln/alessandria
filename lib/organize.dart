@@ -1,8 +1,6 @@
 part of 'main.dart';
 
 String _folderName(Data f) => path.posix.basename(f.str('path', f.str('name')));
-String _folderLabel(BuildContext c, Data f) =>
-    f['id'] == '' ? tr(c, 'Imported files') : _folderName(f);
 String _itemCount(BuildContext c, int count) =>
     '$count ${tr(c, count == 1 ? 'item' : 'items')}';
 String _folderInfo(BuildContext c, Data f, int count) => [

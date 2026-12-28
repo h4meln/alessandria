@@ -15,14 +15,11 @@ class _LibraryState extends State<LibraryScreen> {
   final kinds = <String>{};
   final selectedTags = <String>{};
   final tagSection = GlobalKey();
-  bool get scoped =>
-      folder != null || field.isNotEmpty || selectedTags.isNotEmpty;
+  bool get scoped => field.isNotEmpty || selectedTags.isNotEmpty;
   bool get hasFilters => kinds.isNotEmpty || scoped;
   String? get kind => kinds.length == 1 ? kinds.single : null;
-  String? folder;
   bool searching = false;
   int tab = 0;
-  bool _showMenu = true, _menuTop = true;
   static const formatFilters = ['Books', 'Audio', 'Manga', 'Images'];
   static const refinements = ['Favorites', 'Recent'];
   static const defaultFilters = [...formatFilters, ...refinements];
@@ -50,7 +47,6 @@ class _LibraryState extends State<LibraryScreen> {
       tab = 0;
       kinds.clear();
       selectedTags.clear();
-      folder = null;
       field = '';
       filter = '';
       query = '';
@@ -179,158 +175,107 @@ class _LibraryState extends State<LibraryScreen> {
     );
   }
 
-  Widget _refinements(BuildContext c, StateSetter redraw) {
-    final scheme = colors(c);
-    final stack =
-        MediaQuery.textScalerOf(c).scale(14) > 18 ||
-        MediaQuery.sizeOf(c).width < 340;
-    return SegmentedButton<String>(
-      direction: stack ? Axis.vertical : Axis.horizontal,
-      multiSelectionEnabled: true,
-      emptySelectionAllowed: true,
-      style: ButtonStyle(
-        minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(_corner(c, 18)),
-          ),
-        ),
-        backgroundColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? scheme.primaryContainer
-              : scheme.surface,
-        ),
-        foregroundColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? scheme.onPrimaryContainer
-              : scheme.onSurface,
-        ),
-        side: WidgetStatePropertyAll(BorderSide(color: scheme.outlineVariant)),
-      ),
-      segments: [
-        for (final name in refinements)
-          ButtonSegment(
-            value: name,
-            label: Text(tr(c, name)),
-            icon: Icon(
-              name == 'Favorites'
-                  ? Icons.star_outline_rounded
-                  : Icons.history_rounded,
-            ),
-          ),
-      ],
-      selected: kinds.intersection(refinements.toSet()),
-      onSelectionChanged: (values) => redraw(
-        () => setState(() {
-          kinds
-            ..removeAll(refinements)
-            ..addAll(values);
-        }),
-      ),
-    );
-  }
-
-  Widget _tagFilters(BuildContext c, StateSetter redraw) {
-    final icons = {
-      for (final t in s.library.rows('tags'))
-        t.str('name'): symbols[t.str('symbol')],
-    };
-    final names = <String>{
-      ...icons.keys,
-      for (final b in s.books) ...b.items('tags').whereType<String>(),
-      ...selectedTags,
-    }.where((name) => name.isNotEmpty).toList()..sort();
+  Widget _filterRows(BuildContext c, List<String> tags, StateSetter redraw) {
+    final order = filters;
+    final names = [...order, ...tags];
+    // A personal tag can have the same name as a format.
+    Set<String> selection(int i) => i < order.length ? kinds : selectedTags;
     final cs = colors(c);
-    void edit(String name) => editTag(
-      c,
-      s,
-      name,
-      onSaved: (next) {
-        if (!mounted || !c.mounted) return;
-        redraw(
-          () => setState(() {
-            if (selectedTags.remove(name) && next != null)
-              selectedTags.add(next);
-          }),
-        );
-      },
+    final style = ButtonStyle(
+      shape: const WidgetStatePropertyAll(StadiumBorder()),
+      side: WidgetStatePropertyAll(BorderSide(color: cs.outline)),
+      padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+      minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+      visualDensity: VisualDensity.standard,
+      foregroundColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? cs.onSecondaryContainer
+            : cs.onSurface,
+      ),
+      backgroundColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? cs.secondaryContainer
+            : cs.surface,
+      ),
     );
-    return Card.filled(
-      key: tagSection,
-      margin: EdgeInsets.zero,
-      color: cs.surfaceContainerLow,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 12, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+
+    ButtonSegment<int> segment(int i) {
+      final name = names[i], isTag = i >= order.length;
+      // The check belongs to the drag target too, including on selected formats.
+      final label = Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      tr(c, 'Tags'),
-                      style: displayType(c, 24).copyWith(color: cs.onSurface),
-                    ),
-                  ),
-                ),
-                if (names.isNotEmpty)
-                  IconButton(
-                    tooltip: tr(c, 'Edit tag'),
-                    icon: const Icon(Icons.edit_outlined),
-                    onPressed: () async {
-                      final name = await chooseFrom(c, 'Edit tag', names);
-                      if (name != null && c.mounted) edit(name);
-                    },
-                  ),
-                IconButton.filledTonal(
-                  tooltip: tr(c, 'Create tag'),
-                  icon: const Icon(Icons.add_rounded),
-                  onPressed: () => edit(''),
-                ),
-              ],
-            ),
-            if (names.isEmpty)
-              Text(
-                tr(c, 'Create a tag and assign it to titles in Edit details.'),
-                style: Theme.of(c).textTheme.bodyMedium
-                    ?.copyWith(color: cs.onSurfaceVariant),
-              )
-            else
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final name in names)
-                    FilterChip(
-                      key: ValueKey(('library-tag', name)),
-                      label: Text(name),
-                      avatar: selectedTags.contains(name)
-                          ? null
-                          : Icon(icons[name] ?? Icons.sell_outlined, size: 18),
-                      selected: selectedTags.contains(name),
-                      showCheckmark: true,
-                      selectedColor: cs.secondaryContainer,
-                      backgroundColor: cs.surface,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(_corner(c, 10)),
-                      ),
-                      visualDensity: VisualDensity.standard,
-                      onSelected: (active) => redraw(
-                        () => setState(() {
-                          if (active) {
-                            selectedTags.add(name);
-                          } else {
-                            selectedTags.remove(name);
-                          }
-                        }),
-                      ),
-                    ),
-                ],
+            if (selection(i).contains(name)) ...[
+              const Icon(Icons.check_rounded, size: 18),
+              const SizedBox(width: 4),
+            ],
+            Flexible(
+              child: Text(
+                isTag ? name : tr(c, name),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
+            ),
           ],
         ),
-      ),
+      );
+      return ButtonSegment(
+        value: i,
+        tooltip: isTag ? name : null,
+        label: isTag
+            ? KeyedSubtree(key: ValueKey(('library-tag', name)), child: label)
+            : _draggableFilter(c, order, i, label),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = MediaQuery.textScalerOf(context).scale(14) * 4.5 + 34;
+        final columns = (box.maxWidth / width).floor().clamp(1, 4);
+        final rows = <Widget>[];
+        for (int start = 0; start < names.length;) {
+          final left = names.length - start;
+          // Balance the last two rows instead of leaving a single short button.
+          final count = left == columns + 1 && columns > 2
+              ? columns - 1
+              : math.min(columns, left);
+          final indices = List.generate(count, (j) => start + j);
+          rows.add(
+            SegmentedButton<int>(
+              multiSelectionEnabled: true,
+              emptySelectionAllowed: true,
+              showSelectedIcon: false,
+              style: style,
+              segments: [for (final i in indices) segment(i)],
+              selected: {
+                for (final i in indices)
+                  if (selection(i).contains(names[i])) i,
+              },
+              onSelectionChanged: (values) => redraw(
+                () => setState(() {
+                  for (final i in indices) {
+                    if (values.contains(i)) {
+                      selection(i).add(names[i]);
+                    } else {
+                      selection(i).remove(names[i]);
+                    }
+                  }
+                }),
+              ),
+            ),
+          );
+          start += count;
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: rows,
+        );
+      },
     );
   }
 
@@ -340,50 +285,74 @@ class _LibraryState extends State<LibraryScreen> {
     (c) => [
       StatefulBuilder(
         builder: (c, redraw) {
-          final order = filters;
-          void toggle(String name) => redraw(() => selectKind(name));
+          final tags = <String>{
+            for (final tag in s.library.rows('tags')) tag.str('name'),
+            for (final b in s.books) ...b.items('tags').whereType<String>(),
+            ...selectedTags,
+          }.where((name) => name.isNotEmpty).toList()..sort();
+          void edit(String name) => editTag(
+            c,
+            s,
+            name,
+            onSaved: (next) {
+              if (!mounted || !c.mounted) return;
+              redraw(
+                () => setState(() {
+                  if (selectedTags.remove(name) && next != null)
+                    selectedTags.add(next);
+                }),
+              );
+            },
+          );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
+                key: tagSection,
                 children: [
                   Expanded(
                     child: Semantics(
                       header: true,
-                      child: Text(tr(c, 'Formats'), style: displayType(c, 24)),
+                      child: Text(
+                        tr(c, 'Filters'),
+                        style: displayType(
+                          c,
+                          26,
+                        ).copyWith(color: colors(c).primary),
+                      ),
                     ),
                   ),
                   if (hasFilters)
-                    TextButton(
+                    IconButton(
+                      tooltip: tr(c, 'Clear filters'),
+                      icon: const Icon(Icons.filter_alt_off_rounded),
                       onPressed: () => redraw(
                         () => setState(() {
                           kinds.clear();
                           selectedTags.clear();
-                          folder = null;
                           field = '';
                           filter = '';
                         }),
                       ),
-                      child: Text(tr(c, 'Clear filters')),
                     ),
+                  if (tags.isNotEmpty)
+                    IconButton(
+                      tooltip: tr(c, 'Edit tag'),
+                      icon: const Icon(Icons.edit_outlined),
+                      onPressed: () async {
+                        final name = await chooseFrom(c, 'Edit tag', tags);
+                        if (name != null && c.mounted) edit(name);
+                      },
+                    ),
+                  IconButton.filledTonal(
+                    tooltip: tr(c, 'Create tag'),
+                    icon: const Icon(Icons.add_rounded),
+                    onPressed: () => edit(''),
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
-              _connected(
-                c,
-                [
-                  for (final name in order)
-                    (
-                      label: tr(c, name),
-                      icon: null,
-                      tap: () => toggle(name),
-                      selected: kinds.contains(name),
-                    ),
-                ],
-                textSegments: true,
-                wrapButton: (i, button) =>
-                    _draggableFilter(c, order, i, button),
-              ),
+              _filterRows(c, tags, redraw),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(
@@ -395,40 +364,29 @@ class _LibraryState extends State<LibraryScreen> {
                   style: Theme.of(c).textTheme.bodySmall,
                 ),
               ),
-              _refinements(c, redraw),
+              _connected(c, [
+                for (final name in refinements)
+                  (
+                    label: tr(c, name),
+                    icon: null,
+                    tap: () => redraw(() => selectKind(name)),
+                    selected: kinds.contains(name),
+                  ),
+              ], pillSelection: true),
               const SizedBox(height: 16),
-              _tagFilters(c, redraw),
-              if (folder != null || field.isNotEmpty)
-                Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (folder != null)
-                      InputChip(
-                        shape: const StadiumBorder(),
-                        label: Text(
-                          s.library
-                                  .rows('folders')
-                                  .where((f) => f['id'] == folder)
-                                  .firstOrNull
-                                  ?.str('name') ??
-                              tr(c, 'Folder'),
-                        ),
-                        onDeleted: () =>
-                            redraw(() => setState(() => folder = null)),
-                      ),
-                    if (field.isNotEmpty)
-                      InputChip(
-                        shape: const StadiumBorder(),
-                        label: Text(filter),
-                        onDeleted: () => redraw(
-                          () => setState(() {
-                            filter = '';
-                            field = '';
-                          }),
-                        ),
-                      ),
-                  ],
+              if (field.isNotEmpty)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: InputChip(
+                    shape: const StadiumBorder(),
+                    label: Text(filter),
+                    onDeleted: () => redraw(
+                      () => setState(() {
+                        filter = '';
+                        field = '';
+                      }),
+                    ),
+                  ),
                 ),
             ],
           );
@@ -473,7 +431,16 @@ class _LibraryState extends State<LibraryScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        eyebrow('Browse by'),
+        Semantics(
+          header: true,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 10),
+            child: Text(
+              tr(c, 'Browse by'),
+              style: displayType(c, 26).copyWith(color: colors(c).primary),
+            ),
+          ),
+        ),
         _destinations(c, s, destinations, tonal: true),
         _pinBar(c, style, {
           _Pin.authors: () => browseField(c, 'author', 'Authors'),
@@ -483,16 +450,9 @@ class _LibraryState extends State<LibraryScreen> {
             if (section != null)
               Scrollable.ensureVisible(section, duration: _motion(c));
           },
-          _Pin.folders: () => _browseFolders(c),
         }),
         const SizedBox(height: 10),
         group(c, [
-          if (!style.pins.contains(_Pin.folders))
-            tile(
-              Icons.folder_outlined,
-              tr(c, 'Folders'),
-              () => _browseFolders(c),
-            ),
           tile(
             Icons.settings_outlined,
             tr(c, 'Manage library'),
@@ -510,13 +470,8 @@ class _LibraryState extends State<LibraryScreen> {
             '${tr(c, 'No results for')} “${search.text.trim()}”',
             'Try a shorter title or a different author.',
           )
-        : folder == '' && kinds.isEmpty && selectedTags.isEmpty
-        ? (
-            'No direct imports',
-            'Files added individually will appear here. Your connected folders are still available.',
-          )
         : scoped
-        ? ('No matching titles', 'Try another folder or remove a filter.')
+        ? ('No matching titles', 'Try a different filter or add a book.')
         : switch (focus) {
             'Manga' => (
               'No manga yet',
@@ -697,7 +652,6 @@ class _LibraryState extends State<LibraryScreen> {
       if (filter.isNotEmpty) selectedTags.add(filter);
       field = filter = '';
     }
-    folder = old['folder'];
     query = old.str('query');
     search.text = old.str('search');
     searching = query.isNotEmpty;
@@ -710,7 +664,6 @@ class _LibraryState extends State<LibraryScreen> {
       'selectedTags': selectedTags.toList(),
       'field': field,
       'filter': filter,
-      'folder': folder,
       'query': query,
       'search': search.text,
     };
@@ -746,12 +699,7 @@ class _LibraryState extends State<LibraryScreen> {
   List<Data> get results {
     // Formats are alternatives. Favorites and Recent narrow that union.
     final formats = kinds.intersection(formatFilters.toSet());
-    final paths = {if (folder != null) folder!};
-    for (final f in s.library.rows('folders')) {
-      if (paths.contains(f['parentId'])) paths.add(f.str('id'));
-    }
     return s.books.where((b) {
-      if (folder != null && !paths.contains(b['folder'])) return false;
       if (selectedTags.isNotEmpty &&
           !b.items('tags').any(selectedTags.contains))
         return false;
@@ -773,53 +721,6 @@ class _LibraryState extends State<LibraryScreen> {
       return formats.isEmpty || formats.contains(_formatFilter(b));
     }).toList();
   }
-
-  void selectFolder(BuildContext c, Data f) {
-    setState(() {
-      folder = f.str('id');
-      kinds.clear();
-      field = '';
-      filter = '';
-    });
-    Navigator.popUntil(c, (r) => r.isFirst);
-  }
-
-  void _browseFolders(BuildContext c) => _task<void>(
-    c,
-    'Folders',
-    (c) {
-      final folders = s.library.rows('folders');
-      final counts = <String, int>{};
-      for (final b in s.books) {
-        final id = b.str('folder');
-        counts[id] = (counts[id] ?? 0) + 1;
-      }
-      for (final f in folders.reversed) {
-        if (f['parentId'] != null)
-          counts[f.str('parentId')] =
-              (counts[f.str('parentId')] ?? 0) + (counts[f.str('id')] ?? 0);
-      }
-      Widget source(Data f) => tile(
-        Icons.folder_outlined,
-        _folderLabel(c, f),
-        () => selectFolder(c, f),
-        info: _folderInfo(c, f, counts[f.str('id')] ?? 0),
-        end: Icon(folder == f['id'] ? Icons.check : Icons.chevron_right),
-      );
-      return [
-        group(c, [
-          for (final f in folders) source(f),
-          tile(
-            Icons.settings_outlined,
-            tr(c, 'Manage library'),
-            () => organize(c, s),
-          ),
-        ]),
-      ];
-    },
-    listen: s,
-    area: _Area.browse,
-  );
 
   void sort(BuildContext context) => sheet(
     context,
@@ -1031,19 +932,17 @@ class _LibraryState extends State<LibraryScreen> {
                       setState(() => query = v.trim().toLowerCase()),
                 ),
               ),
-        floatingActionButton: tab == 2 && !_showMenu
-            ? null
-            : _LibraryMenu(
-                s,
-                (action) => _navigate(context, action),
-                current: tab == 2
-                    ? _LibraryAction.settings
-                    : tab == 1
-                    ? _LibraryAction.activity
-                    : activeSearch
-                    ? _LibraryAction.search
-                    : _LibraryAction.library,
-              ),
+        floatingActionButton: _LibraryMenu(
+          s,
+          (action) => _navigate(context, action),
+          current: tab == 2
+              ? _LibraryAction.settings
+              : tab == 1
+              ? _LibraryAction.activity
+              : activeSearch
+              ? _LibraryAction.search
+              : _LibraryAction.library,
+        ),
         body: _Enter(
           key: ValueKey(tab),
           child: SafeArea(
@@ -1052,30 +951,11 @@ class _LibraryState extends State<LibraryScreen> {
             child: tab == 2
                 ? ListenableBuilder(
                     listenable: s.update,
-                    builder: (c, _) => NotificationListener<Notification>(
-                      onNotification: (e) {
-                        final metrics = switch (e) {
-                          ScrollUpdateNotification(depth: 0) => e.metrics,
-                          ScrollMetricsNotification(depth: 0) => e.metrics,
-                          _ => null,
-                        };
-                        if (metrics == null || metrics.axis != Axis.vertical)
-                          return false;
-                        final top = metrics.pixels <= 4;
-                        final show = top || metrics.extentAfter <= 4;
-                        if (mounted && (show != _showMenu || top != _menuTop))
-                          setState(() {
-                            _showMenu = show;
-                            _menuTop = top;
-                          });
-                        return false;
-                      },
-                      child: _settingsScroll(
-                        c,
-                        s,
-                        () => setState(() => tab = 0),
-                        reserve: _menuTop,
-                      ),
+                    builder: (c, _) => _settingsScroll(
+                      c,
+                      s,
+                      () => setState(() => tab = 0),
+                      reserve: true,
                     ),
                   )
                 : tab != 0
@@ -1103,7 +983,6 @@ class _LibraryState extends State<LibraryScreen> {
                           jsonEncode(selectedTags.toList()..sort()),
                           field,
                           filter,
-                          folder,
                           searching,
                         )),
                         keyboardDismissBehavior:

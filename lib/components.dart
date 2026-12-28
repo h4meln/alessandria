@@ -336,11 +336,10 @@ Widget _connected(
   List<({String label, IconData? icon, VoidCallback? tap, bool selected})>
   items, {
   bool primaryFirst = false,
-  bool textSegments = false,
-  Widget Function(int index, Widget button)? wrapButton,
+  bool pillSelection = false,
 }) => LayoutBuilder(
   builder: (context, box) {
-    const gap = 2.0;
+    final gap = pillSelection ? 3.0 : 2.0;
     final unit =
         (box.maxWidth - gap * (items.length - 1)) /
         (2 * items.length + (primaryFirst ? 1 : 0));
@@ -360,24 +359,8 @@ Widget _connected(
       final room = unit * (primaryFirst && i == 0 ? 3 : 2) - 14;
       if (room < math.max(49, label.width) || scaler.scale(14) > 19)
         stacked = true;
-      if (!textSegments && label.width + 22 > room) verticalIcon = true;
+      if (label.width + 22 > room) verticalIcon = true;
       label.dispose();
-    }
-    if (textSegments && stacked && items.length == 4) {
-      return Column(
-        spacing: 6,
-        children: [
-          for (final start in [0, 2])
-            _connected(
-              c,
-              items.sublist(start, start + 2),
-              textSegments: true,
-              wrapButton: wrapButton == null
-                  ? null
-                  : (i, button) => wrapButton(start + i, button),
-            ),
-        ],
-      );
     }
     verticalIcon = verticalIcon && !stacked;
     Widget button(int i) {
@@ -386,11 +369,12 @@ Widget _connected(
           primary = primaryFirst && i == 0;
       final shape = WidgetStateProperty.resolveWith<OutlinedBorder>((states) {
         final pressed = states.contains(WidgetState.pressed);
-        final inner = textSegments
-                ? Radius.zero
-                : Radius.circular(_corner(c, pressed ? 12 : 6)),
-            outer = Radius.circular(_corner(c, pressed ? 12 : 17));
-        if (!textSegments && selected && !pressed)
+        if (pillSelection && selected && !pressed) return const StadiumBorder();
+        final inner = Radius.circular(_corner(c, pressed ? 12 : 6)),
+            outer = pillSelection && !pressed
+                ? const Radius.circular(24)
+                : Radius.circular(_corner(c, pressed ? 12 : 17));
+        if (selected && !pressed)
           return RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(_corner(c, 14)),
           );
@@ -417,22 +401,26 @@ Widget _connected(
         backgroundColor: WidgetStatePropertyAll(
           primary || selected
               ? colors(c).primary
+              : pillSelection
+              ? colors(c).primaryContainer
               : primaryFirst
               ? colors(c).surface
               : colors(c).surfaceContainerHigh,
         ),
         foregroundColor: WidgetStatePropertyAll(
-          primary || selected ? colors(c).onPrimary : colors(c).onSurface,
+          primary || selected
+              ? colors(c).onPrimary
+              : pillSelection
+              ? colors(c).onPrimaryContainer
+              : colors(c).onSurface,
         ),
       );
-      final control = Semantics(
+      return Semantics(
         selected: selected,
         child: FilledButton.tonal(
           style: style,
           onPressed: item.tap,
-          child: textSegments
-              ? Center(child: Text(item.label, textAlign: TextAlign.center))
-              : verticalIcon
+          child: verticalIcon
               ? Column(
                   mainAxisSize: MainAxisSize.min,
                   spacing: 4,
@@ -462,7 +450,6 @@ Widget _connected(
                 ),
         ),
       );
-      return wrapButton?.call(i, control) ?? control;
     }
 
     if (stacked)
@@ -702,15 +689,26 @@ class _NavigationCardState extends State<_NavigationCard> {
                     SizedBox(height: dense ? 9 : 15),
                     Text(
                       tr(c, label),
-                      style: type.titleMediumEmphasized?.copyWith(
-                        color: foreground,
-                      ),
+                      style: widget.role == null
+                          ? type.titleMediumEmphasized?.copyWith(
+                              color: foreground,
+                            )
+                          : displayType(
+                              c,
+                              dense || MediaQuery.sizeOf(c).width < 360
+                                  ? 21
+                                  : 24,
+                            ).copyWith(color: foreground, height: 1.1),
                     ),
                     if (summary != null && summary.isNotEmpty) ...[
                       const SizedBox(height: 2),
                       Text(
                         tr(c, summary),
-                        style: type.bodySmall?.copyWith(color: detail),
+                        style:
+                            (widget.role == null
+                                    ? type.bodySmall
+                                    : type.titleSmallEmphasized)
+                                ?.copyWith(color: detail),
                       ),
                     ],
                   ],

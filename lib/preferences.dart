@@ -348,6 +348,7 @@ const _translations = <String, String>{
   'Storage': 'Archiviazione',
   'Font': 'Carattere',
   'Formats': 'Formati',
+  'Filters': 'Filtri',
   'Device': 'Dispositivo',
   'Licenses': 'Licenze',
   'Drawing': 'Disegno',

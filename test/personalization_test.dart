@@ -925,6 +925,7 @@ void main() {
             .colorScheme;
         await tapStyle(t, find.byTooltip('Show in library'));
         expect(find.text('Browse by'), findsOneWidget);
+        expect(t.widget<Text>(find.text('Browse by')).style?.fontSize, 26);
         expect(find.text('Browse by folder or tag'), findsNothing);
         for (final (label, background, foreground) in [
           ('Series', scheme.primaryContainer, scheme.onPrimaryContainer),
@@ -948,6 +949,10 @@ void main() {
           expect(t.getSize(landscape), t.getSize(card));
           final title = find.descendant(of: card, matching: find.text(label));
           expect(t.widget<Text>(title).style?.color, foreground);
+          expect(
+            t.widget<Text>(title).style?.fontSize,
+            greaterThanOrEqualTo(21),
+          );
         }
         expect(
           t.getTopLeft(key('Series')).dy,
@@ -998,9 +1003,9 @@ void main() {
 
       await tapStyle(t, find.byTooltip('Show in library'));
       expect(find.text('Browse by'), findsOneWidget);
-      await tapStyle(t, key('pin-browse-folders'));
-      expect(find.text('Novels'), findsOneWidget);
-      await back();
+      expect(key('pin-browse-folders'), findsNothing);
+      expect(find.text('Folders'), findsNothing);
+      expect(key('pin-browse-series'), findsOneWidget);
       await tapStyle(t, find.text('Manage library'));
       expect(find.text('Create tag'), findsNothing);
       expect(key('pin-organize-tag'), findsNothing);

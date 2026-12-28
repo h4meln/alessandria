@@ -7,7 +7,6 @@ enum _Pin {
   bookmarks('Bookmarks', Icons.bookmarks_outlined),
   details('Details', Icons.info_outline),
   authors('Authors', Icons.person_outline),
-  folders('Folders', Icons.folder_outlined),
   series('Series', Icons.collections_bookmark_outlined),
   tags('Tags', Icons.sell_outlined),
   files('Add files', Icons.note_add_outlined),
@@ -53,11 +52,10 @@ enum _Area {
     count: 2,
   ),
   browse('Browse', 'Browse shortcuts', Icons.search, [
-    _Pin.folders,
     _Pin.authors,
     _Pin.series,
     _Pin.tags,
-  ]),
+  ], count: 0),
   organize('Manage library', 'Library tools', Icons.folder_copy_outlined, [
     _Pin.files,
     _Pin.folder,

@@ -172,7 +172,7 @@ void main() {
   });
 
   testWidgets(
-    'Settings hides the library FAB while scrolling reading controls',
+    'Settings keeps the library FAB fixed clear of controls while scrolling',
     (t) async {
       await start(t, width: 320);
       await useMainMenu(t, 'settings');
@@ -183,18 +183,28 @@ void main() {
         findsNothing,
       );
       final night = find.text('Colori caldi di notte');
+      final startRect = t.getRect(fab);
       await Scrollable.ensureVisible(t.element(night), alignment: .5);
       await t.pumpAndSettle();
-      expect(fab, findsNothing);
+      expect(t.getRect(fab), startRect);
+      expect(
+        t
+            .getRect(find.byKey(const PageStorageKey('alessandria-settings')))
+            .bottom,
+        lessThan(startRect.top),
+      );
       await t.tap(night);
       await t.pumpAndSettle();
       expect(s.prefs['night'], true);
-      t
+      final scroll = t
           .state<ScrollableState>(find.byType(Scrollable).first)
-          .position
-          .jumpTo(0);
+          .position;
+      scroll.jumpTo(scroll.maxScrollExtent);
       await t.pumpAndSettle();
-      expect(fab, findsOneWidget);
+      expect(t.getRect(fab), startRect);
+      scroll.jumpTo(0);
+      await t.pumpAndSettle();
+      expect(t.getRect(fab), startRect);
     },
   );
 

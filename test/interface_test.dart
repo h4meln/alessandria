@@ -100,11 +100,11 @@ void main() {
   }
 
   Finder formatButton(String name) => find.byKey(ValueKey('filter-$name'));
-  bool selected(WidgetTester t, String name) => t
+  bool isSelected(WidgetTester t, Finder label) => t
       .widget<Semantics>(
         find
-            .descendant(
-              of: formatButton(name),
+            .ancestor(
+              of: label,
               matching: find.byWidgetPredicate(
                 (w) => w is Semantics && w.properties.selected != null,
               ),
@@ -113,7 +113,9 @@ void main() {
       )
       .properties
       .selected!;
-
+  bool selected(WidgetTester t, String name) =>
+      isSelected(t, formatButton(name));
+  Finder tagFilter(String name) => find.byKey(ValueKey(('library-tag', name)));
   testWidgets('Books and Audio can be combined in the tag sheet and cleared', (
     t,
   ) async {
@@ -238,7 +240,7 @@ void main() {
         lessThan(t.getCenter(formatButton('Books')).dx),
       );
       expect(selected(t, 'Manga'), isTrue);
-      await t.tap(find.text('Clear filters'));
+      await t.tap(find.byTooltip('Clear filters'));
       await t.pumpAndSettle();
       await closeFilters(t);
       expect(find.byIcon(Icons.sell_outlined), findsOneWidget);
@@ -481,45 +483,65 @@ void main() {
       expect(tag.dx, lessThan(sort.dx));
       expect(sort.dx, lessThan(layout.dx));
       await openFilters(t);
-      expect(find.widgetWithText(FilterChip, 'verse'), findsOneWidget);
-      expect(find.byType(CheckboxListTile), findsNothing);
-      for (final name in ['Books', 'Audio', 'Images', 'Manga']) {
-        final target = formatButton(name);
-        expect(target, findsOneWidget);
+      expect(find.byType(FilterChip), findsNothing);
+      expect(find.text('Filters'), findsOneWidget);
+      expect(find.text('Folders'), findsNothing);
+      expect(find.text('Tags'), findsNothing);
+      for (final target in [
+        for (final name in ['Books', 'Audio', 'Images', 'Manga'])
+          formatButton(name),
+        tagFilter('verse'),
+      ]) {
+        final group = t.widget<SegmentedButton<int>>(
+          find.ancestor(
+            of: target,
+            matching: find.byType(SegmentedButton<int>),
+          ),
+        );
+        expect(group.multiSelectionEnabled, isTrue);
+        expect(group.emptySelectionAllowed, isTrue);
+        expect(group.style!.shape!.resolve({}), isA<StadiumBorder>());
+        expect(group.style!.side!.resolve({})!.width, 1);
         expect(
-          find.descendant(of: target, matching: find.byType(Icon)),
-          findsNothing,
+          find.descendant(
+            of: target,
+            matching: find.byIcon(Icons.check_rounded),
+          ),
+          isSelected(t, target) ? findsOneWidget : findsNothing,
         );
         expect(t.getSize(target).height, greaterThanOrEqualTo(48));
       }
-      BorderRadius corners(String name) {
-        final button = t.widget<FilledButton>(
-          find.descendant(
-            of: formatButton(name),
-            matching: find.byType(FilledButton),
-          ),
-        );
-        return (button.style!.shape!.resolve({}) as RoundedRectangleBorder)
-            .borderRadius
-            .resolve(TextDirection.ltr);
-      }
-
-      expect(corners('Books').topLeft.x, greaterThan(0));
-      expect(corners('Books').topRight, Radius.zero);
-      expect(corners('Audio').topLeft, Radius.zero);
-      expect(corners('Images').topRight.x, greaterThan(0));
       await t.tap(formatButton('Audio'));
       await t.pumpAndSettle();
-      expect(corners('Audio').topLeft, Radius.zero);
       expect(selected(t, 'Audio'), isTrue);
-      await t.tap(find.text('Favorites'));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Recent'));
-      await t.pumpAndSettle();
-      final segments = t.widget<SegmentedButton<String>>(
-        find.byType(SegmentedButton<String>),
-      );
-      expect(segments.selected, {'Favorites', 'Recent'});
+      Finder button(String name) => find.widgetWithText(FilledButton, name);
+      final favorites = button('Favorites'), recent = button('Recent');
+      final gap = t.getTopLeft(recent).dx - t.getTopRight(favorites).dx;
+      expect(gap, inInclusiveRange(2, 4));
+      for (final target in [favorites, recent]) {
+        final style = t.widget<FilledButton>(target).style!;
+        final corners = (style.shape!.resolve({}) as RoundedRectangleBorder)
+            .borderRadius
+            .resolve(TextDirection.ltr);
+        expect(corners.topLeft.x > corners.topRight.x, target == favorites);
+        expect(isSelected(t, target), isFalse);
+        await t.tap(target);
+        await t.pumpAndSettle();
+      }
+      for (final target in [favorites, recent]) {
+        expect(isSelected(t, target), isTrue);
+        expect(
+          t.widget<FilledButton>(target).style!.shape!.resolve({}),
+          isA<StadiumBorder>(),
+        );
+        expect(
+          find.descendant(
+            of: target,
+            matching: find.byIcon(Icons.check_rounded),
+          ),
+          findsOneWidget,
+        );
+      }
       expect(selected(t, 'Books'), isTrue);
     },
   );
@@ -572,7 +594,7 @@ void main() {
         ],
       });
       await t.pumpAndSettle();
-      Finder tag(String name) => find.widgetWithText(FilterChip, name);
+      Finder tag(String name) => tagFilter(name);
       Future<void> tap(Finder item) async {
         await t.ensureVisible(item);
         await t.pumpAndSettle();
@@ -599,18 +621,42 @@ void main() {
       await event('reader', null);
       await t.pumpAndSettle();
       await openFilters(t);
-      expect(t.widget<FilterChip>(tag('study')).selected, isTrue);
+      expect(isSelected(t, tag('study')), isTrue);
       await tap(tag('verse'));
       await closeFilters(t);
       expect(find.byKey(const ValueKey('book-row-c')), findsOneWidget);
       expect(find.byKey(const ValueKey('book-row-b')), findsOneWidget);
       expect(find.byKey(const ValueKey('book-row-a')), findsNothing);
       await openFilters(t);
-      await tap(find.text('Clear filters'));
-      expect(t.widget<FilterChip>(tag('study')).selected, isFalse);
-      expect(t.widget<FilterChip>(tag('verse')).selected, isFalse);
+      await tap(find.byTooltip('Clear filters'));
+      expect(isSelected(t, tag('study')), isFalse);
+      expect(isSelected(t, tag('verse')), isFalse);
     },
   );
+  testWidgets('A tag named Audio is independent of the Audio format', (
+    t,
+  ) async {
+    await load(t);
+    await event('library', {
+      ...s.library,
+      'tags': [
+        {'name': 'Audio', 'symbol': 'tag'},
+      ],
+    });
+    await t.pumpAndSettle();
+    await openFilters(t);
+    final tag = tagFilter('Audio');
+    await t.tap(tag);
+    await t.pumpAndSettle();
+    expect(isSelected(t, tag), isTrue);
+    expect(selected(t, 'Audio'), isFalse);
+    await t.tap(formatButton('Audio'));
+    await t.pumpAndSettle();
+    await t.tap(tag);
+    await t.pumpAndSettle();
+    expect(isSelected(t, tag), isFalse);
+    expect(selected(t, 'Audio'), isTrue);
+  });
   testWidgets('Start in Audio selects only Audio at launch', (t) async {
     await load(t, audioFirst: true);
     await openFilters(t);

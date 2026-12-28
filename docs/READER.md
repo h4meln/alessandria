@@ -4,17 +4,17 @@
 
 Swipe down from the top edge to reveal the time, notifications and battery, or swipe up from the bottom edge to reveal Android’s Back, Home and Recents buttons. Both bars hide again automatically. Android can also show the buttons while the keyboard is open.
 
-Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. In Settings the button leaves room for the controls as you scroll. It reappears at the top and bottom of the page. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
+Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. The lighthouse stays visible as you scroll through Settings, with space around it so you can reach every control. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
 
 The library opens with **Books** selected. To start with audiobooks, tap the **tag icon** and turn on **Start in Audio**. This option appears once the library contains audio. Returning from a title keeps the filters you chose.
 
-The **tag icon**, **Sort** and **Layout** stay below the camera cutout as you scroll. Tap the tag icon to open **Show in library**. Select one or more formats in the button group. Selected formats use the theme's accent color. Tap a selected format to remove it or use **Clear filters** to see all titles.
+The **tag icon**, **Sort** and **Layout** stay below the camera cutout as you scroll. Tap the tag icon to open **Show in library**. Under **Filters**, choose formats and personal tags. A check mark shows each selection. Tap again to remove a selection or tap the crossed-out filter icon to **Clear filters**.
 
 Hold a format and drag it onto another to change the shelf order. The library remembers the order across launches. Sorting still applies within each format. Select **Favorites**, **Recent** or both to narrow the results. **Recent** keeps the newest titles first.
 
-Under **Tags**, tap a personal tag to filter the library. Selecting several tags shows titles with at least one of them. These filters work together with the selected formats, **Favorites** and **Recent**. Use **+** to create a tag or the pencil to rename, change the icon or remove a tag. Assign tags to titles in **Edit details**.
+Selecting several tags shows titles with at least one of them. These filters work together with the selected formats, **Favorites** and **Recent**. Use **+** to create a tag or the pencil to rename, change the icon or remove a tag. Assign tags to titles in **Edit details**.
 
-Under **Browse by**, choose a series, publisher, publication year or author. Folders and pinned shortcuts are available below the four cards.
+Under **Browse by**, choose a series, publisher, publication year or author. Tap **Manage library** below the four cards to manage connected folders.
 
 Tap **Layout** to choose **Shelves**, **Full 3D**, **Covers** or **List**. Selecting a preview applies it immediately. With just **Audio** selected, the layout is saved separately.
 
