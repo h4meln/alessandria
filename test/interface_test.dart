@@ -122,6 +122,90 @@ void main() {
   );
 
   testWidgets(
+    'dragging a filter moves the shelves and survives a library reload',
+    (t) async {
+      await load(t);
+      s.setPref('shelfMode', 'Shelves');
+      await t.pumpAndSettle();
+      Finder chip(String name) => find.widgetWithText(FilterChip, name);
+      final drag = await t.startGesture(t.getCenter(chip('Audio')));
+      await t.pump(const Duration(milliseconds: 650));
+      await drag.moveTo(t.getCenter(chip('Books')));
+      await t.pump(const Duration(milliseconds: 180));
+      await drag.up();
+      await t.pumpAndSettle();
+      void verifyOrder() {
+        expect(
+          t.getCenter(chip('Audio')).dx,
+          lessThan(t.getCenter(chip('Books')).dx),
+        );
+        expect(t.widget<FilterChip>(chip('Audio')).selected, isFalse);
+        expect(
+          t
+              .widgetList<Shelves>(find.byType(Shelves, skipOffstage: false))
+              .map((row) => row.books.single['id']),
+          ['a', 'b'],
+        );
+      }
+
+      verifyOrder();
+      final saved = jsonDecode(jsonEncode(s.library)) as Data;
+      expect(saved['settings']['libraryFilterOrder'].first, 'Audio');
+      await event('library', saved);
+      await t.pumpAndSettle();
+      verifyOrder();
+      s.setPref('shelfMode', 'Full 3D');
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widgetList<ModelShelves>(
+              find.byType(ModelShelves, skipOffstage: false),
+            )
+            .map((row) => row.books.single['id']),
+        ['a', 'b'],
+      );
+      await t.tap(chip('Audio'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Layout'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Shelves'));
+      await t.pumpAndSettle();
+      expect(s.prefs['audioShelfMode'], 'Shelves');
+      expect(s.prefs['shelfMode'], 'Full 3D');
+      expect(t.widget<Shelves>(find.byType(Shelves)).books.single['id'], 'a');
+    },
+  );
+  testWidgets(
+    'more filters reorder across rows without selecting the dragged filter',
+    (t) async {
+      await load(t);
+      await t.tap(find.widgetWithText(ActionChip, 'More'));
+      await t.pumpAndSettle();
+      Finder chip(String name) => find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.widgetWithText(FilterChip, name),
+      );
+      final drag = await t.startGesture(t.getCenter(chip('Manga')));
+      await t.pump(const Duration(milliseconds: 650));
+      await drag.moveTo(t.getCenter(chip('Books')));
+      await t.pump(const Duration(milliseconds: 180));
+      await drag.up();
+      await t.pumpAndSettle();
+      expect(s.prefs.items('libraryFilterOrder').first, 'Manga');
+      expect(t.widget<FilterChip>(chip('Manga')).selected, isFalse);
+      await t.tap(chip('Manga'));
+      await t.pumpAndSettle();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widgetList<FilterChip>(find.byType(FilterChip))
+            .map((c) => (c.label as Text).data),
+        ['Manga', 'Books', 'Audio'],
+      );
+    },
+  );
+  testWidgets(
     'reader title pans only on overflow and respects reduced motion',
     (t) async {
       await load(t);
@@ -340,16 +424,39 @@ void main() {
       await t.pumpWidget(const SizedBox());
     },
   );
+  testWidgets(
+    'the app icon stays in the Home app bar above the scrolling filters',
+    (t) async {
+      await load(t);
+      t.view.physicalSize = const Size(320, 420);
+      await t.pumpAndSettle();
+      final brand = find.byKey(const ValueKey('library-brand'));
+      final bar = find.byType(AppBar);
+      final books = find.widgetWithText(FilterChip, 'Books');
+      expect(find.descendant(of: bar, matching: brand), findsOneWidget);
+      expect(t.getRect(books).top, greaterThanOrEqualTo(t.getRect(bar).bottom));
+      expect(t.widget<Material>(brand).shape, isA<StadiumBorder>());
+      expect(
+        find.descendant(of: brand, matching: find.byType(Image)),
+        findsOneWidget,
+      );
+      expect(find.text('Alessandria'), findsNothing);
+      expect(find.byTooltip('Search'), findsNothing);
+      expect(find.byTooltip('Settings'), findsNothing);
+      final initial = t.getRect(brand);
+      final filtersTop = t.getRect(books).top;
+      await t.drag(books, const Offset(0, -80));
+      await t.pumpAndSettle();
+      expect(t.getRect(brand), initial);
+      expect(t.getRect(books).top, lessThan(filtersTop));
+    },
+  );
   testWidgets('reading card separates reading from immediate audio resume', (
     t,
   ) async {
     await load(t);
     s.setPref('bookFont', 'monospace');
     await t.pumpAndSettle();
-    expect(
-      t.widget<Text>(find.text('Alessandria')).style?.fontFamily,
-      'Instrument Serif',
-    );
     final read = find.descendant(
       of: find.byType(ContinueCard),
       matching: find.text('Continue'),
@@ -457,8 +564,18 @@ void main() {
     await t.tap(find.byTooltip('Layout'));
     await t.pumpAndSettle();
     expect(find.text('Library layout'), findsOneWidget);
+    final flat = t.getCenter(find.text('Shelves'));
+    final threeD = t.getCenter(find.text('Full 3D'));
+    final covers = t.getCenter(find.text('Covers'));
+    final list = t.getCenter(find.text('List'));
+    expect(flat.dy, threeD.dy);
+    expect(covers.dy, list.dy);
+    expect(flat.dx, covers.dx);
+    expect(threeD.dx, list.dx);
+    expect(flat.dy, lessThan(covers.dy));
+    expect(flat.dx, lessThan(threeD.dx));
     for (final label in ['Shelves', 'Covers', 'List', 'Full 3D']) {
-      expect(find.widgetWithText(ListTile, label), findsOneWidget);
+      expect(find.widgetWithText(InkWell, label), findsOneWidget);
     }
   });
   testWidgets(
@@ -551,17 +668,28 @@ void main() {
     await t.pumpAndSettle();
     expect(sent.last['op'], 'files');
   });
-  testWidgets('restored filter scrolls into view and layout shows icons', (
-    t,
-  ) async {
-    s.shelfPosition = {'kind': 'Images'};
-    await load(t);
-    expect(t.getRect(find.text('Images')).right, lessThan(320));
-    await t.tap(find.byTooltip('Layout'));
-    await t.pumpAndSettle();
-    expect(find.byIcon(Icons.view_in_ar_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.grid_view_rounded), findsWidgets);
-  });
+  testWidgets(
+    'restored filter stays visible and layout selects its current preview',
+    (t) async {
+      s.shelfPosition = {'kind': 'Images'};
+      await load(t);
+      expect(t.getRect(find.text('Images')).right, lessThan(320));
+      await t.tap(find.byTooltip('Layout'));
+      await t.pumpAndSettle();
+      final sheet = find.byType(BottomSheet);
+      expect(
+        find.descendant(of: sheet, matching: find.byType(Card)),
+        findsNWidgets(4),
+      );
+      expect(
+        find.descendant(of: sheet, matching: find.byIcon(Icons.check)),
+        findsOneWidget,
+      );
+      await t.tap(find.text('List'));
+      await t.pumpAndSettle();
+      expect(s.prefs['shelfMode'], 'List');
+    },
+  );
   testWidgets('paired book shows recording, and removal has an error color', (
     t,
   ) async {

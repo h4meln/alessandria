@@ -50,6 +50,7 @@ void main() {
   const release = {'available': '0.6.21', 'size': 4194304};
   test('a deferred launch check runs when playback stops', () async {
     final s = session();
+    s.prefs['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
     s.sound = {'id': 'a'};
     s.pending.complete(release);
     final prompts = <String>[];
@@ -73,8 +74,10 @@ void main() {
       expect(prompts, ['updateAvailable 0.6.21']);
       expect(s.downloads, [false]);
       expect(s.update.value['available'], '0.6.21');
-      s.prefs.remove('updatedAt');
-      await s.checkUpdate();
+      s.didChangeAppLifecycleState(AppLifecycleState.paused);
+      s.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await Future<void>.delayed(Duration.zero);
+      expect(s.downloads, [false]);
       expect(prompts, hasLength(1));
     },
   );

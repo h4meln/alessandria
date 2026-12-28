@@ -223,10 +223,11 @@ Widget _settingsScroll(
   VoidCallback back, {
   bool reserve = false,
 }) {
-  final compact =
-      MediaQuery.sizeOf(c).width < 380 ||
-      MediaQuery.sizeOf(c).height < 850 ||
-      MediaQuery.textScalerOf(c).scale(1) > 1.05;
+  // Only a wide side margin can keep the floating menu clear of every
+  // switch and preset. The height of the islands varies with the locale.
+  const contentWidth = 620.0, menuSpace = 80.0;
+  final reserveMenu =
+      reserve && MediaQuery.sizeOf(c).width < contentWidth + 2 * menuSpace;
   final actions = _settingsActions(c, s);
   final cs = colors(c);
   return DecoratedBox(
@@ -243,9 +244,9 @@ Widget _settingsScroll(
       top: false,
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 620),
+          constraints: const BoxConstraints(maxWidth: contentWidth),
           child: Padding(
-            padding: EdgeInsets.only(bottom: reserve && compact ? 80 : 0),
+            padding: EdgeInsets.only(bottom: reserveMenu ? menuSpace : 0),
             child: CustomScrollView(
               key: const PageStorageKey('alessandria-settings'),
               slivers: [
@@ -744,7 +745,7 @@ List<Widget> _updateContents(BuildContext c, Session s) {
           'automaticUpdates',
           'Automatic updates',
           fallback: true,
-          info: tr(c, 'Check daily and tell me when an update is available.'),
+          info: tr(c, 'Check at launch and when returning after an hour.'),
         ),
         _switch(
           c,

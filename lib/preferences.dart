@@ -77,6 +77,7 @@ const _translations = <String, String>{
   'Show all': 'Mostra tutto',
   'Back to Browse': 'Torna a Sfoglia',
   'Layout': 'Disposizione',
+  'Library layout': 'Disposizione della libreria',
   'Word or phrase': 'Parola o frase',
   'No matching languages': 'Nessuna lingua corrispondente',
   'Remove': 'Rimuovi',
@@ -654,8 +655,7 @@ const _translations = <String, String>{
   'Keep local copies of new folder books': 'Copia i nuovi libri dalle cartelle',
   'Clear temporary files': 'Elimina file temporanei',
   'Checkpoints': 'Punti di ripresa trascrizione',
-  'Check daily and tell me when an update is available.':
-      'Controlla ogni giorno e avvisami se è disponibile un aggiornamento.',
+  'Check at launch and when returning after an hour.': 'Controlla all’avvio e al rientro se è passata almeno un’ora dall’ultimo controllo.',
   'Update available': 'Aggiornamento disponibile',
   'Alessandria {version} is ready to download.':
       'Puoi scaricare Alessandria {version}.',

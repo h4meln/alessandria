@@ -973,10 +973,12 @@ void main() {
       },
     };
     s.setPref('screenStyles', styles);
+    s.setPref('libraryFilterOrder', ['Audio', 'Books']);
     await s.store.queue;
     final copy = Store(dir.path);
     await copy.load();
     expect(copy.index['prefs']['screenStyles'], styles);
+    expect(copy.index['prefs']['libraryFilterOrder'], ['Audio', 'Books']);
     expect(copy.index.rows('books').single['pageOffset'], 120);
   });
 }

@@ -138,6 +138,7 @@ Widget _previewChoice(
           button: true,
           selected: selected,
           inMutuallyExclusiveGroup: true,
+          onTap: press,
           child: ExcludeSemantics(
             child: InkWell(
               onTap: press,
@@ -145,7 +146,7 @@ Widget _previewChoice(
               child: Column(
                 children: [
                   AspectRatio(
-                    aspectRatio: portrait ? .76 : .99,
+                    aspectRatio: portrait ? .76 : 1.24,
                     child: Card.outlined(
                       margin: EdgeInsets.zero,
                       clipBehavior: Clip.antiAlias,
@@ -387,97 +388,6 @@ class _NightHalf extends CustomClipper<Path> {
   bool shouldReclip(_NightHalf oldClipper) => false;
 }
 
-Widget _libraryIsland(BuildContext c, Session s) {
-  final mode = s.prefs.str('shelfMode', 'Shelves');
-  final folders = s.library
-      .rows('folders')
-      .where((f) => f['id'] != '')
-      .map((f) => f.str('name', f.str('title')).split('/').last)
-      .where((e) => e.isNotEmpty)
-      .toList();
-  return _Island(_it(c, 'Libreria', 'Library'), [
-    ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-      leading: _iconSeal(c, Icons.folder_outlined, role: 2),
-      title: Text(
-        tr(c, 'Folders and tags'),
-        style: Theme.of(c).textTheme.titleMediumEmphasized,
-      ),
-      subtitle: folders.isEmpty
-          ? Text(_it(c, 'Collega una cartella', 'Connect a folder'))
-          : Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                for (final name in folders.take(2))
-                  Container(
-                    margin: const EdgeInsets.only(top: 5),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: ShapeDecoration(
-                      shape: const StadiumBorder(),
-                      color: colors(c).onTertiaryContainer
-                          .withValues(alpha: .09),
-                    ),
-                    child: Text(
-                      name,
-                      style: Theme.of(c).textTheme.labelMedium,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-            ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => organize(c, s),
-    ),
-    _islandToggle(
-      c,
-      s,
-      'audioFirst',
-      Icons.headphones_rounded,
-      _it(c, 'Apri su Audio', 'Start in Audio'),
-      role: 2,
-      hint: _it(
-        c,
-        'Mostra gli audiolibri all’avvio.',
-        'Show audiobooks at startup.',
-      ),
-    ),
-    const SizedBox(height: 14),
-    LayoutBuilder(
-      builder: (c, box) {
-        final across =
-            box.maxWidth >= 320 && MediaQuery.textScalerOf(c).scale(14) <= 17
-            ? 4
-            : 2;
-        final modes = ['Shelves', 'Full 3D', 'Covers', 'List'];
-        return Column(
-          spacing: 10,
-          children: [
-            for (int j = 0; j < 4; j += across)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final v in modes.skip(j).take(across))
-                    _previewChoice(
-                      c,
-                      tr(c, v),
-                      _previewLibrary(c, v),
-                      mode == v,
-                      () => s.setPref('shelfMode', v),
-                    ),
-                ],
-              ),
-          ],
-        );
-      },
-    ),
-  ], role: 2);
-}
-
 Widget _appearanceIsland(BuildContext c, Session s) {
   final mode = s.prefs.str('brightness', 'System');
   return _Island(_it(c, 'Aspetto', 'Appearance'), [
@@ -506,42 +416,7 @@ Widget _appearanceIsland(BuildContext c, Session s) {
 }
 
 Widget _colourIsland(BuildContext c, Session s) {
-  final mode = s.prefs.str('brightness', 'System');
   return _Island(_it(c, 'Schema colori', 'Color scheme'), [
-    Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 10,
-        children: [
-          for (final name in [
-            ...palettes.keys,
-            if (s.prefs.items('systemPalette').length == 5) 'System colors',
-            'Custom color',
-          ])
-            _swatch(c, s, name),
-        ],
-      ),
-    ),
-    _islandLabel(c, _paletteName(c, s)),
-    SwitchListTile(
-      secondary: _iconSeal(c, Icons.contrast, role: 1),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-      title: Text(
-        _it(c, 'Nero puro', 'Pure black'),
-        style: Theme.of(c).textTheme.titleMediumEmphasized,
-      ),
-      subtitle: Text(
-        _it(
-          c,
-          'Usa il nero assoluto sugli schermi OLED con il tema scuro.',
-          'Use the OLED dark theme',
-        ),
-      ),
-      value: mode == 'OLED',
-      onChanged: (v) => s.setPref('brightness', v ? 'OLED' : 'Dark'),
-    ),
-    const SizedBox(height: 12),
     _islandLink(
       c,
       Icons.palette_outlined,
@@ -963,8 +838,6 @@ Widget _listenIsland(BuildContext c, Session s) =>
     ], role: 3);
 
 List<Widget> _settingsContent(BuildContext c, Session s) => [
-  _libraryIsland(c, s),
-  _appearanceIsland(c, s),
   _colourIsland(c, s),
   _listenIsland(c, s),
   _Island(_it(c, 'Lettura e fumetti', 'Reading and comics'), [

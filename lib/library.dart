@@ -18,7 +18,7 @@ class _LibraryState extends State<LibraryScreen> {
   bool searching = false;
   int tab = 0;
   bool _showMenu = true, _menuTop = true;
-  static const filters = [
+  static const defaultFilters = [
     'Books',
     'Audio',
     'Manga',
@@ -26,6 +26,22 @@ class _LibraryState extends State<LibraryScreen> {
     'Recent',
     'Images',
   ];
+  List<String> get filters => <String>{
+    ...s.prefs
+        .items('libraryFilterOrder')
+        .whereType<String>()
+        .where(defaultFilters.contains),
+    ...defaultFilters,
+  }.toList();
+
+  void _moveFilter(String from, String to) {
+    final ordered = filters;
+    final target = ordered.indexOf(to);
+    if (from == to || target < 0 || !ordered.remove(from)) return;
+    ordered.insert(target, from);
+    s.setPref('libraryFilterOrder', ordered);
+  }
+
   void selectKind(String value) => setState(() {
     if (!kinds.add(value)) kinds.remove(value);
   });
@@ -74,35 +90,193 @@ class _LibraryState extends State<LibraryScreen> {
     }
   }
 
+  Widget _libraryPill(BuildContext c) => Semantics(
+    label: 'Alessandria',
+    header: true,
+    excludeSemantics: true,
+    child: Material(
+      key: const ValueKey('library-brand'),
+      color: colors(c).primaryContainer,
+      shape: const StadiumBorder(),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 3),
+        child: SizedBox.square(dimension: 34, child: _appArt()),
+      ),
+    ),
+  );
+
+  Widget _libraryFilters(BuildContext context, bool narrow) {
+    final visible = filters
+        .where((k) => k == 'Books' || k == 'Audio' || kinds.contains(k))
+        .toList();
+    return Wrap(
+      spacing: narrow ? 4 : 6,
+      runSpacing: 2,
+      children: [
+        for (final k in visible)
+          _filterChip(context, k, visible, () => selectKind(k), narrow: narrow),
+        ActionChip(
+          visualDensity: VisualDensity.standard,
+          padding: narrow
+              ? const EdgeInsets.symmetric(horizontal: 4, vertical: 6)
+              : null,
+          labelPadding: const EdgeInsets.symmetric(horizontal: 3),
+          avatar: const Icon(Icons.tune, size: 18),
+          label: Text(tr(context, 'More')),
+          onPressed: () => moreFilters(context),
+        ),
+      ],
+    );
+  }
+
+  Widget _filterChip(
+    BuildContext context,
+    String k,
+    List<String> order,
+    VoidCallback onTap, {
+    bool narrow = false,
+  }) {
+    final index = order.indexOf(k);
+    final chip = FilterChip(
+      showCheckmark: false,
+      avatar: Icon(
+        kinds.contains(k)
+            ? Icons.check_rounded
+            : k == 'Books'
+            ? Icons.menu_book_rounded
+            : k == 'Audio'
+            ? Icons.headphones_rounded
+            : Icons.filter_alt_outlined,
+        size: 18,
+      ),
+      visualDensity: VisualDensity.standard,
+      shape: kinds.contains(k)
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(_corner(context, 13)),
+            )
+          : RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(_corner(context, 20)),
+            ),
+      padding: narrow
+          ? const EdgeInsets.symmetric(horizontal: 6, vertical: 6)
+          : null,
+      labelPadding: EdgeInsets.symmetric(horizontal: narrow ? 3 : 6),
+      label: Text(tr(context, k)),
+      selected: kinds.contains(k),
+      onSelected: (_) => onTap(),
+    );
+    return Semantics(
+      key: ValueKey('filter-$k'),
+      customSemanticsActions: {
+        if (index > 0)
+          CustomSemanticsAction(
+            label: _it(context, 'Sposta prima', 'Move earlier'),
+          ): () =>
+              _moveFilter(k, order[index - 1]),
+        if (index + 1 < order.length)
+          CustomSemanticsAction(
+            label: _it(context, 'Sposta dopo', 'Move later'),
+          ): () =>
+              _moveFilter(k, order[index + 1]),
+      },
+      child: DragTarget<String>(
+        onWillAcceptWithDetails: (d) => d.data != k && order.contains(d.data),
+        onAcceptWithDetails: (d) => _moveFilter(d.data, k),
+        builder: (c, incoming, _) => AnimatedScale(
+          scale: incoming.isEmpty ? 1 : .92,
+          duration: _motion(c, 140),
+          child: LongPressDraggable<String>(
+            data: k,
+            maxSimultaneousDrags: 1,
+            feedback: Material(
+              type: MaterialType.transparency,
+              child: Transform.translate(
+                offset: const Offset(0, 30),
+                child: Chip(
+                  elevation: 5,
+                  backgroundColor: colors(c).primaryContainer,
+                  avatar: const Icon(Icons.drag_indicator_rounded, size: 18),
+                  label: Text(tr(c, k)),
+                ),
+              ),
+            ),
+            childWhenDragging: Opacity(opacity: .32, child: chip),
+            child: chip,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _layoutGrid(BuildContext c, List<String> choices, String mode) {
+    final key = kind == 'Audio' ? 'audioShelfMode' : 'shelfMode';
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 384),
+        child: Column(
+          spacing: 16,
+          children: [
+            for (int i = 0; i < choices.length; i += 2)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final layout in choices.skip(i).take(2))
+                    _previewChoice(
+                      c,
+                      tr(c, layout),
+                      _previewLibrary(c, layout),
+                      layout == mode,
+                      () {
+                        Navigator.pop(c);
+                        s.setPref(key, layout);
+                      },
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void moreFilters(BuildContext context) => sheet(
     context,
     'Show in library',
     (c) => [
       StatefulBuilder(
-        builder: (c, redraw) => Wrap(
-          spacing: 8,
-          children: [
-            for (final k in filters)
-              FilterChip(
-                visualDensity: VisualDensity.standard,
-                label: Text(tr(c, k)),
-                selected: kinds.contains(k),
-                onSelected: (_) => redraw(() => selectKind(k)),
-              ),
-            if (kinds.isNotEmpty || folder != null || field.isNotEmpty)
-              TextButton.icon(
-                icon: const Icon(Icons.filter_alt_off_outlined),
-                label: Text(tr(c, 'Clear filters')),
-                onPressed: () => redraw(
-                  () => setState(() {
-                    kinds.clear();
-                    folder = null;
-                    field = '';
-                    filter = '';
-                  }),
+        builder: (c, redraw) => ListenableBuilder(
+          listenable: s,
+          builder: (c, _) => Wrap(
+            spacing: 8,
+            children: [
+              for (final k in filters)
+                _filterChip(c, k, filters, () => redraw(() => selectKind(k))),
+              if (kinds.isNotEmpty || folder != null || field.isNotEmpty)
+                TextButton.icon(
+                  icon: const Icon(Icons.filter_alt_off_outlined),
+                  label: Text(tr(c, 'Clear filters')),
+                  onPressed: () => redraw(
+                    () => setState(() {
+                      kinds.clear();
+                      folder = null;
+                      field = '';
+                      filter = '';
+                    }),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text(
+          _it(
+            c,
+            'Tieni premuto un filtro e trascinalo per riordinare gli scaffali.',
+            'Touch and hold a filter, then drag it to reorder the shelves.',
+          ),
+          style: Theme.of(c).textTheme.bodySmall,
         ),
       ),
       if (s.books.any((b) => b['kind'] == 'audio'))
@@ -347,6 +521,30 @@ class _LibraryState extends State<LibraryScreen> {
     super.dispose();
   }
 
+  String? _formatFilter(Data b) => switch (b['kind']) {
+    'epub' || 'text' || 'pdf' => 'Books',
+    'audio' => 'Audio',
+    'manga' when b['label'] != 'Image' => 'Manga',
+    _ => b['label'] == 'Image' ? 'Images' : null,
+  };
+
+  // Keep the catalogue's sort inside each format. Until the user moves a
+  // chip, keep their original mixed shelf, including the global sort order.
+  List<List<Data>> _orderedShelves(List<Data> books) {
+    if (searching ||
+        kinds.contains('Recent') ||
+        s.prefs.items('libraryFilterOrder').isEmpty)
+      return [books];
+    final groups = <String?, List<Data>>{};
+    for (final book in books) {
+      (groups[_formatFilter(book)] ??= []).add(book);
+    }
+    return [
+      for (final name in [...filters, null])
+        if (groups[name] case final group?) group,
+    ];
+  }
+
   List<Data> get results {
     // Formats are alternatives. Favorites and Recent narrow that union.
     final formats = kinds.difference(const {'Favorites', 'Recent'});
@@ -373,13 +571,7 @@ class _LibraryState extends State<LibraryScreen> {
       if (kinds.contains('Recent') &&
           (b.integer('opened') <= 0 || b.flag('readingHidden')))
         return false;
-      return formats.isEmpty ||
-          formats.contains(switch (b['kind']) {
-            'epub' || 'text' || 'pdf' => 'Books',
-            'audio' => 'Audio',
-            'manga' when b['label'] != 'Image' => 'Manga',
-            _ => b['label'] == 'Image' ? 'Images' : null,
-          });
+      return formats.isEmpty || formats.contains(_formatFilter(b));
     }).toList();
   }
 
@@ -515,19 +707,30 @@ class _LibraryState extends State<LibraryScreen> {
       ),
     ],
   );
+  String get _layout => kind == 'Audio'
+      ? s.prefs.str('audioShelfMode', 'List')
+      : s.prefs.str('shelfMode', switch (kind) {
+          'Images' => 'Covers',
+          'Recent' => 'List',
+          _ => 'Shelves',
+        });
+
   @override
   Widget build(BuildContext context) => _Surface(
     s,
     tab == 2
         ? _Area.settings
-        : tab == 0 && s.prefs['shelfMode'] == 'Full 3D'
+        : tab == 0 && _layout == 'Full 3D'
         ? null
         : _Area.library,
     _body,
   );
   Widget _body(BuildContext context) {
     final recent = tab == 0 ? s.recent : <Data>[];
-    final filtered = tab == 0 ? results : <Data>[];
+    final shelves = tab == 0 ? _orderedShelves(results) : <List<Data>>[];
+    final filtered = shelves.length == 1
+        ? shelves.single
+        : shelves.expand((g) => g).toList();
     final recentsOnly =
         searching &&
         query.isEmpty &&
@@ -540,13 +743,7 @@ class _LibraryState extends State<LibraryScreen> {
       filtered.sort(
         (a, b) => b.integer('opened').compareTo(a.integer('opened')),
       );
-    final mode = kind == 'Audio'
-        ? s.prefs.str('audioShelfMode', 'List')
-        : s.prefs.str('shelfMode', switch (kind) {
-            'Images' => 'Covers',
-            'Recent' || 'Audio' => 'List',
-            _ => 'Shelves',
-          });
+    final mode = _layout;
     final empty = s.books.isEmpty;
     final hero =
         !searching &&
@@ -568,9 +765,9 @@ class _LibraryState extends State<LibraryScreen> {
     final cs = colors(context);
     const layouts = {
       'Shelves': Icons.view_week_outlined,
+      'Full 3D': Icons.view_in_ar_outlined,
       'Covers': Icons.grid_view_rounded,
       'List': Icons.view_list_outlined,
-      'Full 3D': Icons.view_in_ar_outlined,
     };
     final activeSearch = tab == 0 && searching;
     final narrow =
@@ -607,20 +804,6 @@ class _LibraryState extends State<LibraryScreen> {
             : AppBar(
                 titleSpacing: 16,
                 toolbarHeight: searching ? 76 : null,
-                actions: searching
-                    ? null
-                    : [
-                        action(
-                          tr(context, 'Search'),
-                          Icons.search_rounded,
-                          () => _navigate(context, _LibraryAction.search),
-                        ),
-                        action(
-                          tr(context, 'Settings'),
-                          Icons.settings_outlined,
-                          () => _navigate(context, _LibraryAction.settings),
-                        ),
-                      ],
                 title: searching
                     ? SearchBar(
                         shape: const WidgetStatePropertyAll(StadiumBorder()),
@@ -659,13 +842,7 @@ class _LibraryState extends State<LibraryScreen> {
                         onChanged: (v) =>
                             setState(() => query = v.trim().toLowerCase()),
                       )
-                    : FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          'Alessandria',
-                          style: displayType(context, 34),
-                        ),
-                      ),
+                    : _libraryPill(context),
               ),
         floatingActionButton: tab == 2 && !_showMenu
             ? null
@@ -735,7 +912,7 @@ class _LibraryState extends State<LibraryScreen> {
                         controller: libraryScroll,
                         key: PageStorageKey((
                           mode,
-                          filters.where(kinds.contains).join(','),
+                          defaultFilters.where(kinds.contains).join(','),
                           field,
                           filter,
                           folder,
@@ -810,77 +987,7 @@ class _LibraryState extends State<LibraryScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Wrap(
-                                      spacing: narrow ? 4 : 6,
-                                      runSpacing: 2,
-                                      children: [
-                                        for (final k in filters.where(
-                                          (k) =>
-                                              k == 'Books' ||
-                                              k == 'Audio' ||
-                                              kinds.contains(k),
-                                        ))
-                                          FilterChip(
-                                            showCheckmark: false,
-                                            avatar: Icon(
-                                              kinds.contains(k)
-                                                  ? Icons.check_rounded
-                                                  : k == 'Books'
-                                                  ? Icons.menu_book_rounded
-                                                  : k == 'Audio'
-                                                  ? Icons.headphones_rounded
-                                                  : Icons.filter_alt_outlined,
-                                              size: 18,
-                                            ),
-                                            visualDensity:
-                                                VisualDensity.standard,
-                                            shape: kinds.contains(k)
-                                                ? RoundedRectangleBorder(
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          _corner(context, 13),
-                                                        ),
-                                                  )
-                                                : RoundedRectangleBorder(
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          _corner(context, 20),
-                                                        ),
-                                                  ),
-                                            padding: narrow
-                                                ? const EdgeInsets.symmetric(
-                                                    horizontal: 6,
-                                                    vertical: 6,
-                                                  )
-                                                : null,
-                                            labelPadding: EdgeInsets.symmetric(
-                                              horizontal: narrow ? 3 : 6,
-                                            ),
-                                            label: Text(tr(context, k)),
-                                            selected: kinds.contains(k),
-                                            onSelected: (_) => selectKind(k),
-                                          ),
-                                        ActionChip(
-                                          visualDensity: VisualDensity.standard,
-                                          padding: narrow
-                                              ? const EdgeInsets.symmetric(
-                                                  horizontal: 4,
-                                                  vertical: 6,
-                                                )
-                                              : null,
-                                          labelPadding:
-                                              const EdgeInsets.symmetric(
-                                                horizontal: 3,
-                                              ),
-                                          avatar: const Icon(
-                                            Icons.tune,
-                                            size: 18,
-                                          ),
-                                          label: Text(tr(context, 'More')),
-                                          onPressed: () => moreFilters(context),
-                                        ),
-                                      ],
-                                    ),
+                                    _libraryFilters(context, narrow),
                                     if (hero) const SizedBox(height: 8),
                                     if (hero)
                                       ValueListenableBuilder(
@@ -1019,39 +1126,11 @@ class _LibraryState extends State<LibraryScreen> {
                                               context,
                                               'Library layout',
                                               (c) => [
-                                                group(c, [
-                                                  for (final entry
-                                                      in layouts.entries)
-                                                    ListTile(
-                                                      selected:
-                                                          entry.key == mode,
-                                                      selectedTileColor: colors(
-                                                        c,
-                                                      ).secondaryContainer,
-                                                      leading: Icon(
-                                                        entry.value,
-                                                      ),
-                                                      title: Text(
-                                                        tr(c, entry.key),
-                                                      ),
-                                                      trailing:
-                                                          entry.key == mode
-                                                          ? const Icon(
-                                                              Icons
-                                                                  .check_rounded,
-                                                            )
-                                                          : null,
-                                                      onTap: () {
-                                                        Navigator.pop(c);
-                                                        s.setPref(
-                                                          kind == 'Audio'
-                                                              ? 'audioShelfMode'
-                                                              : 'shelfMode',
-                                                          entry.key,
-                                                        );
-                                                      },
-                                                    ),
-                                                ]),
+                                                _layoutGrid(
+                                                  c,
+                                                  layouts.keys.toList(),
+                                                  mode,
+                                                ),
                                               ],
                                             ),
                                           ),
@@ -1144,10 +1223,24 @@ class _LibraryState extends State<LibraryScreen> {
                                                 kind == 'Audio' ||
                                                 kinds.isEmpty && !hero),
                                       )
-                                    : mode == 'Shelves'
-                                    ? Shelves(s, filtered)
-                                    : mode == 'Full 3D'
-                                    ? ModelShelves(s, filtered)
+                                    : mode == 'Shelves' || mode == 'Full 3D'
+                                    ? SliverMainAxisGroup(
+                                        slivers: [
+                                          for (final group in shelves)
+                                            if (mode == 'Full 3D')
+                                              ModelShelves(s, group)
+                                            else
+                                              Shelves(
+                                                s,
+                                                group,
+                                                showList: identical(
+                                                  group,
+                                                  shelves.first,
+                                                ),
+                                                audio: kind == 'Audio',
+                                              ),
+                                        ],
+                                      )
                                     : mode == 'Covers'
                                     ? SliverGrid.builder(
                                         gridDelegate:
@@ -1847,7 +1940,14 @@ class _WelcomeShelf extends StatelessWidget {
 }
 
 class Shelves extends StatelessWidget {
-  const Shelves(this.s, this.books, {super.key});
+  const Shelves(
+    this.s,
+    this.books, {
+    super.key,
+    this.showList = true,
+    this.audio = false,
+  });
+  final bool showList, audio;
   final Session s;
   final List<Data> books;
   @override
@@ -1907,7 +2007,7 @@ class Shelves extends StatelessWidget {
                     borderRadius: BorderRadius.circular(_corner(context, 4)),
                   ),
                 ),
-                if (i == 0 && books.length > 1)
+                if (showList && i == 0 && books.length > 1)
                   Row(
                     children: [
                       Expanded(
@@ -1925,7 +2025,10 @@ class Shelves extends StatelessWidget {
                         ),
                       ),
                       TextButton.icon(
-                        onPressed: () => s.setPref('shelfMode', 'List'),
+                        onPressed: () => s.setPref(
+                          audio ? 'audioShelfMode' : 'shelfMode',
+                          'List',
+                        ),
                         icon: const Icon(Icons.list),
                         label: Text(tr(c, 'See list')),
                       ),

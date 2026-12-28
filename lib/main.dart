@@ -13,6 +13,7 @@ import 'package:koni_rar/koni_rar.dart' show RarFormat;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart' as physics;
 import 'package:flutter/rendering.dart' show RenderProxyBox;
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as path;
@@ -75,7 +76,6 @@ class _AppState extends State<Alessandria> with WidgetsBindingObserver {
   Session get s => widget.session;
   final nav = GlobalKey<NavigatorState>();
   final messages = GlobalKey<ScaffoldMessengerState>();
-  bool? fullscreen;
   bool keyboardOpen = false;
   Timer? restoreBars;
   Object? paletteKey;
@@ -86,7 +86,6 @@ class _AppState extends State<Alessandria> with WidgetsBindingObserver {
     super.initState();
     s.onPrompt = handle;
     WidgetsBinding.instance.addObserver(this);
-    s.addListener(updateBars);
     updateBars();
     if (s is NativeSession)
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -94,16 +93,9 @@ class _AppState extends State<Alessandria> with WidgetsBindingObserver {
       });
   }
 
-  // The reader controls are overlays. Changing the system bar insets when
-  // toggling them would repaginate the book and move the selected word.
-  bool get immersive => s.reading && s.reader['kind'] != 'audio';
-
-  void updateBars({bool force = false}) {
-    final hide = immersive;
-    if ((!force && hide == fullscreen) || widget.canvas != null) return;
-    fullscreen = hide;
-    if (s is NativeSession && Platform.isAndroid) {
-      unawaited(s.channel.invokeMethod<void>('readerBars', {'reading': hide}));
+  void updateBars() {
+    if (widget.canvas == null && s is NativeSession && Platform.isAndroid) {
+      unawaited(s.channel.invokeMethod<void>('readerBars'));
     }
   }
 
@@ -117,10 +109,7 @@ class _AppState extends State<Alessandria> with WidgetsBindingObserver {
     // Android temporarily requires navigation while typing and for the
     // first second after dismissal. Leave swipe-revealed bars to Android.
     if (!visible) {
-      restoreBars = Timer(
-        const Duration(milliseconds: 1100),
-        () => updateBars(force: true),
-      );
+      restoreBars = Timer(const Duration(milliseconds: 1100), updateBars);
     }
   }
 
@@ -252,7 +241,6 @@ class _AppState extends State<Alessandria> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     restoreBars?.cancel();
-    s.removeListener(updateBars);
     s.dispose();
     super.dispose();
   }
@@ -287,8 +275,10 @@ class _AppState extends State<Alessandria> with WidgetsBindingObserver {
         debugShowCheckedModeBanner: false,
         navigatorKey: nav,
         scaffoldMessengerKey: messages,
-        builder: (context, child) =>
-            _SystemBars(immersive: immersive, child: child!),
+        builder: (context, child) => _SystemBars(
+          immersive: s.reading && s.reader['kind'] != 'audio',
+          child: child!,
+        ),
         theme: light,
         darkTheme: dark,
         themeMode: mode == 'System'

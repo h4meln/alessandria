@@ -49,16 +49,12 @@ public final class MainActivity extends FlutterActivity {
     @Override protected void onResume(){super.onResume();AppUpdates.active(this);}
     @Override protected void onPause(){AppUpdates.inactive(this);super.onPause();}
 
-    private boolean readingPage;
-
     private void applyReaderBars() {
         WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(
                 getWindow(), getWindow().getDecorView());
         bars.setSystemBarsBehavior(
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-        bars.hide(WindowInsetsCompat.Type.navigationBars());
-        if (readingPage) bars.hide(WindowInsetsCompat.Type.statusBars());
-        else bars.show(WindowInsetsCompat.Type.statusBars());
+        bars.hide(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.navigationBars());
     }
 
     @Override public void onPostResume() {
@@ -165,7 +161,6 @@ public final class MainActivity extends FlutterActivity {
         try{
             switch(call.method){
             case "readerBars":
-                readingPage = Boolean.TRUE.equals(call.argument("reading"));
                 applyReaderBars();
                 reply.success(null);
                 return;

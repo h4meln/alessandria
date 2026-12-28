@@ -2,11 +2,15 @@
 
 ## Open the main menu
 
-Swipe up from the bottom edge to reveal Android’s Back, Home and Recents buttons. They hide again automatically. The status bar stays visible outside the page reader. Android can also show the buttons while the keyboard is open.
+Swipe down from the top edge to reveal the time, notifications and battery, or swipe up from the bottom edge to reveal Android’s Back, Home and Recents buttons. Both bars hide again automatically. Android can also show the buttons while the keyboard is open.
 
 Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. In Settings the button leaves room for the controls as you scroll. It reappears at the top and bottom of the page. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
 
-Tap **Books** and **Audio** together to see both in the library. Tap a selected filter again to remove it. With no filters selected, the full library and **Last opened** return. **More** offers additional filters. Once the library contains audio, you can also turn on **Start in Audio** here.
+The app icon stays in the top bar as you scroll. The filters sit below it. Tap **Books** and **Audio** together to see both in the library. Tap a selected filter again to remove it. With no filters selected, the full library and **Last opened** return. **More** offers additional filters. Once the library contains audio, you can also turn on **Start in Audio** here.
+
+Touch and hold a filter, then drag it onto another filter to move it to that position. You can also reorder filters in **More**. After you move a filter, the library groups titles by format in your chosen order and remembers it across launches. Sorting still applies within each format. **Favorites** and **Recent** narrow the results. **Recent** keeps the newest titles first.
+
+Tap **Layout** next to **Sort** to choose **Shelves**, **Full 3D**, **Covers** or **List**. Selecting a preview applies it immediately. With just **Audio** selected, the layout is saved separately.
 
 ## Add a book or audiobook
 
@@ -117,11 +121,11 @@ Avoid clearing Android app data or uninstalling to free space. Either action can
 
 ## Appearance and updates
 
-Use **Settings → Appearance** to select system, light or dark mode. Under **Color scheme**, choose a palette or enable pure black for OLED screens. Open **Themes** there to adjust contrast. On supported Android phones, **Settings → Customize → System colors** follows the phone's palette independently of brightness. Turn the switch off to return to the last manual palette. Changing **Reading font** sets the app typeface and the reading default. You can still choose a different font in an individual book. The palette with the eyedropper accepts a six-digit RGB color. The language selector sets the app locale. Some reader commands and messages are still in English.
+Use **Settings → Themes** to select system, light or dark mode, choose a palette, enable pure black for OLED screens or adjust contrast. On supported Android phones, **Settings → Customize → System colors** follows the phone's palette independently of brightness. Turn the switch off to return to the last manual palette. Changing **Reading font** sets the app typeface and the reading default. You can still choose a different font in an individual book. The palette with the eyedropper accepts a six-digit RGB color. The language selector sets the app locale. Some reader commands and messages are still in English.
 
 Install the complete APK over your existing version. Keep the current app installed if Android rejects the package. Clearing app data or uninstalling can remove your private files.
 
-**Settings → Updates** checks GitHub when the library is idle. On launch or resume, automatic checks run at most once a day. Choose **View updates** to review a new version, or **Later** to keep reading. Automatic checks only fetch release information. Disable prereleases to follow stable releases.
+**Settings → Updates** checks GitHub when the library is idle. Automatic checks run on each fresh launch. When you return to the running app, it checks again if at least an hour has passed since the last successful check. Choose **View updates** to review a new version, or **Later** to keep reading. Automatic checks only fetch release information. Disable prereleases to follow stable releases.
 
 Use **Check now** or **Download and install** to start a manual upgrade. If a task is active, review the steps before choosing **Stop and update**. Alessandria checks that an update is available and installation is allowed before stopping playback, pausing transcription or finishing the current import item. Completed books and transcription progress are retained. The circular wave around the app icon shows download progress. Confirm installation in Android when prompted.
 

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:alessandria/main.dart';
 
 import 'interface_test.dart' show FixtureSession;
+import 'menu_utils.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -76,8 +77,12 @@ void main() {
     'Real Material islands, immediate layout, palettes, independent skip',
     (t) async {
       await start(t);
-      await t.tap(find.byIcon(Icons.settings_outlined).first);
+      await t.tap(find.byTooltip('Disposizione'));
       await t.pumpAndSettle();
+      await t.tap(find.text('Scaffali'));
+      await t.pumpAndSettle();
+      expect(s.prefs['shelfMode'], 'Shelves');
+      await useMainMenu(t, 'settings');
       final settings = find
           .ancestor(
             of: find.text('Impostazioni').first,
@@ -87,14 +92,28 @@ void main() {
       expect(t.widget<Scaffold>(settings).bottomNavigationBar, isNull);
       expect(find.byKey(const ValueKey('pin-settings-themes')), findsNothing);
       expect(find.text('Temi'), findsOneWidget);
-      await t.tap(find.text('Scaffali').first);
+      for (final name in [
+        'Scaffali',
+        'Full 3D',
+        'Aspetto',
+        'Nero puro',
+        'Apri su Audio',
+        'Cartelle e tag',
+      ]) {
+        expect(find.text(name), findsNothing);
+      }
+      expect(find.byKey(const ValueKey('palette-Lavanda')), findsNothing);
+      await t.tap(find.text('Temi'));
       await t.pumpAndSettle();
-      expect(s.prefs['shelfMode'], 'Shelves');
+      expect(find.text('Aspetto'), findsOneWidget);
+      expect(find.text('Nero puro'), findsOneWidget);
       await t.ensureVisible(find.byKey(const ValueKey('palette-Lavanda')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('palette-Lavanda')));
       await t.pumpAndSettle();
       expect(s.prefs['palette'], 'Lavanda');
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
       await t.ensureVisible(find.text('30').first);
       await t.pumpAndSettle();
       await t.tap(find.text('30').first);
@@ -104,11 +123,28 @@ void main() {
     },
   );
   testWidgets(
+    'the floating menu clears the last visible preset on a tall phone',
+    (t) async {
+      await start(t);
+      await useMainMenu(t, 'settings');
+      final menu = t.getRect(find.byKey(const ValueKey('lighthouse')));
+      final scroll = t.getRect(
+        find.byKey(const PageStorageKey('alessandria-settings')),
+      );
+      expect(scroll.bottom, lessThan(menu.top));
+      await t.ensureVisible(find.text('20').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('20').last);
+      await t.pumpAndSettle();
+      expect(s.prefs['audioRewind'], 20);
+    },
+  );
+
+  testWidgets(
     'Settings uses the library FAB and protects the rewind preview on scroll',
     (t) async {
       await start(t, width: 320);
-      await t.tap(find.byIcon(Icons.settings_outlined).first);
-      await t.pumpAndSettle();
+      await useMainMenu(t, 'settings');
       final fab = find.byKey(const ValueKey('lighthouse'));
       expect(t.widget(fab), isA<FloatingActionButton>());
       expect(
@@ -282,13 +318,14 @@ void main() {
     'Full 3D is a fourth layout and listening controls fit a narrow screen',
     (t) async {
       await start(t, width: 320);
-      await t.tap(find.byIcon(Icons.settings_outlined).first);
+      await t.tap(find.byTooltip('Disposizione'));
       await t.pumpAndSettle();
       await t.ensureVisible(find.text('Full 3D').first);
       await t.pumpAndSettle();
       await t.tap(find.text('Full 3D').first);
       await t.pumpAndSettle();
       expect(s.prefs['shelfMode'], 'Full 3D');
+      await useMainMenu(t, 'settings');
       await t.ensureVisible(find.text('Riavvolgimento automatico').first);
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);

@@ -118,7 +118,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
     }
     if (key == 'automaticUpdates' || key == 'prereleases') {
       cancelUpdate();
-      prefs.remove('updatedAt');
+      _lastUpdateCheck = null;
       if (key == 'prereleases' && !update.value.flag('busy')) {
         update.value = {'version': update.value['version']};
         _announcedUpdate = null;
@@ -131,6 +131,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       if (linked) unawaited(align());
     }
     changed();
+    if (key == 'automaticUpdates' && value == true) unawaited(checkUpdate());
   }
 
   // A window flag belongs to the foreground activity, never the system timeout.
@@ -181,6 +182,8 @@ class NativeSession extends Session with WidgetsBindingObserver {
   bool _confirmingUpdate = false;
   bool _updateDeferred = false;
   String? _announcedUpdate;
+  // A new process should always see releases published since the last launch.
+  DateTime? _lastUpdateCheck;
 
   // A confirmation applies only to the work the user actually saw.
   // Never stop a different book or a replacement import after an await.
@@ -207,12 +210,13 @@ class NativeSession extends Session with WidgetsBindingObserver {
     }
     if (update.value.flag('busy') || _confirmingUpdate || !visible) return;
     _updateDeferred = false;
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final last = _lastUpdateCheck;
     final prior = update.value;
     if (!manual &&
         (prefs['automaticUpdates'] != true ||
             prior.flag('paused') ||
-            now - prefs.integer('updatedAt') < 86400000))
+            last != null &&
+                DateTime.now().difference(last) < const Duration(hours: 1)))
       return;
     if (!manual && _hasUpdateBlockers) {
       _updateDeferred = true;
@@ -333,8 +337,7 @@ class NativeSession extends Session with WidgetsBindingObserver {
       }
       update.value = {'version': version, ...response};
       if (_pauseRequested) return;
-      prefs['updatedAt'] = now;
-      await store.save();
+      _lastUpdateCheck = DateTime.now();
       final available = response.str('available');
       if (!interrupted() &&
           !manual &&
