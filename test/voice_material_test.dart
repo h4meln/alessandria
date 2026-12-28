@@ -36,6 +36,7 @@ void main() {
     WidgetTester t, {
     bool player = false,
     bool linked = false,
+    bool audioFirst = false,
     double width = 412,
   }) async {
     t.view.physicalSize = Size(width, width < 380 ? 680 : 912);
@@ -50,6 +51,7 @@ void main() {
             'formats': ['epub'],
             'sort': 'recent',
             'locale': 'it',
+            'audioFirst': audioFirst,
             'shelfMode': 'List',
           },
           'books': [
@@ -262,7 +264,9 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Mostra nella biblioteca'));
       await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(FilterChip, 'Audio').first);
+      await t.tap(find.byKey(const ValueKey('filter-Books')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('filter-Audio')));
       await t.pumpAndSettle();
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
@@ -322,7 +326,7 @@ void main() {
     },
   );
   testWidgets('Audio must play directly without ebook', (t) async {
-    await start(t);
+    await start(t, audioFirst: true);
     await t.tap(find.byType(AnimatedIcon).first);
     await t.pump();
     expect(messages.last['op'], 'resumeAudio');

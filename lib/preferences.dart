@@ -182,11 +182,9 @@ const _translations = <String, String>{
   'Uses extra space. This only affects new folder imports.':
       'Usa spazio aggiuntivo. Vale solo per le nuove importazioni da cartelle.',
   'Browse by': 'Sfoglia per',
-  'Browse library': 'Sfoglia la biblioteca',
   'Publishers': 'Editori',
   'Publication years': 'Anni di pubblicazione',
   'Manage folders and tags': 'Gestisci cartelle ed etichette',
-  'All folders': 'Tutte le cartelle',
   'Book covers': 'Copertine|किताबों के कवर|Couvertures|Portadas|Обложки|Capas|Buchcover|Boekomslagen',
   'Book file':
       'Dal libro|फ़ाइल|Fichier|Archivo|Файл|Arquivo|Buchdatei|Boekbestand',
@@ -212,7 +210,6 @@ const _translations = <String, String>{
   'Close search': 'Chiudi ricerca',
   'Clear search': 'Cancella ricerca',
   'Show in library': 'Mostra nella biblioteca',
-  'Browse by folder or tag': 'Sfoglia per cartella o etichetta',
   'Sort': 'Ordina',
   'Recent activity': 'Attività recente',
   'Title A–Z': 'Titolo A–Z',

@@ -336,6 +336,8 @@ Widget _connected(
   List<({String label, IconData? icon, VoidCallback? tap, bool selected})>
   items, {
   bool primaryFirst = false,
+  bool textSegments = false,
+  Widget Function(int index, Widget button)? wrapButton,
 }) => LayoutBuilder(
   builder: (context, box) {
     const gap = 2.0;
@@ -358,8 +360,24 @@ Widget _connected(
       final room = unit * (primaryFirst && i == 0 ? 3 : 2) - 14;
       if (room < math.max(49, label.width) || scaler.scale(14) > 19)
         stacked = true;
-      if (label.width + 22 > room) verticalIcon = true;
+      if (!textSegments && label.width + 22 > room) verticalIcon = true;
       label.dispose();
+    }
+    if (textSegments && stacked && items.length == 4) {
+      return Column(
+        spacing: 6,
+        children: [
+          for (final start in [0, 2])
+            _connected(
+              c,
+              items.sublist(start, start + 2),
+              textSegments: true,
+              wrapButton: wrapButton == null
+                  ? null
+                  : (i, button) => wrapButton(start + i, button),
+            ),
+        ],
+      );
     }
     verticalIcon = verticalIcon && !stacked;
     Widget button(int i) {
@@ -368,9 +386,11 @@ Widget _connected(
           primary = primaryFirst && i == 0;
       final shape = WidgetStateProperty.resolveWith<OutlinedBorder>((states) {
         final pressed = states.contains(WidgetState.pressed);
-        final inner = Radius.circular(_corner(c, pressed ? 12 : 6)),
+        final inner = textSegments
+                ? Radius.zero
+                : Radius.circular(_corner(c, pressed ? 12 : 6)),
             outer = Radius.circular(_corner(c, pressed ? 12 : 17));
-        if (selected && !pressed)
+        if (!textSegments && selected && !pressed)
           return RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(_corner(c, 14)),
           );
@@ -405,12 +425,14 @@ Widget _connected(
           primary || selected ? colors(c).onPrimary : colors(c).onSurface,
         ),
       );
-      return Semantics(
+      final control = Semantics(
         selected: selected,
         child: FilledButton.tonal(
           style: style,
           onPressed: item.tap,
-          child: verticalIcon
+          child: textSegments
+              ? Center(child: Text(item.label, textAlign: TextAlign.center))
+              : verticalIcon
               ? Column(
                   mainAxisSize: MainAxisSize.min,
                   spacing: 4,
@@ -440,6 +462,7 @@ Widget _connected(
                 ),
         ),
       );
+      return wrapButton?.call(i, control) ?? control;
     }
 
     if (stacked)
@@ -578,9 +601,10 @@ typedef _Destination = (IconData, String, VoidCallback, String?);
 // A press brings the icon in from the corner. The InkWell owns the tap,
 // focus, ripple and cancellation, including when a press becomes a scroll.
 class _NavigationCard extends StatefulWidget {
-  const _NavigationCard(this.s, this.item, {super.key});
+  const _NavigationCard(this.s, this.item, {this.role, super.key});
   final Session s;
   final _Destination item;
+  final int? role;
   @override
   State<_NavigationCard> createState() => _NavigationCardState();
 }
@@ -594,7 +618,21 @@ class _NavigationCardState extends State<_NavigationCard> {
     final dense = _dense(c);
     final corner = _radius(widget.s);
     final duration = _motion(c, pressed ? 110 : 260);
-    final strong = scheme.primary;
+    final (background, foreground, strong) = switch (widget.role) {
+      1 => (scheme.primaryContainer, scheme.onPrimaryContainer, scheme.primary),
+      2 => (
+        scheme.tertiaryContainer,
+        scheme.onTertiaryContainer,
+        scheme.tertiary,
+      ),
+      3 => (
+        scheme.secondaryContainer,
+        scheme.onSecondaryContainer,
+        scheme.secondary,
+      ),
+      _ => (scheme.surfaceContainer, scheme.onSurface, scheme.primary),
+    };
+    final detail = widget.role == null ? scheme.onSurfaceVariant : foreground;
     final external =
         label == 'Source code' || label == 'Contact' || label == 'User guide';
     return AnimatedScale(
@@ -602,7 +640,7 @@ class _NavigationCardState extends State<_NavigationCard> {
       duration: duration,
       curve: Curves.easeOutCubic,
       child: Card.filled(
-        color: scheme.surfaceContainer,
+        color: background,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(corner),
@@ -637,26 +675,32 @@ class _NavigationCardState extends State<_NavigationCard> {
                   children: [
                     Row(
                       children: [
-                        _badge(c, icon),
+                        if (widget.role case final role?)
+                          _iconSeal(c, icon, role: role)
+                        else
+                          _badge(c, icon),
                         const Spacer(),
                         Icon(
                           external
                               ? Icons.open_in_new_rounded
                               : Icons.chevron_right_rounded,
                           size: 19,
-                          color: scheme.onSurfaceVariant,
+                          color: detail,
                         ),
                       ],
                     ),
                     SizedBox(height: dense ? 9 : 15),
-                    Text(tr(c, label), style: type.titleMediumEmphasized),
+                    Text(
+                      tr(c, label),
+                      style: type.titleMediumEmphasized?.copyWith(
+                        color: foreground,
+                      ),
+                    ),
                     if (summary != null && summary.isNotEmpty) ...[
                       const SizedBox(height: 2),
                       Text(
                         tr(c, summary),
-                        style: type.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
+                        style: type.bodySmall?.copyWith(color: detail),
                       ),
                     ],
                   ],
@@ -711,15 +755,25 @@ class _Orbit extends CustomPainter {
       color != old.color || dense != old.dense || rtl != old.rtl;
 }
 
-Widget _destinations(BuildContext c, Session s, List<_Destination> items) {
+Widget _destinations(
+  BuildContext c,
+  Session s,
+  List<_Destination> items, {
+  bool tonal = false,
+}) {
   if (items.isEmpty) return const SizedBox.shrink();
-  Widget card(_Destination item) =>
-      _NavigationCard(s, item, key: ValueKey(item.$2));
+  const roles = [1, 2, 2, 3];
+  Widget card(int i) => _NavigationCard(
+    s,
+    items[i],
+    role: tonal ? roles[i % roles.length] : null,
+    key: ValueKey(items[i].$2),
+  );
   return LayoutBuilder(
     builder: (ctx, box) {
       if (_plain(c) ||
           items.length < 2 ||
-          box.maxWidth < 320 ||
+          box.maxWidth < (tonal ? 280 : 320) ||
           MediaQuery.textScalerOf(c).scale(16) > 19) {
         return _cluster(s, [
           for (final (icon, label, open, info) in items)
@@ -731,15 +785,15 @@ Widget _destinations(BuildContext c, Session s, List<_Destination> items) {
         children: [
           for (int i = 0; i < items.length; i += 2) ...[
             if (i + 1 == items.length)
-              card(items[i])
+              card(i)
             else
               IntrinsicHeight(
                 child: Row(
                   spacing: 8,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(child: card(items[i])),
-                    Expanded(child: card(items[i + 1])),
+                    Expanded(child: card(i)),
+                    Expanded(child: card(i + 1)),
                   ],
                 ),
               ),

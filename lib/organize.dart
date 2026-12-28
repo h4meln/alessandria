@@ -406,22 +406,22 @@ void organize(BuildContext context, Session s) => _task<void>(
       ]),
       eyebrow('Book covers'),
       _jacketOptions(c, s),
-      eyebrow('Tags'),
-      group(c, [
-        for (final tag in tags)
-          tile(
-            symbols[s.library
-                    .rows('tags')
-                    .where((t) => t['name'] == tag)
-                    .firstOrNull?['symbol']] ??
-                Icons.sell_outlined,
-            tag,
-            () => editTag(c, s, tag),
-            end: const Icon(Icons.edit_outlined),
-          ),
-        if (!pins.contains(_Pin.tag))
-          tile(_Pin.tag.icon, tr(c, 'Create tag'), () => editTag(c, s, '')),
-      ]),
+      if (tags.isNotEmpty) ...[
+        eyebrow('Tags'),
+        group(c, [
+          for (final tag in tags)
+            tile(
+              symbols[s.library
+                      .rows('tags')
+                      .where((t) => t['name'] == tag)
+                      .firstOrNull?['symbol']] ??
+                  Icons.sell_outlined,
+              tag,
+              () => editTag(c, s, tag),
+              end: const Icon(Icons.edit_outlined),
+            ),
+        ]),
+      ],
     ];
   },
   listen: s,
@@ -429,7 +429,6 @@ void organize(BuildContext context, Session s) => _task<void>(
   footer: (c) => _pinBar(c, _Style(_Area.organize, s), {
     _Pin.files: () => _handoff(c, s, 'files'),
     _Pin.folder: () => _handoff(c, s, 'folder'),
-    _Pin.tag: () => editTag(c, s, ''),
     if (s is NativeSession) _Pin.imports: () => _imports(c, s),
   }),
 );

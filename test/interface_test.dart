@@ -24,7 +24,11 @@ void main() {
     });
     s = FixtureSession();
   });
-  Future<void> load(WidgetTester t, {bool empty = false}) async {
+  Future<void> load(
+    WidgetTester t, {
+    bool empty = false,
+    bool audioFirst = false,
+  }) async {
     t.view.physicalSize = const Size(320, 640);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.resetPhysicalSize);
@@ -36,6 +40,7 @@ void main() {
       'settings': {
         'formats': ['epub'],
         'sort': 'recent',
+        'audioFirst': audioFirst,
         'automaticUpdates': true,
       },
       'books': empty
@@ -91,8 +96,23 @@ void main() {
   Future<void> closeFilters(WidgetTester t) async {
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
-    expect(find.byType(FilterChip), findsNothing);
+    expect(find.byType(BottomSheet), findsNothing);
   }
+
+  Finder formatButton(String name) => find.byKey(ValueKey('filter-$name'));
+  bool selected(WidgetTester t, String name) => t
+      .widget<Semantics>(
+        find
+            .descendant(
+              of: formatButton(name),
+              matching: find.byWidgetPredicate(
+                (w) => w is Semantics && w.properties.selected != null,
+              ),
+            )
+            .first,
+      )
+      .properties
+      .selected!;
 
   testWidgets('Books and Audio can be combined in the tag sheet and cleared', (
     t,
@@ -100,25 +120,25 @@ void main() {
     await load(t);
     s.setPref('shelfMode', 'List');
     await t.pumpAndSettle();
-    Finder chip(String name) => find.widgetWithText(FilterChip, name);
     Finder button(String name) => find.byKey(ValueKey(name));
     Future<void> tap(String name) async {
       await openFilters(t);
-      await t.tap(chip(name));
+      await t.tap(formatButton(name));
       await t.pumpAndSettle();
       await closeFilters(t);
     }
 
     expect(find.byType(FilterChip), findsNothing);
-    await tap('Books');
     expect(button('book-row-b'), findsOneWidget);
     expect(button('book-row-a'), findsNothing);
     expect(find.byIcon(Icons.sell_rounded), findsOneWidget);
     await openFilters(t);
-    await t.tap(chip('Audio'));
+    expect(selected(t, 'Books'), isTrue);
+    expect(selected(t, 'Audio'), isFalse);
+    await t.tap(formatButton('Audio'));
     await t.pumpAndSettle();
-    expect(t.widget<FilterChip>(chip('Books')).selected, isTrue);
-    expect(t.widget<FilterChip>(chip('Audio')).selected, isTrue);
+    expect(selected(t, 'Books'), isTrue);
+    expect(selected(t, 'Audio'), isTrue);
     await closeFilters(t);
     for (final id in ['a', 'b']) {
       expect(button('book-row-$id'), findsOneWidget);
@@ -142,20 +162,21 @@ void main() {
       await load(t);
       s.setPref('shelfMode', 'Shelves');
       await t.pumpAndSettle();
-      Finder chip(String name) => find.widgetWithText(FilterChip, name);
       await openFilters(t);
-      final drag = await t.startGesture(t.getCenter(chip('Audio')));
+      await t.tap(formatButton('Books'));
+      await t.pumpAndSettle();
+      final drag = await t.startGesture(t.getCenter(formatButton('Audio')));
       await t.pump(const Duration(milliseconds: 650));
-      await drag.moveTo(t.getCenter(chip('Books')));
+      await drag.moveTo(t.getCenter(formatButton('Books')));
       await t.pump(const Duration(milliseconds: 180));
       await drag.up();
       await t.pumpAndSettle();
       Future<void> verifyOrder() async {
         expect(
-          t.getCenter(chip('Audio')).dx,
-          lessThan(t.getCenter(chip('Books')).dx),
+          t.getCenter(formatButton('Audio')).dx,
+          lessThan(t.getCenter(formatButton('Books')).dx),
         );
-        expect(t.widget<FilterChip>(chip('Audio')).selected, isFalse);
+        expect(selected(t, 'Audio'), isFalse);
         await closeFilters(t);
         expect(
           t
@@ -183,7 +204,7 @@ void main() {
         ['a', 'b'],
       );
       await openFilters(t);
-      await t.tap(chip('Audio'));
+      await t.tap(formatButton('Audio'));
       await t.pumpAndSettle();
       await closeFilters(t);
       await t.tap(find.byTooltip('Layout'));
@@ -200,28 +221,23 @@ void main() {
     (t) async {
       await load(t);
       await openFilters(t);
-      Finder chip(String name) => find.descendant(
-        of: find.byType(BottomSheet),
-        matching: find.widgetWithText(FilterChip, name),
-      );
-      final drag = await t.startGesture(t.getCenter(chip('Manga')));
+      final drag = await t.startGesture(t.getCenter(formatButton('Manga')));
       await t.pump(const Duration(milliseconds: 650));
-      await drag.moveTo(t.getCenter(chip('Books')));
+      await drag.moveTo(t.getCenter(formatButton('Books')));
       await t.pump(const Duration(milliseconds: 180));
       await drag.up();
       await t.pumpAndSettle();
       expect(s.prefs.items('libraryFilterOrder').first, 'Manga');
-      expect(t.widget<FilterChip>(chip('Manga')).selected, isFalse);
-      await t.tap(chip('Manga'));
+      expect(selected(t, 'Manga'), isFalse);
+      await t.tap(formatButton('Manga'));
       await t.pumpAndSettle();
       await closeFilters(t);
       await openFilters(t);
       expect(
-        (t.widget<FilterChip>(find.byType(FilterChip).first).label as Text)
-            .data,
-        'Manga',
+        t.getCenter(formatButton('Manga')).dx,
+        lessThan(t.getCenter(formatButton('Books')).dx),
       );
-      expect(t.widget<FilterChip>(chip('Manga')).selected, isTrue);
+      expect(selected(t, 'Manga'), isTrue);
       await t.tap(find.text('Clear filters'));
       await t.pumpAndSettle();
       await closeFilters(t);
@@ -465,21 +481,85 @@ void main() {
       expect(tag.dx, lessThan(sort.dx));
       expect(sort.dx, lessThan(layout.dx));
       await openFilters(t);
-      expect(find.byType(FilterChip), findsNWidgets(6));
-      FilterChip chip(String label) =>
-          t.widget<FilterChip>(find.widgetWithText(FilterChip, label));
-      expect(chip('Books').shape, isA<RoundedRectangleBorder>());
-      await t.tap(find.widgetWithText(FilterChip, 'Books'));
+      expect(find.byType(FilterChip), findsNothing);
+      expect(find.byType(CheckboxListTile), findsNWidgets(2));
+      for (final name in ['Books', 'Audio', 'Images', 'Manga']) {
+        final target = formatButton(name);
+        expect(target, findsOneWidget);
+        expect(
+          find.descendant(of: target, matching: find.byType(Icon)),
+          findsNothing,
+        );
+        expect(t.getSize(target).height, greaterThanOrEqualTo(48));
+      }
+      BorderRadius corners(String name) {
+        final button = t.widget<FilledButton>(
+          find.descendant(
+            of: formatButton(name),
+            matching: find.byType(FilledButton),
+          ),
+        );
+        return (button.style!.shape!.resolve({}) as RoundedRectangleBorder)
+            .borderRadius
+            .resolve(TextDirection.ltr);
+      }
+
+      expect(corners('Books').topLeft.x, greaterThan(0));
+      expect(corners('Books').topRight, Radius.zero);
+      expect(corners('Audio').topLeft, Radius.zero);
+      expect(corners('Images').topRight.x, greaterThan(0));
+      await t.tap(formatButton('Audio'));
       await t.pumpAndSettle();
-      expect(chip('Books').shape, isA<StadiumBorder>());
-      expect(chip('Audio').shape, isA<RoundedRectangleBorder>());
-      await t.tap(find.widgetWithText(FilterChip, 'Books'));
+      expect(corners('Audio').topLeft, Radius.zero);
+      expect(selected(t, 'Audio'), isTrue);
+      await t.tap(find.text('Favorites'));
       await t.pumpAndSettle();
-      expect(chip('Books').shape, isA<RoundedRectangleBorder>());
+      await t.tap(find.widgetWithText(CheckboxListTile, 'Recent'));
+      await t.pumpAndSettle();
+      for (final box in t.widgetList<CheckboxListTile>(
+        find.byType(CheckboxListTile),
+      )) {
+        expect(box.value, isTrue);
+      }
+      expect(selected(t, 'Books'), isTrue);
     },
   );
   testWidgets(
-    'Home starts at the top and the three icons stay pinned without Browse',
+    'Create tag opens from the filter sheet and keeps the selected formats',
+    (t) async {
+      await load(t);
+      await openFilters(t);
+      final create = find.widgetWithText(ListTile, 'Create tag');
+      await t.ensureVisible(create);
+      await t.pumpAndSettle();
+      await t.tap(create);
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextFormField), 'Classics');
+      await t.pumpAndSettle();
+      final save = find.widgetWithText(FilledButton, 'Create tag');
+      await t.ensureVisible(save);
+      await t.pumpAndSettle();
+      await t.tap(save);
+      await t.pumpAndSettle();
+      expect(find.text('Show in library'), findsOneWidget);
+      expect(selected(t, 'Books'), isTrue);
+      await closeFilters(t);
+      organize(t.element(find.byType(LibraryScreen)), s);
+      await t.pumpAndSettle();
+      expect(find.text('Create tag'), findsNothing);
+      expect(find.text('verse'), findsOneWidget);
+    },
+  );
+  testWidgets('Start in Audio selects only Audio at launch', (t) async {
+    await load(t, audioFirst: true);
+    await openFilters(t);
+    expect(selected(t, 'Audio'), isTrue);
+    expect(selected(t, 'Books'), isFalse);
+    await closeFilters(t);
+    expect(find.byKey(const ValueKey('book-row-b')), findsNothing);
+  });
+  testWidgets(
+    'Home and the three pinned controls respect the top cutout without Browse',
     (t) async {
       t.view.padding = const FakeViewPadding(top: 48);
       addTearDown(t.view.resetPadding);
@@ -494,7 +574,7 @@ void main() {
         ],
       });
       await t.pumpAndSettle();
-      expect(t.getTopLeft(find.byType(ContinueCard)).dy, 0);
+      expect(t.getTopLeft(find.byType(ContinueCard)).dy, 48);
       expect(find.textContaining('Browse ·'), findsNothing);
       final header = find.byWidget(
         t.widget<PinnedHeaderSliver>(find.byType(PinnedHeaderSliver)).child!,
@@ -503,7 +583,7 @@ void main() {
       for (int i = 0; i < 2; i++) {
         await t.dragFrom(const Offset(165, 550), const Offset(0, -450));
         await t.pumpAndSettle();
-        expect(t.getTopLeft(header).dy, 0);
+        expect(t.getTopLeft(header).dy, 48);
         for (final name in ['Show in library', 'Sort', 'Layout']) {
           expect(find.byTooltip(name).hitTestable(), findsOneWidget);
         }
@@ -758,12 +838,8 @@ void main() {
       s.shelfPosition = {'kind': 'Images'};
       await load(t);
       await openFilters(t);
-      expect(
-        t
-            .widget<FilterChip>(find.widgetWithText(FilterChip, 'Images'))
-            .selected,
-        isTrue,
-      );
+      expect(selected(t, 'Images'), isTrue);
+      expect(selected(t, 'Books'), isFalse);
       await closeFilters(t);
       await t.tap(find.byTooltip('Layout'));
       await t.pumpAndSettle();

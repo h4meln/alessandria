@@ -18,20 +18,15 @@ class _LibraryState extends State<LibraryScreen> {
   bool searching = false;
   int tab = 0;
   bool _showMenu = true, _menuTop = true;
-  static const defaultFilters = [
-    'Books',
-    'Audio',
-    'Manga',
-    'Favorites',
-    'Recent',
-    'Images',
-  ];
+  static const formatFilters = ['Books', 'Audio', 'Manga', 'Images'];
+  static const refinements = ['Favorites', 'Recent'];
+  static const defaultFilters = [...formatFilters, ...refinements];
   List<String> get filters => <String>{
     ...s.prefs
         .items('libraryFilterOrder')
         .whereType<String>()
-        .where(defaultFilters.contains),
-    ...defaultFilters,
+        .where(formatFilters.contains),
+    ...formatFilters,
   }.toList();
 
   void _moveFilter(String from, String to) {
@@ -98,38 +93,13 @@ class _LibraryState extends State<LibraryScreen> {
     onPressed: () => moreFilters(c),
   );
 
-  Widget _filterChip(
+  Widget _draggableFilter(
     BuildContext context,
-    String k,
     List<String> order,
-    VoidCallback onTap,
+    int index,
+    Widget button,
   ) {
-    final index = order.indexOf(k);
-    final selected = kinds.contains(k);
-    final shape = selected
-        ? const StadiumBorder()
-        : RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(_corner(context, 8)),
-          );
-    final chip = FilterChip(
-      showCheckmark: false,
-      avatar: Icon(
-        selected
-            ? Icons.check_rounded
-            : k == 'Books'
-            ? Icons.menu_book_rounded
-            : k == 'Audio'
-            ? Icons.headphones_rounded
-            : Icons.filter_alt_outlined,
-        size: 18,
-      ),
-      visualDensity: VisualDensity.standard,
-      shape: shape,
-      labelPadding: const EdgeInsets.symmetric(horizontal: 6),
-      label: Text(tr(context, k)),
-      selected: selected,
-      onSelected: (_) => onTap(),
-    );
+    final k = order[index];
     return Semantics(
       key: ValueKey('filter-$k'),
       customSemanticsActions: {
@@ -158,16 +128,14 @@ class _LibraryState extends State<LibraryScreen> {
               child: Transform.translate(
                 offset: const Offset(0, 30),
                 child: Chip(
-                  shape: shape,
                   elevation: 5,
                   backgroundColor: colors(c).primaryContainer,
-                  avatar: const Icon(Icons.drag_indicator_rounded, size: 18),
                   label: Text(tr(c, k)),
                 ),
               ),
             ),
-            childWhenDragging: Opacity(opacity: .32, child: chip),
-            child: chip,
+            childWhenDragging: Opacity(opacity: .32, child: button),
+            child: button,
           ),
         ),
       ),
@@ -210,90 +178,170 @@ class _LibraryState extends State<LibraryScreen> {
     'Show in library',
     (c) => [
       StatefulBuilder(
-        builder: (c, redraw) => ListenableBuilder(
-          listenable: s,
-          builder: (c, _) => Wrap(
-            spacing: 8,
+        builder: (c, redraw) {
+          final order = filters;
+          void toggle(String name) => redraw(() => selectKind(name));
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final k in filters)
-                _filterChip(c, k, filters, () => redraw(() => selectKind(k))),
-              if (folder != null)
-                InputChip(
-                  shape: const StadiumBorder(),
-                  label: Text(
-                    s.library
-                            .rows('folders')
-                            .where((f) => f['id'] == folder)
-                            .firstOrNull
-                            ?.str('name') ??
-                        tr(c, 'Folder'),
+              _connected(
+                c,
+                [
+                  for (final name in order)
+                    (
+                      label: tr(c, name),
+                      icon: null,
+                      tap: () => toggle(name),
+                      selected: kinds.contains(name),
+                    ),
+                ],
+                textSegments: true,
+                wrapButton: (i, button) =>
+                    _draggableFilter(c, order, i, button),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  _it(
+                    c,
+                    'Tieni premuto un formato e trascinalo per riordinare gli scaffali.',
+                    'Touch and hold a format, then drag it to reorder the shelves.',
                   ),
-                  onDeleted: () => redraw(() => setState(() => folder = null)),
+                  style: Theme.of(c).textTheme.bodySmall,
                 ),
-              if (field.isNotEmpty)
-                InputChip(
-                  shape: const StadiumBorder(),
-                  label: Text(filter),
-                  onDeleted: () => redraw(
-                    () => setState(() {
-                      filter = '';
-                      field = '';
-                    }),
+              ),
+              group(c, [
+                for (final name in refinements)
+                  CheckboxListTile(
+                    title: Text(
+                      tr(c, name),
+                      style: Theme.of(c).textTheme.titleMediumEmphasized,
+                    ),
+                    value: kinds.contains(name),
+                    onChanged: (_) => toggle(name),
                   ),
-                ),
+              ]),
               if (kinds.isNotEmpty || folder != null || field.isNotEmpty)
-                TextButton.icon(
-                  icon: const Icon(Icons.filter_alt_off_outlined),
-                  label: Text(tr(c, 'Clear filters')),
-                  onPressed: () => redraw(
-                    () => setState(() {
-                      kinds.clear();
-                      folder = null;
-                      field = '';
-                      filter = '';
-                    }),
-                  ),
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (folder != null)
+                      InputChip(
+                        shape: const StadiumBorder(),
+                        label: Text(
+                          s.library
+                                  .rows('folders')
+                                  .where((f) => f['id'] == folder)
+                                  .firstOrNull
+                                  ?.str('name') ??
+                              tr(c, 'Folder'),
+                        ),
+                        onDeleted: () =>
+                            redraw(() => setState(() => folder = null)),
+                      ),
+                    if (field.isNotEmpty)
+                      InputChip(
+                        shape: const StadiumBorder(),
+                        label: Text(filter),
+                        onDeleted: () => redraw(
+                          () => setState(() {
+                            filter = '';
+                            field = '';
+                          }),
+                        ),
+                      ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.filter_alt_off_outlined),
+                      label: Text(tr(c, 'Clear filters')),
+                      onPressed: () => redraw(
+                        () => setState(() {
+                          kinds.clear();
+                          folder = null;
+                          field = '';
+                          filter = '';
+                        }),
+                      ),
+                    ),
+                  ],
                 ),
             ],
-          ),
-        ),
+          );
+        },
       ),
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text(
-          _it(
+      if (s.prefs.flag('audioFirst') ||
+          s.books.any((b) => b['kind'] == 'audio'))
+        _islandToggle(
+          c,
+          s,
+          'audioFirst',
+          Icons.headphones_rounded,
+          _it(c, 'Apri su Audio', 'Start in Audio'),
+          hint: _it(
             c,
-            'Tieni premuto un filtro e trascinalo per riordinare gli scaffali.',
-            'Touch and hold a filter, then drag it to reorder the shelves.',
+            'Mostra gli audiolibri all’avvio.',
+            'Show audiobooks at launch.',
           ),
-          style: Theme.of(c).textTheme.bodySmall,
+          role: 2,
         ),
-      ),
-      if (s.books.any((b) => b['kind'] == 'audio'))
-        ListenableBuilder(
-          listenable: s,
-          builder: (ctx, _) => _islandToggle(
-            ctx,
-            s,
-            'audioFirst',
-            Icons.headphones_rounded,
-            _it(ctx, 'Apri su Audio', 'Start in Audio'),
-            hint: _it(
-              ctx,
-              'Mostra gli audiolibri all’avvio.',
-              'Show audiobooks at launch.',
-            ),
-            role: 2,
-          ),
-        ),
-      tile(Icons.folder_outlined, tr(c, 'Browse by folder or tag'), () {
-        Navigator.pop(c);
-        browse();
-      }),
+      _Surface(s, _Area.browse, _browseBy),
     ],
+    listen: s,
   );
+
+  Widget _browseBy(BuildContext c) {
+    final style = _ScreenStyle.of(c)!;
+    final destinations = <_Destination>[
+      for (final (key, label, icon) in const [
+        ('author', 'Authors', Icons.person_outline),
+        ('series', 'Series', Icons.collections_bookmark_outlined),
+        ('publisher', 'Publishers', Icons.business),
+        ('year', 'Publication years', Icons.calendar_today_outlined),
+        ('tags', 'Tags', Icons.sell_outlined),
+      ])
+        if (!style.pins.any((p) => p.label == label))
+          (
+            icon,
+            label,
+            () => browseField(c, key, label),
+            optionsFor(key).length.toString(),
+          ),
+      if (!style.pins.contains(_Pin.folders))
+        (Icons.folder_outlined, 'Folders', () => _browseFolders(c), null),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        eyebrow('Browse by'),
+        _destinations(c, s, destinations.take(4).toList(), tonal: true),
+        _pinBar(c, style, {
+          _Pin.authors: () => browseField(c, 'author', 'Authors'),
+          _Pin.series: () => browseField(c, 'series', 'Series'),
+          _Pin.tags: () => browseField(c, 'tags', 'Tags'),
+          _Pin.folders: () => _browseFolders(c),
+        }),
+        const SizedBox(height: 10),
+        group(c, [
+          tile(
+            Icons.new_label_outlined,
+            tr(c, 'Create tag'),
+            () => editTag(c, s, ''),
+          ),
+          for (final (icon, label, open, summary) in destinations.skip(4))
+            tile(icon, tr(c, label), open, info: summary),
+          tile(
+            Icons.settings_outlined,
+            tr(c, 'Manage folders and tags'),
+            () => organize(c, s),
+          ),
+        ]),
+      ],
+    );
+  }
+
   Widget noMatches(BuildContext c) {
     final scoped = folder != null || field.isNotEmpty;
+    final focus = refinements.where(kinds.contains).firstOrNull ?? kind;
     final (title, hint) = query.isNotEmpty
         ? (
             '${tr(c, 'No results for')} “${search.text.trim()}”',
@@ -306,7 +354,7 @@ class _LibraryState extends State<LibraryScreen> {
           )
         : scoped
         ? ('No matching titles', 'Try another folder or remove a filter.')
-        : switch (kind) {
+        : switch (focus) {
             'Manga' => (
               'No manga yet',
               'Add a CBZ or CBR file or check your comic formats in Settings.',
@@ -336,7 +384,7 @@ class _LibraryState extends State<LibraryScreen> {
         s,
         icon: query.isNotEmpty
             ? Icons.search_off_rounded
-            : switch (kind) {
+            : switch (focus) {
                 'Audio' => Icons.headphones_rounded,
                 'Favorites' => Icons.star_border_rounded,
                 'Images' => Icons.image_outlined,
@@ -355,19 +403,19 @@ class _LibraryState extends State<LibraryScreen> {
               child: Text(tr(c, 'Clear search')),
             )
           else ...[
-            if (!['Favorites', 'Recent'].contains(kind))
+            if (!refinements.contains(focus))
               FilledButton.icon(
                 onPressed: () => _handoff(c, s, 'files'),
                 icon: const Icon(Icons.add),
                 label: Text(tr(c, 'Choose files')),
               ),
-            if (kind == 'Audio')
+            if (focus == 'Audio')
               OutlinedButton.icon(
                 onPressed: () => _handoff(c, s, 'folder'),
                 icon: const Icon(Icons.folder_open),
                 label: Text(tr(c, 'Connect folder')),
               ),
-            if (kind == 'Manga')
+            if (focus == 'Manga')
               TextButton(
                 onPressed: () => _data(c, s),
                 child: Text(tr(c, 'Import settings')),
@@ -484,10 +532,15 @@ class _LibraryState extends State<LibraryScreen> {
   void initState() {
     super.initState();
     final old = s.shelfPosition;
-    kinds.addAll(
-      filters.where((k) => old.items('kinds').contains(k) || old['kind'] == k),
-    );
-    if (old.isEmpty && s.prefs.flag('audioFirst')) kinds.add('Audio');
+    if (old.isEmpty) {
+      kinds.add(s.prefs.flag('audioFirst') ? 'Audio' : 'Books');
+    } else {
+      kinds.addAll(
+        defaultFilters.where(
+          (k) => old.items('kinds').contains(k) || old['kind'] == k,
+        ),
+      );
+    }
     filter = old.str('filter');
     field = old.str('field');
     folder = old['folder'];
@@ -519,7 +572,7 @@ class _LibraryState extends State<LibraryScreen> {
   };
 
   // Keep the catalogue's sort inside each format. Until the user moves a
-  // chip, keep their original mixed shelf, including the global sort order.
+  // format, keep their original mixed shelf, including the global sort order.
   List<List<Data>> _orderedShelves(List<Data> books) {
     if (searching ||
         kinds.contains('Recent') ||
@@ -537,7 +590,7 @@ class _LibraryState extends State<LibraryScreen> {
 
   List<Data> get results {
     // Formats are alternatives. Favorites and Recent narrow that union.
-    final formats = kinds.difference(const {'Favorites', 'Recent'});
+    final formats = kinds.intersection(formatFilters.toSet());
     final paths = {if (folder != null) folder!};
     for (final f in s.library.rows('folders')) {
       if (paths.contains(f['parentId'])) paths.add(f.str('id'));
@@ -575,103 +628,42 @@ class _LibraryState extends State<LibraryScreen> {
     Navigator.popUntil(c, (r) => r.isFirst);
   }
 
-  void browse() {
-    final pins = _Style(_Area.browse, s).pins;
-    void foldersPage(BuildContext c) => _task<void>(
-      c,
-      'Folders',
-      (ctx) => [
-        group(ctx, [
-          for (final f in s.library.rows('folders'))
-            tile(
-              Icons.folder_outlined,
-              _folderLabel(ctx, f),
-              () => selectFolder(ctx, f),
-              info: f.str('path') == _folderName(f) ? null : f.str('path'),
-            ),
+  void _browseFolders(BuildContext c) => _task<void>(
+    c,
+    'Folders',
+    (c) {
+      final folders = s.library.rows('folders');
+      final counts = <String, int>{};
+      for (final b in s.books) {
+        final id = b.str('folder');
+        counts[id] = (counts[id] ?? 0) + 1;
+      }
+      for (final f in folders.reversed) {
+        if (f['parentId'] != null)
+          counts[f.str('parentId')] =
+              (counts[f.str('parentId')] ?? 0) + (counts[f.str('id')] ?? 0);
+      }
+      Widget source(Data f) => tile(
+        Icons.folder_outlined,
+        _folderLabel(c, f),
+        () => selectFolder(c, f),
+        info: _folderInfo(c, f, counts[f.str('id')] ?? 0),
+        end: Icon(folder == f['id'] ? Icons.check : Icons.chevron_right),
+      );
+      return [
+        group(c, [
+          for (final f in folders) source(f),
           tile(
             Icons.settings_outlined,
-            tr(ctx, 'Manage folders and tags'),
-            () => organize(ctx, s),
+            tr(c, 'Manage folders and tags'),
+            () => organize(c, s),
           ),
         ]),
-      ],
-      listen: s,
-    );
-    _task<void>(
-      context,
-      'Browse library',
-      (c) {
-        final folders = s.library.rows('folders');
-        final counts = <String, int>{};
-        for (final b in s.books) {
-          final id = b.str('folder');
-          counts[id] = (counts[id] ?? 0) + 1;
-        }
-        for (final f in folders.reversed) {
-          if (f['parentId'] != null)
-            counts[f.str('parentId')] =
-                (counts[f.str('parentId')] ?? 0) + (counts[f.str('id')] ?? 0);
-        }
-        Widget source(Data f) => tile(
-          Icons.folder_outlined,
-          _folderLabel(c, f),
-          () => selectFolder(c, f),
-          info: _folderInfo(c, f, counts[f.str('id')] ?? 0),
-          end: Icon(folder == f['id'] ? Icons.check : Icons.chevron_right),
-        );
-        return [
-          eyebrow('Browse by'),
-          _destinations(c, s, [
-            for (final (key, label, icon) in const [
-              ('author', 'Authors', Icons.person_outline),
-              ('series', 'Series', Icons.collections_bookmark_outlined),
-              ('publisher', 'Publishers', Icons.business),
-              ('year', 'Publication years', Icons.calendar_today_outlined),
-              ('tags', 'Tags', Icons.sell_outlined),
-            ])
-              if (!pins.any((p) => p.label == label))
-                (
-                  icon,
-                  label,
-                  () => browseField(c, key, label),
-                  optionsFor(key).length.toString(),
-                ),
-          ]),
-          eyebrow('Folders'),
-          group(c, [
-            for (final f in folders.where((f) => f['parentId'] == null))
-              source(f),
-            if (folders.isNotEmpty && !pins.contains(_Pin.folders))
-              tile(
-                Icons.folder_copy_outlined,
-                tr(c, 'All folders'),
-                () => _task<void>(
-                  c,
-                  'Folders',
-                  (ctx) => [
-                    group(ctx, [for (final f in folders) source(f)]),
-                  ],
-                ),
-              ),
-            tile(
-              Icons.settings_outlined,
-              tr(c, 'Manage folders and tags'),
-              () => organize(c, s),
-            ),
-          ]),
-        ];
-      },
-      listen: s,
-      area: _Area.browse,
-      footer: (c) => _pinBar(c, _Style(_Area.browse, s), {
-        _Pin.authors: () => browseField(c, 'author', 'Authors'),
-        _Pin.series: () => browseField(c, 'series', 'Series'),
-        _Pin.tags: () => browseField(c, 'tags', 'Tags'),
-        _Pin.folders: () => foldersPage(c),
-      }),
-    );
-  }
+      ];
+    },
+    listen: s,
+    area: _Area.browse,
+  );
 
   void sort(BuildContext context) => sheet(
     context,
@@ -779,6 +771,9 @@ class _LibraryState extends State<LibraryScreen> {
   );
   Widget _body(BuildContext context) {
     final recent = tab == 0 ? s.recent : <Data>[];
+    if (kind == 'Books' && (searching || s.audio.value['id'] == null)) {
+      recent.removeWhere((b) => _formatFilter(b) != 'Books');
+    }
     final shelves = tab == 0 ? _orderedShelves(results) : <List<Data>>[];
     final filtered = shelves.length == 1
         ? shelves.single
@@ -787,7 +782,7 @@ class _LibraryState extends State<LibraryScreen> {
         searching &&
         query.isEmpty &&
         recent.isNotEmpty &&
-        kinds.isEmpty &&
+        (kinds.isEmpty || kind == 'Books') &&
         folder == null &&
         field.isEmpty;
     final visible = recentsOnly ? recent : filtered;
@@ -802,6 +797,7 @@ class _LibraryState extends State<LibraryScreen> {
         !empty &&
         recent.isNotEmpty &&
         (kinds.isEmpty ||
+            kind == 'Books' ||
             kind == 'Audio' && recent.any((r) => r['kind'] == 'audio')) &&
         folder == null &&
         field == '' &&
@@ -897,7 +893,7 @@ class _LibraryState extends State<LibraryScreen> {
         body: _Enter(
           key: ValueKey(tab),
           child: SafeArea(
-            top: false,
+            top: tab == 0 && !searching,
             bottom: activeSearch,
             child: tab == 2
                 ? ListenableBuilder(

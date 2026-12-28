@@ -107,16 +107,8 @@ void main() {
     expect(t.getSize(resume).height, greaterThanOrEqualTo(66));
     expect(find.byType(FilterChip), findsNothing);
     await tapStyle(t, find.byTooltip('Show in library'));
-    final filters = find.byType(FilterChip);
-    expect(filters, findsWidgets);
-    for (final element in [
-      ...filters.evaluate(),
-      ...find.byType(ActionChip).evaluate(),
-    ]) {
-      expect(
-        t.getSize(find.byWidget(element.widget)).height,
-        greaterThanOrEqualTo(48),
-      );
+    for (final name in ['Books', 'Manga', 'Audio', 'Images']) {
+      expect(t.getSize(key('filter-$name')).height, greaterThanOrEqualTo(48));
     }
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
@@ -724,7 +716,7 @@ void main() {
       for (final pair in const [
         ('Library', 'read'),
         ('Browse', 'series'),
-        ('Manage library', 'tag'),
+        ('Manage library', 'folder'),
         ('Details', 'notes'),
         ('EPUB reader', 'draw'),
         ('Image reader', 'fit'),
@@ -919,6 +911,60 @@ void main() {
     },
   );
   testWidgets(
+    'the four Browse by cards use the active palette and open directly from the tag sheet',
+    (t) async {
+      final s = await loadStyle(t);
+      for (final (palette, brightness) in [
+        ('Lavanda', 'Light'),
+        ('Indaco', 'OLED'),
+      ]) {
+        s.setPref('palette', palette);
+        s.setPref('brightness', brightness);
+        await t.pumpAndSettle();
+        final scheme = Theme.of(t.element(find.byTooltip('Show in library')))
+            .colorScheme;
+        await tapStyle(t, find.byTooltip('Show in library'));
+        expect(find.text('Browse by'), findsOneWidget);
+        expect(find.text('Browse by folder or tag'), findsNothing);
+        for (final (label, background, foreground) in [
+          ('Series', scheme.primaryContainer, scheme.onPrimaryContainer),
+          ('Publishers', scheme.tertiaryContainer, scheme.onTertiaryContainer),
+          (
+            'Publication years',
+            scheme.tertiaryContainer,
+            scheme.onTertiaryContainer,
+          ),
+          ('Tags', scheme.secondaryContainer, scheme.onSecondaryContainer),
+        ]) {
+          final card = find.descendant(
+            of: key(label),
+            matching: find.byType(Card),
+          );
+          expect(t.widget<Card>(card).color, background);
+          final title = find.descendant(of: card, matching: find.text(label));
+          expect(t.widget<Text>(title).style?.color, foreground);
+        }
+        expect(
+          t.getTopLeft(key('Series')).dy,
+          t.getTopLeft(key('Publishers')).dy,
+        );
+        expect(
+          t.getTopLeft(key('Series')).dx,
+          t.getTopLeft(key('Publication years')).dx,
+        );
+        if (brightness == 'Light') {
+          await t.binding.handlePopRoute();
+          await t.pumpAndSettle();
+        }
+      }
+      await tapStyle(t, key('Tags'));
+      await tapStyle(t, find.text('verse'));
+      expect(find.byType(BottomSheet), findsNothing);
+      await tapStyle(t, find.byTooltip('Show in library'));
+      expect(find.widgetWithText(InputChip, 'verse'), findsOneWidget);
+    },
+  );
+  testWidgets(
     'browse, organize, settings, formats and about tools navigate without importing',
     (t) async {
       final s = await loadStyle(t, {
@@ -945,11 +991,13 @@ void main() {
       }
 
       await tapStyle(t, find.byTooltip('Show in library'));
-      await tapStyle(t, find.text('Browse by folder or tag'));
+      expect(find.text('Browse by'), findsOneWidget);
       await tapStyle(t, key('pin-browse-folders'));
       expect(find.text('Novels'), findsOneWidget);
       await back();
       await tapStyle(t, find.text('Manage folders and tags'));
+      expect(find.text('Create tag'), findsNothing);
+      expect(key('pin-organize-tag'), findsNothing);
       await tapStyle(t, key('pin-organize-files'));
       expect(find.text('Choose files'), findsWidgets);
       await back();

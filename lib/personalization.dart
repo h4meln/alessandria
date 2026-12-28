@@ -11,7 +11,6 @@ enum _Pin {
   series('Series', Icons.collections_bookmark_outlined),
   tags('Tags', Icons.sell_outlined),
   files('Add files', Icons.note_add_outlined),
-  tag('Create tag', Icons.new_label_outlined),
   folder('Connect a folder', Icons.create_new_folder_outlined),
   imports('Imports', Icons.folder_copy_outlined),
   highlights('Highlights', Icons.border_color_outlined),
@@ -61,7 +60,6 @@ enum _Area {
   ]),
   organize('Manage library', 'Library tools', Icons.folder_copy_outlined, [
     _Pin.files,
-    _Pin.tag,
     _Pin.folder,
     _Pin.imports,
   ]),

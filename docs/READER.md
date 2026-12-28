@@ -6,9 +6,13 @@ Swipe down from the top edge to reveal the time, notifications and battery, or s
 
 Tap the **lighthouse** in the lower corner to open **Search**, **Add**, **Settings**, **Activity** or **Library**. In Settings the button leaves room for the controls as you scroll. It reappears at the top and bottom of the page. The menu omits the current destination. **Activity** shows reading history and background jobs. Returning to **Library** clears the current filters. Back or a tap outside the menu closes it.
 
-The **tag icon**, **Sort** and **Layout** stay at the top as you scroll past the resume card. Tap the tag icon to open **Show in library**. Choose **Browse by folder or tag** to explore the library, or select **Books** and **Audio** together to see both formats. Selected filters have a pill shape and a checkmark. Tap a selected filter again to remove it, or use **Clear filters** to see all titles. The tag icon fills in while a filter is active. Once the library contains audio, you can also turn on **Start in Audio** here.
+The library opens with **Books** selected. To start with audiobooks, tap the **tag icon** and turn on **Start in Audio**. This option appears once the library contains audio. Returning from a title keeps the filters you chose.
 
-In **Show in library**, hold a filter and drag it onto another filter to move it to that position. The library then groups titles by format and remembers the order across launches. Sorting still applies within each format. **Favorites** and **Recent** narrow the results. **Recent** keeps the newest titles first.
+The **tag icon**, **Sort** and **Layout** stay below the camera cutout as you scroll. Tap the tag icon to open **Show in library**. Select one or more formats in the button group. Selected formats use the theme's accent color. Tap a selected format to remove it or use **Clear filters** to see all titles.
+
+Hold a format and drag it onto another to change the shelf order. The library remembers the order across launches. Sorting still applies within each format. Use the **Favorites** and **Recent** checkboxes to narrow the results independently. **Recent** keeps the newest titles first.
+
+Under **Browse by** in the same sheet, choose an author, series, publisher, publication year, tag or folder. Pinned shortcuts appear below the four cards. Choose **Create tag** to name a tag and pick its icon. Edit or remove existing tags in **Manage library**.
 
 Tap **Layout** to choose **Shelves**, **Full 3D**, **Covers** or **List**. Selecting a preview applies it immediately. With just **Audio** selected, the layout is saved separately.
 
